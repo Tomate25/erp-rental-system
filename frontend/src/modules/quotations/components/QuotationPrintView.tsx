@@ -5,6 +5,8 @@ import { formatDuracion, toNum } from '../../../shared/utils/numbers';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { isContractContado } from '../../contracts/utils/contractCondition';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 
 interface QuotationPrintViewProps {
   quotation: Cotizacion;
@@ -12,6 +14,8 @@ interface QuotationPrintViewProps {
 }
 
 export const QuotationPrintView: React.FC<QuotationPrintViewProps> = ({ quotation, onBack }) => {
+  const companyProfile = useCompanyProfile();
+  const docCompany = resolveDocumentCompany(companyProfile, quotation.empresa as any);
   const totalDescuentoItems = (quotation.items || []).reduce((acc, it) => acc + (toNum(it.descuento) || 0), 0);
   const subtotalBruto = (quotation.items || []).reduce((acc, it) => {
     const cant = toNum(it.cantidad) || 0;
@@ -100,11 +104,23 @@ export const QuotationPrintView: React.FC<QuotationPrintViewProps> = ({ quotatio
         {/* Header Texto Puro sin Iconos */}
         <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
           <div className="space-y-0.5">
-            <h1 className="text-lg font-black text-slate-900 tracking-tight uppercase">{quotation.empresa?.nombre || 'BM Construcciones'}</h1>
+            <h1 className="text-lg font-black text-slate-900 tracking-tight uppercase">{docCompany.nombre}</h1>
             <div className="text-[9.5px] text-slate-600 space-y-0.5 font-medium leading-snug">
-              <p>Km 10.5 Carretera a Masaya 150m al S.O. — Managua, Nicaragua</p>
-              <p>PBX: (505) 2255-8800 | Móvil: (505) 8786-6789</p>
-              <p>Correo: ventas@bmconstrucciones.com | www.bmconstrucciones.com</p>
+              {docCompany.direccion && <p>{docCompany.direccion}</p>}
+              {(docCompany.telefono || docCompany.rfc) && (
+                <p>
+                  {docCompany.telefono ? `Tel.: ${docCompany.telefono}` : ''}
+                  {docCompany.telefono && docCompany.rfc ? ' | ' : ''}
+                  {docCompany.rfc ? `RUC: ${docCompany.rfc}` : ''}
+                </p>
+              )}
+              {(docCompany.email || docCompany.sitioWeb) && (
+                <p>
+                  {docCompany.email ? `Correo: ${docCompany.email}` : ''}
+                  {docCompany.email && docCompany.sitioWeb ? ' | ' : ''}
+                  {docCompany.sitioWeb || ''}
+                </p>
+              )}
             </div>
           </div>
           
@@ -148,8 +164,8 @@ export const QuotationPrintView: React.FC<QuotationPrintViewProps> = ({ quotatio
           <div className="space-y-0.5">
             <h3 className="text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1">ASESOR COMERCIAL ENCARGADO</h3>
             <p className="text-xs font-black text-slate-900">{quotation.asesor?.nombre || 'DEPARTAMENTO DE VENTAS'} {quotation.asesor?.apellido || ''}</p>
-            <p className="text-[10px] text-slate-600 font-medium">{quotation.asesor?.email || 'ventas@bmconstrucciones.com'}</p>
-            <p className="text-[10px] text-slate-500">{quotation.empresa?.nombre || 'BM Construcciones'}</p>
+            <p className="text-[10px] text-slate-600 font-medium">{quotation.asesor?.email || docCompany.email || ''}</p>
+            <p className="text-[10px] text-slate-500">{docCompany.nombre}</p>
           </div>
         </div>
 
@@ -261,6 +277,12 @@ export const QuotationPrintView: React.FC<QuotationPrintViewProps> = ({ quotatio
             <p className="text-[9.5px] text-slate-700 whitespace-pre-wrap leading-relaxed font-medium">
               {quotation.condiciones}
             </p>
+          </div>
+        )}
+
+        {docCompany.notaPieDocumento && (
+          <div className="mt-2 px-2.5 py-1.5 border-t border-slate-200 text-[9px] text-slate-600 whitespace-pre-wrap">
+            {docCompany.notaPieDocumento}
           </div>
         )}
 

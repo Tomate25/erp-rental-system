@@ -20,6 +20,7 @@ import {
   syncVendedores,
 } from '../services/security.api';
 import { ModulePermissionsMatrix } from '../components/ModulePermissionsMatrix';
+import { CompanyDocumentProfilePanel } from '../../../shared/components/CompanyDocumentProfilePanel';
 import {
   ERP_MODULES_CATALOG,
   getDefaultModulePermissionsForRoles,
@@ -63,7 +64,7 @@ const ROLE_SUBTITLES: Record<string, string> = {
 };
 
 export const SecurityPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'users' | 'matrix'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'matrix' | 'company'>('users');
   const [roles, setRoles] = useState<Role[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [usersList, setUsersList] = useState<UserDetail[]>([]);
@@ -543,6 +544,17 @@ export const SecurityPage: React.FC = () => {
           >
             Roles del Sistema ({roles.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('company')}
+            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === 'company'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Datos de Documentos
+          </button>
         </div>
       </div>
 
@@ -798,6 +810,9 @@ export const SecurityPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* --- PESTAÑA: DATOS GLOBALES DE EMPRESA Y DOCUMENTOS --- */}
+      {activeTab === 'company' && <CompanyDocumentProfilePanel />}
 
       {/* --- PESTAÑA: ROLES DEL SISTEMA --- */}
       {activeTab === 'matrix' && (

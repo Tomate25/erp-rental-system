@@ -4,6 +4,8 @@ import { Printer, ArrowLeft } from 'lucide-react';
 import { formatDuracion } from '../../../shared/utils/numbers';
 import { duracionDeLinea, lineasSinDuracionValida } from '../utils/duracion-linea';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 
 interface ContractPrintViewProps {
   contract: Contract;
@@ -11,6 +13,11 @@ interface ContractPrintViewProps {
 }
 
 export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, onBack }) => {
+  const companyProfile = useCompanyProfile();
+  const docCompany = resolveDocumentCompany(
+    companyProfile,
+    ((contract as any)?.sucursal?.empresa || (contract as any)?.empresa) as any,
+  );
   const handlePrint = () => {
     window.print();
   };
@@ -111,9 +118,19 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
         {/* Encabezado Principal Texto Puro */}
         <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
           <div className="space-y-0.5">
-            <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase">BM Construcciones</h1>
-            <p className="text-[9.5px] text-slate-600 font-medium leading-snug">Km 10.5 Carretera a Masaya, 150m al S.O. — Managua, Nicaragua</p>
-            <p className="text-[9px] text-slate-500 font-medium">PBX: (505) 2255-8800 | Correo: contacto@bmconstrucciones.com</p>
+            <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase">{docCompany.nombre}</h1>
+            {docCompany.direccion && (
+              <p className="text-[9.5px] text-slate-600 font-medium leading-snug">{docCompany.direccion}</p>
+            )}
+            <p className="text-[9px] text-slate-500 font-medium">
+              {[
+                docCompany.telefono ? `Tel.: ${docCompany.telefono}` : '',
+                docCompany.rfc ? `RUC: ${docCompany.rfc}` : '',
+                docCompany.email ? `Correo: ${docCompany.email}` : '',
+              ]
+                .filter(Boolean)
+                .join(' | ')}
+            </p>
           </div>
 
           <div className="text-right">

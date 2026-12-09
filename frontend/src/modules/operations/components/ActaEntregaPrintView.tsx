@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { PrintToolbar } from '../../../shared/components/PrintToolbar';
 import { rentalCalendarDay } from '../../contracts/utils/cutPricing';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 
 interface ActaEntregaPrintViewProps {
   despacho?: any;
@@ -29,6 +31,8 @@ interface ActaEntregaPrintViewProps {
 }
 
 export const ActaEntregaPrintView: React.FC<ActaEntregaPrintViewProps> = ({ despacho, contrato, actaData, onBack }) => {
+  const companyProfile = useCompanyProfile();
+  const docCompany = resolveDocumentCompany(companyProfile);
   const [zoom, setZoom] = useState<100 | 125>(100);
   const handlePrint = () => {
     window.print();
@@ -217,22 +221,40 @@ export const ActaEntregaPrintView: React.FC<ActaEntregaPrintViewProps> = ({ desp
         
         {/* Encabezado Principal BM CONSTRUCCIONES */}
         <div className="text-center space-y-0.5 border-b border-slate-800 pb-2">
-          <h1 className="text-lg font-black italic tracking-wide text-slate-900 font-serif">BM CONSTRUCCIONES</h1>
-          <p className="text-[13px] print:text-[8.5px] font-extrabold tracking-tight uppercase text-slate-800">
-            DISEÑO, CONSTRUCCIÓN REMODELACIÓN GENERAL, RENTA DE EQUIPOS MENORES DE CONSTRUCCIÓN
-          </p>
-          <p className="text-[13px] print:text-[9.5px] font-bold text-slate-900">
-            Bismarck Murillo Montes — INGENIERO CONTRATISTA
-          </p>
+          <h1 className="text-lg font-black italic tracking-wide text-slate-900 font-serif uppercase">{docCompany.nombre}</h1>
+          {docCompany.eslogan && (
+            <p className="text-[13px] print:text-[8.5px] font-extrabold tracking-tight uppercase text-slate-800">
+              {docCompany.eslogan}
+            </p>
+          )}
+          {docCompany.representanteLegal && (
+            <p className="text-[13px] print:text-[9.5px] font-bold text-slate-900">
+              {docCompany.representanteLegal}
+            </p>
+          )}
           <p className="text-[13px] print:text-[8.5px] font-medium text-slate-700">
             * Revolvedoras * Vibradores * Compactadoras * Generadores de Energía
           </p>
-          <p className="text-[13px] print:text-[8.5px] font-medium text-slate-700">
-            Cel.: 8657-9832 • 8522-7626 • 5700-6521 • Correo.: bismurillo@hotmail.com.ni
-          </p>
-          <p className="text-[13px] print:text-[8px] font-medium text-slate-600 pt-0.5">
-            Dirección: Km. 10.5 carretera a Masaya de la gasolinera UNO 150mts suroeste contiguo al Restaurante Chino • LIC. MTI 6985
-          </p>
+          {(docCompany.telefono || docCompany.email) && (
+            <p className="text-[13px] print:text-[8.5px] font-medium text-slate-700">
+              {[
+                docCompany.telefono ? `Tel.: ${docCompany.telefono}` : '',
+                docCompany.email ? `Correo: ${docCompany.email}` : '',
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </p>
+          )}
+          {(docCompany.direccion || docCompany.licenciaMti) && (
+            <p className="text-[13px] print:text-[8px] font-medium text-slate-600 pt-0.5">
+              {[
+                docCompany.direccion ? `Dirección: ${docCompany.direccion}` : '',
+                docCompany.licenciaMti || '',
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </p>
+          )}
         </div>
 
         {/* Título de Documento y Folio Secuencial */}

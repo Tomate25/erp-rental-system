@@ -9,14 +9,19 @@ generator client {
 // --- MULTI-TENANCY ---
 
 model Empresa {
-  id        String   @id @default(uuid())
-  nombre    String
-  rfc       String // Identificación fiscal; el legado contiene duplicados que deben preservarse
-  email     String
-  telefono  String?
-  direccion String?
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id                 String   @id @default(uuid())
+  nombre             String
+  rfc                String // Identificación fiscal; el legado contiene duplicados que deben preservarse
+  email              String
+  telefono           String?
+  direccion          String?
+  sitioWeb           String?  @map("sitio_web")
+  eslogan            String?
+  representanteLegal String?  @map("representante_legal")
+  licenciaMti        String?  @map("licencia_mti")
+  notaPieDocumento   String?  @map("nota_pie_documento")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
   sucursales          Sucursal[]
   usuarios            Usuario[]

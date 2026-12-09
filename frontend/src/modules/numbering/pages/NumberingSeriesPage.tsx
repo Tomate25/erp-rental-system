@@ -23,6 +23,7 @@ import type {
 import { numberingApi, type NumberingFilterParams } from '../services/numbering.api';
 import { SerieFormModal } from '../components/SerieFormModal';
 import { SerieDetailModal } from '../components/SerieDetailModal';
+import { CompanyDocumentProfilePanel } from '../../../shared/components/CompanyDocumentProfilePanel';
 
 interface NumberingSeriesPageProps {
   canManage?: boolean;
@@ -65,6 +66,7 @@ const TIPO_DOCUMENTO_FILTER_OPTIONS: Array<{ value: TipoDocumentoSerie; label: s
 export const NumberingSeriesPage: React.FC<NumberingSeriesPageProps> = ({
   canManage = true,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<'series' | 'documentos'>('series');
   const [series, setSeries] = useState<SerieDocumento[]>([]);
   const [kpis, setKpis] = useState({
     totalSeries: 0,
@@ -196,28 +198,61 @@ export const NumberingSeriesPage: React.FC<NumberingSeriesPageProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => cargarSeries()}
-            disabled={loading}
-            className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-xs cursor-pointer"
-            title="Refrescar lista"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-indigo-600' : ''}`} />
-          </button>
-
-          {canManage && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
             <button
-              onClick={handleAbrirCrear}
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
+              type="button"
+              onClick={() => setActiveSubTab('series')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                activeSubTab === 'series'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <Plus className="w-4 h-4" />
-              <span>Nueva Serie de Folios</span>
+              Series y Folios
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('documentos')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                activeSubTab === 'documentos'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Datos de Documentos
+            </button>
+          </div>
+
+          {activeSubTab === 'series' && (
+            <>
+              <button
+                onClick={() => cargarSeries()}
+                disabled={loading}
+                className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-xs cursor-pointer"
+                title="Refrescar lista"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-indigo-600' : ''}`} />
+              </button>
+
+              {canManage && (
+                <button
+                  onClick={handleAbrirCrear}
+                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nueva Serie de Folios</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
+      {activeSubTab === 'documentos' ? (
+        <CompanyDocumentProfilePanel readOnly={!canManage} />
+      ) : (
+        <>
       {/* TARJETAS KPI DE RESUMEN */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
@@ -567,6 +602,8 @@ export const NumberingSeriesPage: React.FC<NumberingSeriesPageProps> = ({
         serieId={serieDetalleId}
         onClose={() => setModalDetailOpen(false)}
       />
+        </>
+      )}
     </div>
   );
 };

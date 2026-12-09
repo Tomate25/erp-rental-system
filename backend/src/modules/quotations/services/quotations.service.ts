@@ -1312,6 +1312,11 @@ export class QuotationsService {
             telefono: true,
             email: true,
             direccion: true,
+            sitioWeb: true,
+            eslogan: true,
+            representanteLegal: true,
+            licenciaMti: true,
+            notaPieDocumento: true,
           },
         },
         cliente: {
@@ -1457,6 +1462,11 @@ export class QuotationsService {
             telefono: cotizacion.empresa.telefono,
             email: cotizacion.empresa.email,
             direccion: cotizacion.empresa.direccion,
+            sitioWeb: cotizacion.empresa.sitioWeb ?? null,
+            eslogan: cotizacion.empresa.eslogan ?? null,
+            representanteLegal: cotizacion.empresa.representanteLegal ?? null,
+            licenciaMti: cotizacion.empresa.licenciaMti ?? null,
+            notaPieDocumento: cotizacion.empresa.notaPieDocumento ?? null,
           }
         : null,
       cliente: cotizacion.cliente

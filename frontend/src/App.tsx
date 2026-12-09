@@ -23,6 +23,7 @@ import {
 } from './shared/constants/modules';
 import { ModuleAccessProvider } from './shared/context/ModuleAccessContext';
 import { ReadOnlyModuleGuard } from './shared/components/ReadOnlyModuleGuard';
+import { clearCachedCompanyProfile } from './shared/services/company.api';
 
 // Code Splitting por módulos con carga diferida (lazy loading con auto-recuperación ante despliegues)
 const ClientsPage = lazyWithRetry(() => import('./modules/clients/pages/ClientsPage').then((m) => ({ default: m.ClientsPage })));
@@ -122,6 +123,7 @@ function App() {
       console.error('Error al cerrar sesión en el servidor:', e);
     } finally {
       clearAuthSession();
+      clearCachedCompanyProfile();
       delete api.defaults.headers.common.Authorization;
       setUser(null);
       setCurrentModule(null, { replace: true });

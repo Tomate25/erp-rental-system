@@ -3,6 +3,8 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import type { Factura, FacturaPago } from '../types/billing.types';
 import { moneyWords } from '../utils/moneyWords';
 import { resolveCuentaDestinoLabel } from '../../../shared/constants/bank-accounts';
+import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 import './billingPrint.css';
 
 interface ReceiptPrintViewProps {
@@ -12,6 +14,8 @@ interface ReceiptPrintViewProps {
 }
 
 export const ReceiptPrintView: React.FC<ReceiptPrintViewProps> = ({ factura, pago, onBack }) => {
+  const companyProfile = useCompanyProfile();
+  const docCompany = resolveDocumentCompany(companyProfile, factura.empresa as any);
   const paymentDate = new Date(pago.fechaPago);
   const amount = `C$ ${Number(pago.monto).toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const paymentKind = pago.metodo === 'CHEQUE' ? 'Cheque' : pago.metodo === 'EFECTIVO' ? 'Efectivo' : pago.metodo === 'TARJETA' ? 'Tarjeta' : 'Transferencia';
@@ -33,11 +37,12 @@ export const ReceiptPrintView: React.FC<ReceiptPrintViewProps> = ({ factura, pag
     </div>
     <article className="billing-paper billing-receipt">
       <header className="billing-document-heading">
-        <div className="billing-brand">{factura.empresa?.nombre || 'BM Construcciones'}</div>
+        <div className="billing-brand">{docCompany.nombre}</div>
         <div className="billing-company-lines">
-          {factura.empresa?.rfc && <span>RUC: {factura.empresa.rfc}</span>}
-          {factura.empresa?.direccion && <span>{factura.empresa.direccion}</span>}
-          {factura.empresa?.telefono && <span>Tel.: {factura.empresa.telefono}</span>}
+          {docCompany.rfc && <span>RUC: {docCompany.rfc}</span>}
+          {docCompany.direccion && <span>{docCompany.direccion}</span>}
+          {docCompany.telefono && <span>Tel.: {docCompany.telefono}</span>}
+          {docCompany.email && <span>{docCompany.email}</span>}
         </div>
         <strong className="billing-receipt-title">RECIBO DE CAJA</strong>
       </header>

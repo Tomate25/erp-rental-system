@@ -416,6 +416,7 @@ export function resolveModuleFromRoutePath(
       return 'audit';
     case 'users':
     case 'roles':
+    case 'company':
       return 'security';
     case 'auth':
       if (cleaned.startsWith('auth/register')) {

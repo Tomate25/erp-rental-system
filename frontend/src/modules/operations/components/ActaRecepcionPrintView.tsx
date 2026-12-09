@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { PrintToolbar } from '../../../shared/components/PrintToolbar';
 import { calculateReturnTiming, returnClassificationLabel } from '../utils/returnTiming';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 
 interface Props {
   retorno?: any;
@@ -47,6 +49,8 @@ const destinationLabel = (item: any) => {
 };
 
 export const ActaRecepcionPrintView: React.FC<Props> = ({ retorno, contrato, onBack }) => {
+  const companyProfile = useCompanyProfile();
+  const docCompany = resolveDocumentCompany(companyProfile);
   const actualContract = retorno?.contrato || contrato;
 
   let actaMeta: any = {};
@@ -121,10 +125,33 @@ export const ActaRecepcionPrintView: React.FC<Props> = ({ retorno, contrato, onB
       {/* Hoja Principal: Acta de Retorno y Recepción */}
       <article style={{ zoom: zoom / 100 }} className="reception-sheet max-w-[216mm] mx-auto bg-white shadow-lg border border-slate-300 p-6 text-[13px] print:text-[9.5px]">
         <header className="text-center leading-tight mb-3">
-          <h1 className="font-serif italic text-lg font-black tracking-wide">BM CONSTRUCCIONES</h1>
-          <p className="text-[13px] print:text-[8.5px] font-extrabold uppercase text-slate-800">DISEÑO, CONSTRUCCIÓN REMODELACIÓN GENERAL, RENTA DE EQUIPOS MENORES DE CONSTRUCCIÓN</p>
-          <p className="text-[13px] print:text-[9px] font-bold text-slate-900">Bismark Murillo Montes · INGENIERO CONTRATISTA</p>
-          <p className="text-[13px] print:text-[8px] text-slate-600">Cel.: 8657-9832 · 8522-7626 · 5700-6521 · Correo: bismurillo@hotmail.com.ni</p>
+          <h1 className="font-serif italic text-lg font-black tracking-wide uppercase">{docCompany.nombre}</h1>
+          {docCompany.eslogan && (
+            <p className="text-[13px] print:text-[8.5px] font-extrabold uppercase text-slate-800">{docCompany.eslogan}</p>
+          )}
+          {docCompany.representanteLegal && (
+            <p className="text-[13px] print:text-[9px] font-bold text-slate-900">{docCompany.representanteLegal}</p>
+          )}
+          {(docCompany.telefono || docCompany.email) && (
+            <p className="text-[13px] print:text-[8px] text-slate-600">
+              {[
+                docCompany.telefono ? `Tel.: ${docCompany.telefono}` : '',
+                docCompany.email ? `Correo: ${docCompany.email}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+          {(docCompany.direccion || docCompany.licenciaMti) && (
+            <p className="text-[13px] print:text-[8px] text-slate-600">
+              {[
+                docCompany.direccion ? `Dirección: ${docCompany.direccion}` : '',
+                docCompany.licenciaMti || '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
         </header>
 
         <div className="flex justify-between items-end mb-3 border-b-2 border-black pb-1.5">

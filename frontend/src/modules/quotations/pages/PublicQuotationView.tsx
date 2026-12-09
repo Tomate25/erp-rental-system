@@ -6,6 +6,7 @@ import { formatDuracion } from '../../../shared/utils/numbers';
 import { XCircle, Printer, AlertCircle, Building2, ShieldCheck } from 'lucide-react';
 import { isContractContado } from '../../contracts/utils/contractCondition';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 
 interface PublicQuotationViewProps {
   token?: string;
@@ -190,27 +191,44 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
       <div className="max-w-[215mm] mx-auto bg-white border border-slate-300 shadow-lg rounded-sm p-6 print-sheet print:border-none print:shadow-none print:p-0 print:m-0 space-y-4">
         
         {/* Cabecera */}
-        <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
-          <div className="space-y-0.5">
-            <h1 className="text-lg font-black text-slate-900 tracking-tight uppercase">
-              {quotation.empresa?.nombre || 'BM Construcciones'}
-            </h1>
-            <div className="text-[9.5px] text-slate-600 space-y-0.5 font-medium leading-snug">
-              <p>{quotation.empresa?.direccion || 'Km 10.5 Carretera a Masaya 150m al S.O. — Managua, Nicaragua'}</p>
-              <p>PBX: {quotation.empresa?.telefono || '(505) 2255-8800'} | RUC: {quotation.empresa?.ruc || 'J0310000000000'}</p>
-              <p>Correo: {quotation.empresa?.email || 'ventas@bmconstrucciones.com'}</p>
+        {(() => {
+          const docCompany = resolveDocumentCompany(null, quotation.empresa as any);
+          return (
+            <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
+              <div className="space-y-0.5">
+                <h1 className="text-lg font-black text-slate-900 tracking-tight uppercase">
+                  {docCompany.nombre}
+                </h1>
+                <div className="text-[9.5px] text-slate-600 space-y-0.5 font-medium leading-snug">
+                  {docCompany.direccion && <p>{docCompany.direccion}</p>}
+                  {(docCompany.telefono || docCompany.rfc) && (
+                    <p>
+                      {docCompany.telefono ? `Tel.: ${docCompany.telefono}` : ''}
+                      {docCompany.telefono && docCompany.rfc ? ' | ' : ''}
+                      {docCompany.rfc ? `RUC: ${docCompany.rfc}` : ''}
+                    </p>
+                  )}
+                  {(docCompany.email || docCompany.sitioWeb) && (
+                    <p>
+                      {docCompany.email ? `Correo: ${docCompany.email}` : ''}
+                      {docCompany.email && docCompany.sitioWeb ? ' | ' : ''}
+                      {docCompany.sitioWeb || ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+              
+              <div className="text-right">
+                <h2 className="text-base font-black text-slate-900 mb-1 uppercase tracking-wider">COTIZACIÓN</h2>
+                <div className="inline-block bg-slate-100 text-slate-900 px-3 py-1 rounded border border-slate-300">
+                  <p className="text-[9.5px] font-semibold uppercase text-slate-500">Número</p>
+                  <p className="text-sm font-black font-mono">{quotation.numeroCotizacion}</p>
+                  <p className="text-[9px] font-bold text-slate-600 uppercase">Versión: v{quotation.version}</p>
+                </div>
+              </div>
             </div>
-          </div>
-          
-          <div className="text-right">
-            <h2 className="text-base font-black text-slate-900 mb-1 uppercase tracking-wider">COTIZACIÓN</h2>
-            <div className="inline-block bg-slate-100 text-slate-900 px-3 py-1 rounded border border-slate-300">
-              <p className="text-[9.5px] font-semibold uppercase text-slate-500">Número</p>
-              <p className="text-sm font-black font-mono">{quotation.numeroCotizacion}</p>
-              <p className="text-[9px] font-bold text-slate-600 uppercase">Versión: v{quotation.version}</p>
-            </div>
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Datos del Cliente y Fechas */}
         <div className="grid grid-cols-2 gap-4 bg-slate-50 p-3 rounded border border-slate-200 text-[9.5px]">
@@ -373,6 +391,15 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
         </div>
 
         {/* Sección de Firmas */}
+        {(() => {
+          const footerNote = resolveDocumentCompany(null, quotation.empresa as any).notaPieDocumento;
+          if (!footerNote) return null;
+          return (
+            <div className="pt-2 border-t border-slate-200 text-[9px] text-slate-600 whitespace-pre-wrap">
+              {footerNote}
+            </div>
+          );
+        })()}
         <div className="grid grid-cols-2 gap-10 pt-6 text-center text-[9.5px]">
           <div className="space-y-0.5">
             <div className="border-t border-slate-400 w-3/4 mx-auto pt-1.5"></div>

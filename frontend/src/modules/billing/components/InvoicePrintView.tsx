@@ -2,6 +2,8 @@ import React from 'react';
 import { ArrowLeft, Printer } from 'lucide-react';
 import type { Factura } from '../types/billing.types';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
+import { resolveDocumentCompany } from '../../../shared/services/company.api';
 import './billingPrint.css';
 
 interface InvoicePrintViewProps {
@@ -21,6 +23,8 @@ const money = (value: number) =>
   `C$ ${Number(value || 0).toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onBack }) => {
+  const companyProfile = useCompanyProfile();
+  const docCompany = resolveDocumentCompany(companyProfile, factura.empresa as any);
   const issueDate = new Date(factura.fechaEmision);
   const items: InvoicePrintItem[] = [];
   const contratoCodigo = factura.contrato?.codigo || '';
@@ -230,11 +234,12 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
       )}
       <article className="billing-paper billing-invoice">
         <header className="billing-document-heading">
-          <div className="billing-brand">{factura.empresa?.nombre || 'BM Construcciones'}</div>
+          <div className="billing-brand">{docCompany.nombre}</div>
           <div className="billing-company-lines">
-            {factura.empresa?.rfc && <span>RUC: {factura.empresa.rfc}</span>}
-            {factura.empresa?.direccion && <span>{factura.empresa.direccion}</span>}
-            {factura.empresa?.telefono && <span>Tel.: {factura.empresa.telefono}</span>}
+            {docCompany.rfc && <span>RUC: {docCompany.rfc}</span>}
+            {docCompany.direccion && <span>{docCompany.direccion}</span>}
+            {docCompany.telefono && <span>Tel.: {docCompany.telefono}</span>}
+            {docCompany.email && <span>{docCompany.email}</span>}
           </div>
           <strong className="billing-document-title">FACTURA</strong>
         </header>

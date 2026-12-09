@@ -6,12 +6,23 @@ export interface Permission {
   descripcion?: string | null;
 }
 
+export interface RoleAssignedUser {
+  id: string;
+  nombre: string;
+  apellido: string;
+  email: string;
+  activo: boolean;
+}
+
 export interface Role {
   id: string;
   nombre: string;
   descripcion?: string | null;
+  empresaId?: string | null;
+  esSistema?: boolean;
   permisos: Permission[];
   usuarioCount: number;
+  usuariosAsignados?: RoleAssignedUser[];
 }
 
 export interface UserDetail {

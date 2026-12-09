@@ -344,6 +344,21 @@ export class UsersService {
         })),
       });
 
+      // Si el usuario ahora tiene rol ADMIN, limpiar restricciones personalizadas de módulos para garantizar acceso completo
+      if (conservaAdmin) {
+        if (tx.usuario?.update) {
+          await tx.usuario.update({
+            where: { id },
+            data: { permisosModulosPersonalizados: false },
+          });
+        }
+        if (tx.usuarioPermisoModulo?.deleteMany) {
+          await tx.usuarioPermisoModulo.deleteMany({
+            where: { usuarioId: id },
+          });
+        }
+      }
+
       await recordAuditInTx(tx, {
         empresaId,
         usuarioId: currentUserId ?? null,
@@ -461,6 +476,15 @@ export class UsersService {
         }
       }
 
+      const rolesFinalesSonAdmin = rolesNuevosNombres
+        ? rolesNuevosNombres.includes('ADMIN')
+        : this.esAdministrador(usuario.roles);
+      const effectivePersonalizado = rolesFinalesSonAdmin
+        ? false
+        : personalizado;
+      const effectiveMap = effectivePersonalizado ? normalizedMap : {};
+      const effectiveEntries = effectivePersonalizado ? entries : [];
+
       const permisosAnteriores = normalizeUserModulePermissions(
         usuario.permisosModulos,
       );
@@ -468,7 +492,7 @@ export class UsersService {
       await tx.usuario.update({
         where: { id },
         data: {
-          permisosModulosPersonalizados: personalizado,
+          permisosModulosPersonalizados: effectivePersonalizado,
         },
       });
 
@@ -476,9 +500,9 @@ export class UsersService {
         where: { usuarioId: id },
       });
 
-      if (personalizado && entries.length > 0) {
+      if (effectivePersonalizado && effectiveEntries.length > 0) {
         await tx.usuarioPermisoModulo.createMany({
-          data: entries.map(([modulo, nivel]) => ({
+          data: effectiveEntries.map(([modulo, nivel]) => ({
             usuarioId: id,
             modulo,
             nivel,
@@ -494,19 +518,21 @@ export class UsersService {
         entidadId: id,
         detalles: {
           personalizadoAnterior: Boolean(usuario.permisosModulosPersonalizados),
-          personalizadoNuevo: personalizado,
+          personalizadoNuevo: effectivePersonalizado,
           permisosAnteriores,
-          permisosNuevos: normalizedMap,
+          permisosNuevos: effectiveMap,
           ...(rolesNuevosNombres ? { rolesNuevos: rolesNuevosNombres } : {}),
         },
       });
 
       return {
         success: true,
-        message: 'Permisos por módulo actualizados con éxito',
+        message: rolesFinalesSonAdmin
+          ? 'Rol ADMIN completo asignado con acceso total a todos los módulos'
+          : 'Permisos por módulo actualizados con éxito',
         data: {
-          permisosModulosPersonalizados: personalizado,
-          permisosModulos: normalizedMap,
+          permisosModulosPersonalizados: effectivePersonalizado,
+          permisosModulos: effectiveMap,
         },
       };
     });

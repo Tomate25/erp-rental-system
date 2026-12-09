@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateRoleDto } from '../dto/create-role.dto';
 import { UpdateRolePermissionsDto } from '../dto/update-role-permissions.dto';
+import { AssignRoleUserDto } from '../dto/assign-role-user.dto';
 import { Prisma } from '@prisma/client';
 import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
 import { assertEmpresaId } from '../../../common/utils/tenant.util';
@@ -101,6 +102,17 @@ export class RolesService {
               empresaId,
             },
           },
+          include: {
+            usuario: {
+              select: {
+                id: true,
+                nombre: true,
+                apellido: true,
+                email: true,
+                activo: true,
+              },
+            },
+          },
         },
       },
       orderBy: { nombre: 'asc' },
@@ -118,6 +130,15 @@ export class RolesService {
         descripcion: rp.permiso.descripcion,
       })),
       usuarioCount: rol.usuarios.length,
+      usuariosAsignados: rol.usuarios
+        .filter((ur) => Boolean(ur.usuario?.id))
+        .map((ur) => ({
+          id: ur.usuario.id,
+          nombre: ur.usuario.nombre,
+          apellido: ur.usuario.apellido,
+          email: ur.usuario.email,
+          activo: ur.usuario.activo,
+        })),
     }));
   }
 
@@ -272,5 +293,199 @@ export class RolesService {
       success: true,
       message: `Rol "${rol.nombre}" eliminado con éxito`,
     };
+  }
+
+  private contarAdminsActivos(
+    tx: Prisma.TransactionClient,
+    empresaId: string,
+  ): Promise<number> {
+    return tx.usuario.count({
+      where: {
+        empresaId,
+        activo: true,
+        roles: {
+          some: {
+            rol: {
+              nombre: 'ADMIN',
+              OR: [{ empresaId }, { empresaId: null }],
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async assignUserToRole(
+    roleId: string,
+    dto: AssignRoleUserDto,
+    empresaId: string,
+    currentUserId?: string,
+  ) {
+    assertEmpresaId(empresaId);
+    const rol = await this.findOne(roleId, empresaId);
+    const modo = dto.modo || 'AGREGAR';
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM "empresas" WHERE id = ${empresaId} FOR UPDATE`;
+
+      const usuario = await tx.usuario.findFirst({
+        where: { id: dto.usuarioId, empresaId },
+        include: {
+          roles: {
+            include: {
+              rol: true,
+            },
+          },
+        },
+      });
+
+      if (!usuario) {
+        throw new NotFoundException(
+          `No se encontró el usuario con ID: ${dto.usuarioId}`,
+        );
+      }
+
+      const rolesAnteriores = (usuario.roles || []).map((ur) => ur.rol.nombre);
+      const eraAdmin = rolesAnteriores.includes('ADMIN');
+
+      if (modo === 'REEMPLAZAR') {
+        if (eraAdmin && rol.nombre !== 'ADMIN') {
+          const totalAdmins = await this.contarAdminsActivos(tx, empresaId);
+          if (totalAdmins <= 1) {
+            throw new BadRequestException(
+              'No se puede revocar el rol ADMIN al único administrador activo de la empresa',
+            );
+          }
+        }
+        await tx.usuarioRol.deleteMany({
+          where: { usuarioId: usuario.id },
+        });
+        await tx.usuarioRol.createMany({
+          data: [{ usuarioId: usuario.id, rolId: rol.id }],
+        });
+      } else {
+        const yaTieneRol = (usuario.roles || []).some(
+          (ur) => ur.rolId === rol.id || ur.rol?.id === rol.id,
+        );
+        if (!yaTieneRol) {
+          await tx.usuarioRol.createMany({
+            data: [{ usuarioId: usuario.id, rolId: rol.id }],
+          });
+        }
+      }
+
+      // Al otorgar ADMIN, limpiar restricciones personalizadas por módulo para dar acceso completo (21/21)
+      if (rol.nombre === 'ADMIN') {
+        if (tx.usuario?.update) {
+          await tx.usuario.update({
+            where: { id: usuario.id },
+            data: { permisosModulosPersonalizados: false },
+          });
+        }
+        if (tx.usuarioPermisoModulo?.deleteMany) {
+          await tx.usuarioPermisoModulo.deleteMany({
+            where: { usuarioId: usuario.id },
+          });
+        }
+      }
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId: currentUserId ?? null,
+        accion: 'ROL_USUARIO_ASIGNADO',
+        entidadTipo: 'USUARIO',
+        entidadId: usuario.id,
+        detalles: {
+          rolId: rol.id,
+          rolNombre: rol.nombre,
+          modo,
+          rolesAnteriores,
+        },
+      });
+
+      return {
+        success: true,
+        message:
+          rol.nombre === 'ADMIN'
+            ? `Rol ADMIN (acceso completo) asignado a ${usuario.nombre} ${usuario.apellido}.`
+            : `Rol "${rol.nombre}" asignado a ${usuario.nombre} ${usuario.apellido}.`,
+      };
+    });
+  }
+
+  async removeUserFromRole(
+    roleId: string,
+    usuarioId: string,
+    empresaId: string,
+    currentUserId?: string,
+  ) {
+    assertEmpresaId(empresaId);
+    const rol = await this.findOne(roleId, empresaId);
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM "empresas" WHERE id = ${empresaId} FOR UPDATE`;
+
+      const usuario = await tx.usuario.findFirst({
+        where: { id: usuarioId, empresaId },
+        include: {
+          roles: {
+            include: {
+              rol: true,
+            },
+          },
+        },
+      });
+
+      if (!usuario) {
+        throw new NotFoundException(
+          `No se encontró el usuario con ID: ${usuarioId}`,
+        );
+      }
+
+      const tieneRol = (usuario.roles || []).some(
+        (ur) => ur.rolId === rol.id || ur.rol?.id === rol.id,
+      );
+      if (!tieneRol) {
+        throw new BadRequestException(
+          `El usuario no tiene asignado el rol "${rol.nombre}".`,
+        );
+      }
+
+      if ((usuario.roles || []).length <= 1) {
+        throw new BadRequestException(
+          'El usuario debe conservar al menos un rol asignado. Asígnale otro rol primero o reemplázalo desde Usuarios.',
+        );
+      }
+
+      if (rol.nombre === 'ADMIN') {
+        const totalAdmins = await this.contarAdminsActivos(tx, empresaId);
+        if (totalAdmins <= 1) {
+          throw new BadRequestException(
+            'No se puede revocar el rol ADMIN al único administrador activo de la empresa',
+          );
+        }
+      }
+
+      await tx.usuarioRol.deleteMany({
+        where: { usuarioId: usuario.id, rolId: rol.id },
+      });
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId: currentUserId ?? null,
+        accion: 'ROL_USUARIO_REMOVIDO',
+        entidadTipo: 'USUARIO',
+        entidadId: usuario.id,
+        detalles: {
+          rolId: rol.id,
+          rolNombre: rol.nombre,
+        },
+      });
+
+      return {
+        success: true,
+        message: `Rol "${rol.nombre}" removido de ${usuario.nombre} ${usuario.apellido}.`,
+      };
+    });
   }
 }

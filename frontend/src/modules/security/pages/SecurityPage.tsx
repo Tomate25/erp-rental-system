@@ -8,6 +8,8 @@ import {
   getRoles,
   getPermissions,
   updateRolePermissions,
+  assignUserToRole,
+  removeUserFromRole,
   getUsers,
   createUser,
   toggleUserStatus,
@@ -37,6 +39,11 @@ import {
   Copy,
   SlidersHorizontal,
   X,
+  Search,
+  UserCheck,
+  UserMinus,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 
 const ROLE_SUBTITLES: Record<string, string> = {
@@ -91,6 +98,12 @@ export const SecurityPage: React.FC = () => {
   const [isSyncingVendedores, setIsSyncingVendedores] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('ALL');
+  const [roleUserToAssignId, setRoleUserToAssignId] = useState('');
+  const [roleAssignMode, setRoleAssignMode] = useState<'AGREGAR' | 'REEMPLAZAR'>('AGREGAR');
+  const [isAssigningRoleUser, setIsAssigningRoleUser] = useState(false);
+
   const {
     register,
     handleSubmit,
@@ -134,6 +147,7 @@ export const SecurityPage: React.FC = () => {
       if (adminRole) {
         setSelectedRole(adminRole);
         setSelectedPermIds(adminRole.permisos.map((p) => p.id));
+        setRoleAssignMode(adminRole.nombre.toUpperCase() === 'ADMIN' ? 'REEMPLAZAR' : 'AGREGAR');
       } else {
         setSelectedRole(null);
         setSelectedPermIds([]);
@@ -153,6 +167,95 @@ export const SecurityPage: React.FC = () => {
     setSelectedRole(role);
     setSelectedPermIds(role.permisos ? role.permisos.map((p) => p.id) : []);
     setMatrixMsg(null);
+    setRoleUserToAssignId('');
+    setRoleAssignMode(role.nombre.toUpperCase() === 'ADMIN' ? 'REEMPLAZAR' : 'AGREGAR');
+  };
+
+  const refreshSecurityState = async (preserveRoleId?: string | null) => {
+    const [updatedUsers, updatedRoles] = await Promise.all([getUsers(), getRoles()]);
+    setUsersList(updatedUsers);
+    setRoles(updatedRoles);
+    const targetRoleId = preserveRoleId ?? selectedRole?.id;
+    if (targetRoleId) {
+      const updatedCurrent = updatedRoles.find((r) => r.id === targetRoleId);
+      if (updatedCurrent) {
+        setSelectedRole(updatedCurrent);
+        setSelectedPermIds(updatedCurrent.permisos.map((p) => p.id));
+      }
+    }
+    return { updatedUsers, updatedRoles };
+  };
+
+  const handleAssignUserToSelectedRole = async () => {
+    if (!selectedRole || !roleUserToAssignId) return;
+    setIsAssigningRoleUser(true);
+    setMatrixMsg(null);
+    try {
+      const res = await assignUserToRole(selectedRole.id, roleUserToAssignId, roleAssignMode);
+      setRoleUserToAssignId('');
+      await refreshSecurityState(selectedRole.id);
+      setMatrixMsg({
+        type: 'success',
+        text: `${res.message} Si el usuario ya tiene sesión abierta, solo debe recargar la página (F5) para aplicar los cambios.`,
+      });
+    } catch (err: any) {
+      setMatrixMsg({
+        type: 'error',
+        text: err.response?.data?.message || 'No se pudo asignar el usuario al rol.',
+      });
+    } finally {
+      setIsAssigningRoleUser(false);
+    }
+  };
+
+  const handleRemoveUserFromSelectedRole = async (usuarioId: string, nombreCompleto: string) => {
+    if (!selectedRole) return;
+    if (!window.confirm(`¿Quitar el rol "${selectedRole.nombre}" a ${nombreCompleto}?`)) return;
+    setIsAssigningRoleUser(true);
+    setMatrixMsg(null);
+    try {
+      const res = await removeUserFromRole(selectedRole.id, usuarioId);
+      await refreshSecurityState(selectedRole.id);
+      setMatrixMsg({
+        type: 'success',
+        text: res.message,
+      });
+    } catch (err: any) {
+      setMatrixMsg({
+        type: 'error',
+        text: err.response?.data?.message || 'No se pudo quitar el rol al usuario.',
+      });
+    } finally {
+      setIsAssigningRoleUser(false);
+    }
+  };
+
+  const handleQuickGrantAdmin = async (userItem: UserDetail) => {
+    const adminRole = roles.find((r) => r.nombre.toUpperCase() === 'ADMIN');
+    if (!adminRole) {
+      alert('No se encontró el rol ADMIN en el sistema.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `¿Asignar ADMIN completo (acceso total a los ${ERP_MODULES_CATALOG.length} módulos y aprobación de cotizaciones) a ${userItem.nombre} ${userItem.apellido}?`,
+      )
+    ) {
+      return;
+    }
+    setIsSubmitLoading(true);
+    try {
+      const res = await assignUserToRole(adminRole.id, userItem.id, 'REEMPLAZAR');
+      await refreshSecurityState();
+      setSyncFeedback(
+        `${res.message} Si ya tiene sesión iniciada, pídele recargar la página (F5).`,
+      );
+      setTimeout(() => setSyncFeedback(null), 7000);
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'No se pudo asignar el rol ADMIN.');
+    } finally {
+      setIsSubmitLoading(false);
+    }
   };
 
   const handlePermissionToggle = (permId: string) => {
@@ -323,27 +426,32 @@ export const SecurityPage: React.FC = () => {
       setEditRolesError('El usuario debe conservar al menos un rol asignado.');
       return;
     }
+    const isNowAdmin = roles.some(
+      (r) => editingRoleIds.includes(r.id) && r.nombre.toUpperCase() === 'ADMIN',
+    );
+    const effectivePersonalizado = isNowAdmin ? false : editingPersonalized;
     setIsSubmitLoading(true);
     setEditRolesError(null);
     try {
       await updateUserModulePermissions(userToEditRoles.id, {
-        personalizado: editingPersonalized,
-        permisosModulos: editingPersonalized
+        personalizado: effectivePersonalizado,
+        permisosModulos: effectivePersonalizado
           ? mapToModulePermissionItems(editingModulePerms)
           : [],
         rolIds: editingRoleIds,
       });
+      const editedName = `${userToEditRoles.nombre} ${userToEditRoles.apellido}`.trim();
       setIsEditRolesModalOpen(false);
       setUserToEditRoles(null);
-      const [updatedUsers, updatedRoles] = await Promise.all([getUsers(), getRoles()]);
-      setUsersList(updatedUsers);
-      setRoles(updatedRoles);
+      await refreshSecurityState();
       setSyncFeedback(
-        editingPersonalized
-          ? 'Permisos personalizados por módulo actualizados con efecto inmediato.'
-          : 'Roles actualizados con acceso predeterminado del rol.',
+        isNowAdmin
+          ? `ADMIN completo asignado a ${editedName} (acceso total a ${ERP_MODULES_CATALOG.length} módulos). Si tiene sesión abierta, debe recargar (F5).`
+          : effectivePersonalizado
+            ? `Permisos personalizados por módulo actualizados para ${editedName}. Si tiene sesión abierta, debe recargar (F5).`
+            : `Roles de ${editedName} actualizados con acceso predeterminado del rol. Si tiene sesión abierta, debe recargar (F5).`,
       );
-      setTimeout(() => setSyncFeedback(null), 5000);
+      setTimeout(() => setSyncFeedback(null), 7000);
     } catch (err: any) {
       setEditRolesError(err.response?.data?.message || 'Error al actualizar los permisos del usuario.');
     } finally {
@@ -487,6 +595,34 @@ export const SecurityPage: React.FC = () => {
             </div>
           )}
 
+          {/* Barra de búsqueda y filtro rápido de usuarios */}
+          <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Buscar usuario por nombre, correo o rol..."
+                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-slate-400"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={userRoleFilter}
+                onChange={(e) => setUserRoleFilter(e.target.value)}
+                className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-slate-400 cursor-pointer"
+              >
+                <option value="ALL">Todos los roles ({usersList.length})</option>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.nombre}>
+                    {r.nombre} ({r.usuarioCount})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           {/* Tabla corporativa de usuarios */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
@@ -504,7 +640,23 @@ export const SecurityPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {usersList.map((userItem) => {
+                  {usersList
+                    .filter((userItem) => {
+                      const matchesRole =
+                        userRoleFilter === 'ALL' ||
+                        userItem.roles.some((r) => r.nombre === userRoleFilter);
+                      if (!matchesRole) return false;
+                      const q = userSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      const fullName = `${userItem.nombre} ${userItem.apellido}`.toLowerCase();
+                      const rolesTxt = userItem.roles.map((r) => r.nombre.toLowerCase()).join(' ');
+                      return (
+                        fullName.includes(q) ||
+                        userItem.email.toLowerCase().includes(q) ||
+                        rolesTxt.includes(q)
+                      );
+                    })
+                    .map((userItem) => {
                     const isUserAdmin = userItem.roles.some((r) => r.nombre.toUpperCase() === 'ADMIN');
                     const isUserCustom = Boolean(userItem.permisosModulosPersonalizados) && !isUserAdmin;
                     const effectivePerms = isUserCustom
@@ -613,15 +765,29 @@ export const SecurityPage: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditRoles(userItem)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold rounded-lg border border-slate-300 transition-colors cursor-pointer"
-                            title="Configurar roles y permisos por módulo"
-                          >
-                            <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-                            <span>Permisos</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {!isUserAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickGrantAdmin(userItem)}
+                                disabled={isSubmitLoading}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold rounded-lg border border-amber-300 transition-colors cursor-pointer disabled:opacity-50"
+                                title="Asignar rol ADMIN completo (acceso total a todos los módulos)"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
+                                <span>Dar Admin</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditRoles(userItem)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold rounded-lg border border-slate-300 transition-colors cursor-pointer"
+                              title="Configurar roles y permisos por módulo"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                              <span>Roles y Módulos</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -687,11 +853,11 @@ export const SecurityPage: React.FC = () => {
                       <span className="text-[10px] font-medium text-slate-500 tabular-nums">
                         {rol.nombre === 'ADMIN' ? `${ERP_MODULES_CATALOG.length} mód.` : `${modCount} mód.`}
                       </span>
-                      {rol.nombre !== 'ADMIN' && (
+                      {!rol.esSistema && rol.nombre !== 'ADMIN' && (
                         <span
                           onClick={(e) => handleDeleteRole(e, rol.id, rol.nombre)}
                           className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity"
-                          title="Eliminar rol"
+                          title="Eliminar rol personalizado"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </span>
@@ -709,48 +875,212 @@ export const SecurityPage: React.FC = () => {
               <div className="space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Rol: {selectedRole.nombre}
-                    </h3>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Rol: {selectedRole.nombre}
+                      </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          selectedRole.esSistema
+                            ? 'bg-slate-100 text-slate-700 border-slate-200'
+                            : 'bg-blue-50 text-blue-700 border-blue-200'
+                        }`}
+                      >
+                        {selectedRole.esSistema ? 'Rol base del sistema' : 'Rol personalizado'}
+                      </span>
+                    </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {selectedRole.descripcion || ROLE_SUBTITLES[selectedRole.nombre.toUpperCase()] || 'Perfil de acceso del ERP'}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSelectAllPermissions}
-                      className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 cursor-pointer"
-                    >
-                      Marcar todos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDeselectAllPermissions}
-                      className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 cursor-pointer"
-                    >
-                      Limpiar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSavePermissions}
-                      disabled={isSubmitLoading}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1B1D22] hover:bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
-                    >
-                      {isSubmitLoading ? (
-                        <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      ) : (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Guardar</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  {!selectedRole.esSistema && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllPermissions}
+                        className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 cursor-pointer"
+                      >
+                        Marcar todos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDeselectAllPermissions}
+                        className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 cursor-pointer"
+                      >
+                        Limpiar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSavePermissions}
+                        disabled={isSubmitLoading}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1B1D22] hover:bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        {isSubmitLoading ? (
+                          <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Guardar permisos</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Resumen de los 20 módulos predeterminados para este rol */}
+                {matrixMsg && (
+                  <div
+                    className={`px-3.5 py-2.5 rounded-lg text-xs border ${
+                      matrixMsg.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-red-50 border-red-200 text-red-800'
+                    }`}
+                  >
+                    {matrixMsg.text}
+                  </div>
+                )}
+
+                {/* Asignación directa de usuarios a este rol */}
+                {(() => {
+                  const assignedUsers = usersList.filter((u) =>
+                    u.roles.some((r) => r.id === selectedRole.id),
+                  );
+                  const availableUsers = usersList.filter(
+                    (u) => !u.roles.some((r) => r.id === selectedRole.id),
+                  );
+                  return (
+                    <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <UserCheck className="w-4 h-4 text-slate-700" />
+                            <span>
+                              Usuarios con el rol {selectedRole.nombre} ({assignedUsers.length})
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {selectedRole.nombre === 'ADMIN'
+                              ? 'Asigna aquí el rol ADMIN completo a cualquier usuario para otorgarle acceso total y aprobación de cotizaciones.'
+                              : 'Agrega o quita personas de este rol, o ajusta sus módulos individuales en 1 clic.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Selector para asignar un usuario a este rol */}
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                        <select
+                          value={roleUserToAssignId}
+                          onChange={(e) => setRoleUserToAssignId(e.target.value)}
+                          disabled={isAssigningRoleUser || availableUsers.length === 0}
+                          className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-slate-500 cursor-pointer"
+                        >
+                          <option value="">
+                            {availableUsers.length === 0
+                              ? 'Todos los usuarios ya tienen este rol'
+                              : 'Seleccionar usuario para asignar este rol...'}
+                          </option>
+                          {availableUsers.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.nombre} {u.apellido} — {u.email} ({u.roles.map((r) => r.nombre).join(', ') || 'Sin rol'})
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          value={roleAssignMode}
+                          onChange={(e) => setRoleAssignMode(e.target.value as 'AGREGAR' | 'REEMPLAZAR')}
+                          disabled={isAssigningRoleUser}
+                          className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-slate-500 cursor-pointer"
+                          title="Elegir si se suma este rol o si reemplaza los roles actuales del usuario"
+                        >
+                          <option value="REEMPLAZAR">Dejar solo {selectedRole.nombre}</option>
+                          <option value="AGREGAR">Agregar a sus roles actuales</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={handleAssignUserToSelectedRole}
+                          disabled={!roleUserToAssignId || isAssigningRoleUser}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-[#1B1D22] hover:bg-slate-800 text-white text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Asignar {selectedRole.nombre}</span>
+                        </button>
+                      </div>
+
+                      {/* Lista de usuarios actualmente con este rol */}
+                      {assignedUsers.length > 0 ? (
+                        <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[240px] overflow-y-auto">
+                          {assignedUsers.map((u) => (
+                            <div
+                              key={u.id}
+                              className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      u.activo ? 'bg-emerald-600' : 'bg-slate-300'
+                                    }`}
+                                  />
+                                  <span className="text-xs font-semibold text-slate-900 truncate">
+                                    {u.nombre} {u.apellido}
+                                  </span>
+                                  {!u.activo && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">
+                                      Inactivo
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-mono text-slate-500 truncate">
+                                  {u.email}
+                                  {u.roles.length > 1
+                                    ? ` · Roles: ${u.roles.map((r) => r.nombre).join(', ')}`
+                                    : ''}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditRoles(u)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-md text-[11px] font-semibold cursor-pointer"
+                                  title="Editar roles y accesos por módulo de este usuario"
+                                >
+                                  <SlidersHorizontal className="w-3 h-3" />
+                                  <span>Módulos</span>
+                                </button>
+                                {u.roles.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveUserFromSelectedRole(
+                                        u.id,
+                                        `${u.nombre} ${u.apellido}`,
+                                      )
+                                    }
+                                    disabled={isAssigningRoleUser}
+                                    className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-red-50 text-red-700 border border-red-200 rounded-md text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                    title={`Quitar rol ${selectedRole.nombre}`}
+                                  >
+                                    <UserMinus className="w-3 h-3" />
+                                    <span>Quitar</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-500 italic px-1">
+                          Aún no hay usuarios asignados al rol {selectedRole.nombre}.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Resumen de los módulos predeterminados para este rol */}
                 {(() => {
                   const defaultRoleMap = getDefaultModulePermissionsForRoles([selectedRole.nombre]);
                   const enabledModules = ERP_MODULES_CATALOG.filter((m) => Boolean(defaultRoleMap[m.id]));
@@ -762,7 +1092,7 @@ export const SecurityPage: React.FC = () => {
                             Módulos habilitados por defecto ({enabledModules.length} de {ERP_MODULES_CATALOG.length})
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            Para asignar módulos puntuales con nivel Solo ver o Escribir a una persona específica, usa la pestaña Usuarios.
+                            Para personalizar módulos específicos (Sin acceso / Solo ver / Escribir) a una persona, haz clic en &ldquo;Módulos&rdquo; junto al usuario o usa la pestaña Usuarios.
                           </p>
                         </div>
                         <button
@@ -771,7 +1101,7 @@ export const SecurityPage: React.FC = () => {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-[11px] font-semibold cursor-pointer"
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-                          <span>Configurar por usuario</span>
+                          <span>Ver todos los usuarios</span>
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -794,37 +1124,37 @@ export const SecurityPage: React.FC = () => {
                   );
                 })()}
 
-                {matrixMsg && (
-                  <div
-                    className={`px-3.5 py-2.5 rounded-lg text-xs border ${
-                      matrixMsg.type === 'success'
-                        ? 'bg-slate-50 border-slate-300 text-slate-800'
-                        : 'bg-red-50 border-red-200 text-red-800'
-                    }`}
-                  >
-                    {matrixMsg.text}
-                  </div>
-                )}
-
                 {/* Permisos técnicos del rol */}
                 <div className="space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    Permisos registrados del rol ({selectedPermIds.length} de {permissions.length})
-                  </p>
-                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Permisos técnicos del rol ({selectedPermIds.length} de {permissions.length})
+                    </p>
+                    {selectedRole.esSistema && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                        <Lock className="w-3 h-3" />
+                        <span>Perfil base protegido (edita accesos por usuario arriba)</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[260px] overflow-y-auto">
                     {permissions.map((perm) => {
                       const isChecked = selectedPermIds.includes(perm.id);
+                      const isReadOnly = Boolean(selectedRole.esSistema);
                       return (
                         <label
                           key={perm.id}
-                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-50/70 cursor-pointer"
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 ${
+                            isReadOnly ? 'bg-slate-50/40 cursor-default' : 'hover:bg-slate-50/70 cursor-pointer'
+                          }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <input
                               type="checkbox"
                               checked={isChecked}
-                              onChange={() => handlePermissionToggle(perm.id)}
-                              className="rounded border-slate-300 text-slate-900 focus:ring-0 cursor-pointer"
+                              disabled={isReadOnly}
+                              onChange={() => !isReadOnly && handlePermissionToggle(perm.id)}
+                              className="rounded border-slate-300 text-slate-900 focus:ring-0 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
                             />
                             <div className="min-w-0">
                               <span className="block font-mono text-xs font-semibold text-slate-900">
@@ -1192,9 +1522,45 @@ export const SecurityPage: React.FC = () => {
               )}
 
               {/* Selección sobria de Roles */}
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-slate-900">Rol base asignado</p>
-                <div className="border border-slate-200 rounded-lg p-2 bg-slate-50/50 max-h-[156px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900">Rol base asignado</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {roles.find((r) => r.nombre.toUpperCase() === 'ADMIN') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const adminRol = roles.find((r) => r.nombre.toUpperCase() === 'ADMIN');
+                          if (!adminRol) return;
+                          setEditingRoleIds([adminRol.id]);
+                          setEditingPersonalized(false);
+                          setEditRolesError(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3 h-3 text-amber-700" />
+                        <span>Perfil Admin completo</span>
+                      </button>
+                    )}
+                    {roles.find((r) => r.nombre.toUpperCase() === 'GERENTE') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const gerenteRol = roles.find((r) => r.nombre.toUpperCase() === 'GERENTE');
+                          if (!gerenteRol) return;
+                          setEditingRoleIds([gerenteRol.id]);
+                          setEditingPersonalized(false);
+                          setEditingModulePerms(getDefaultModulePermissionsForRoles(['GERENTE']));
+                          setEditRolesError(null);
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Perfil Gerente
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/50 max-h-[240px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
                   {roles.map((rol) => {
                     const isChecked = editingRoleIds.includes(rol.id);
                     const subtitle =

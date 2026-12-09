@@ -29,8 +29,18 @@ describe('RolesService Multi-Tenant & RBAC Protection', () => {
       usuarioRol: {
         count: jest.fn(),
         deleteMany: jest.fn(),
+        createMany: jest.fn(),
+      },
+      usuario: {
+        findFirst: jest.fn(),
+        count: jest.fn(),
+        update: jest.fn(),
+      },
+      usuarioPermisoModulo: {
+        deleteMany: jest.fn(),
       },
       auditoria: { create: jest.fn() },
+      $executeRaw: jest.fn().mockResolvedValue(1),
       $transaction: jest.fn(async (cb) => cb(prisma)),
     };
 
@@ -360,6 +370,119 @@ describe('RolesService Multi-Tenant & RBAC Protection', () => {
         where: { id: 'rol-custom-a' },
       });
       expect(res.success).toBe(true);
+    });
+  });
+
+  describe('assignUserToRole & removeUserFromRole', () => {
+    it('asigna rol ADMIN completo limpiando restricciones personalizadas por módulo', async () => {
+      prisma.rol.findUnique.mockResolvedValue({
+        id: 'rol-admin',
+        nombre: 'ADMIN',
+        empresaId: null,
+        permisos: [],
+      });
+      prisma.usuario.findFirst.mockResolvedValue({
+        id: 'user-1',
+        nombre: 'Carlos',
+        apellido: 'Sánchez',
+        empresaId: 'empresa-a',
+        roles: [{ rolId: 'rol-comercial', rol: { id: 'rol-comercial', nombre: 'COMERCIAL' } }],
+      });
+
+      const res = await service.assignUserToRole(
+        'rol-admin',
+        { usuarioId: 'user-1', modo: 'REEMPLAZAR' },
+        'empresa-a',
+        'admin-1',
+      );
+
+      expect(res.success).toBe(true);
+      expect(prisma.usuarioRol.deleteMany).toHaveBeenCalledWith({
+        where: { usuarioId: 'user-1' },
+      });
+      expect(prisma.usuarioRol.createMany).toHaveBeenCalledWith({
+        data: [{ usuarioId: 'user-1', rolId: 'rol-admin' }],
+      });
+      expect(prisma.usuario.update).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        data: { permisosModulosPersonalizados: false },
+      });
+      expect(prisma.usuarioPermisoModulo.deleteMany).toHaveBeenCalledWith({
+        where: { usuarioId: 'user-1' },
+      });
+    });
+
+    it('impide reemplazar el rol del único administrador activo por un rol no-ADMIN', async () => {
+      prisma.rol.findUnique.mockResolvedValue({
+        id: 'rol-comercial',
+        nombre: 'COMERCIAL',
+        empresaId: null,
+        permisos: [],
+      });
+      prisma.usuario.findFirst.mockResolvedValue({
+        id: 'admin-unico',
+        nombre: 'Admin',
+        apellido: 'Principal',
+        empresaId: 'empresa-a',
+        roles: [{ rolId: 'rol-admin', rol: { id: 'rol-admin', nombre: 'ADMIN' } }],
+      });
+      prisma.usuario.count.mockResolvedValue(1);
+
+      await expect(
+        service.assignUserToRole(
+          'rol-comercial',
+          { usuarioId: 'admin-unico', modo: 'REEMPLAZAR' },
+          'empresa-a',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.usuarioRol.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('impide quitar un rol si es el único rol del usuario', async () => {
+      prisma.rol.findUnique.mockResolvedValue({
+        id: 'rol-comercial',
+        nombre: 'COMERCIAL',
+        empresaId: null,
+        permisos: [],
+      });
+      prisma.usuario.findFirst.mockResolvedValue({
+        id: 'user-1',
+        nombre: 'Carlos',
+        apellido: 'Sánchez',
+        empresaId: 'empresa-a',
+        roles: [{ rolId: 'rol-comercial', rol: { id: 'rol-comercial', nombre: 'COMERCIAL' } }],
+      });
+
+      await expect(
+        service.removeUserFromRole('rol-comercial', 'user-1', 'empresa-a'),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.usuarioRol.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('permite quitar un rol cuando el usuario conserva otro rol', async () => {
+      prisma.rol.findUnique.mockResolvedValue({
+        id: 'rol-comercial',
+        nombre: 'COMERCIAL',
+        empresaId: null,
+        permisos: [],
+      });
+      prisma.usuario.findFirst.mockResolvedValue({
+        id: 'user-1',
+        nombre: 'Carlos',
+        apellido: 'Sánchez',
+        empresaId: 'empresa-a',
+        roles: [
+          { rolId: 'rol-comercial', rol: { id: 'rol-comercial', nombre: 'COMERCIAL' } },
+          { rolId: 'rol-admin', rol: { id: 'rol-admin', nombre: 'ADMIN' } },
+        ],
+      });
+
+      const res = await service.removeUserFromRole('rol-comercial', 'user-1', 'empresa-a');
+
+      expect(res.success).toBe(true);
+      expect(prisma.usuarioRol.deleteMany).toHaveBeenCalledWith({
+        where: { usuarioId: 'user-1', rolId: 'rol-comercial' },
+      });
     });
   });
 });

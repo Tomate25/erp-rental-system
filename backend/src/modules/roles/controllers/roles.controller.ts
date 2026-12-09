@@ -12,6 +12,7 @@ import {
 import { RolesService } from '../services/roles.service';
 import { CreateRoleDto } from '../dto/create-role.dto';
 import { UpdateRolePermissionsDto } from '../dto/update-role-permissions.dto';
+import { AssignRoleUserDto } from '../dto/assign-role-user.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
@@ -85,6 +86,38 @@ export class RolesController {
     return this.rolesService.updatePermissions(
       id,
       updateDto,
+      empresaId,
+      currentUserId,
+    );
+  }
+
+  @Post(':id/usuarios')
+  @Roles('ADMIN')
+  async assignUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() assignDto: AssignRoleUserDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') currentUserId: string,
+  ) {
+    return this.rolesService.assignUserToRole(
+      id,
+      assignDto,
+      empresaId,
+      currentUserId,
+    );
+  }
+
+  @Delete(':id/usuarios/:usuarioId')
+  @Roles('ADMIN')
+  async removeUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('usuarioId', ParseUUIDPipe) usuarioId: string,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') currentUserId: string,
+  ) {
+    return this.rolesService.removeUserFromRole(
+      id,
+      usuarioId,
       empresaId,
       currentUserId,
     );

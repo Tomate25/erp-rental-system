@@ -54,6 +54,28 @@ export const updateRolePermissions = async (roleId: string, permisoIds: string[]
   await api.put(`/roles/${roleId}/permisos`, { permisoIds });
 };
 
+export const assignUserToRole = async (
+  roleId: string,
+  usuarioId: string,
+  modo: 'AGREGAR' | 'REEMPLAZAR' = 'AGREGAR',
+): Promise<{ success: boolean; message: string }> => {
+  const response = await api.post<{ success: boolean; message: string }>(
+    `/roles/${roleId}/usuarios`,
+    { usuarioId, modo },
+  );
+  return response.data;
+};
+
+export const removeUserFromRole = async (
+  roleId: string,
+  usuarioId: string,
+): Promise<{ success: boolean; message: string }> => {
+  const response = await api.delete<{ success: boolean; message: string }>(
+    `/roles/${roleId}/usuarios/${usuarioId}`,
+  );
+  return response.data;
+};
+
 // --- USUARIOS ---
 
 export const getUsers = async (): Promise<UserDetail[]> => {

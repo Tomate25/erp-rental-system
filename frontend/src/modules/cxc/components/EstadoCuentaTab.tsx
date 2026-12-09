@@ -1,7 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import type { EstadoCuentaResponse, MonedaTipo } from '../types/cxc.types';
+import type {
+  ClienteEstadoCuentaOption,
+  EstadoCuentaResponse,
+  MonedaTipo,
+} from '../types/cxc.types';
 import { cxcApi } from '../services/cxc.api';
-import { Printer, ShieldCheck, ArrowDownRight, ArrowUpRight } from 'lucide-react';
+import {
+  exportEstadoCuentaExcel,
+  exportTodosEstadosCuentaExcel,
+  printEstadoCuentaPdf,
+  printTodosEstadosCuentaPdf,
+} from '../services/export-estado-cuenta.service';
+import {
+  Printer,
+  ShieldCheck,
+  ArrowDownRight,
+  ArrowUpRight,
+  Download,
+  FileSpreadsheet,
+  Files,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
 
 interface EstadoCuentaTabProps {
   clientes: Array<{ id: string; nombre: string; rfc: string }>;
@@ -14,11 +34,40 @@ export const EstadoCuentaTab: React.FC<EstadoCuentaTabProps> = ({
   clienteInicialId,
   moneda,
 }) => {
-  const [selectedClienteId, setSelectedClienteId] = useState<string>(clienteInicialId || (clientes[0]?.id || ''));
+  const [clientesCatalogo, setClientesCatalogo] = useState<ClienteEstadoCuentaOption[]>(
+    clientes.map((c) => ({ id: c.id, nombre: c.nombre, rfc: c.rfc })),
+  );
+  const [selectedClienteId, setSelectedClienteId] = useState<string>(
+    clienteInicialId || clientes[0]?.id || '',
+  );
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
+  const [soloConMovimientos, setSoloConMovimientos] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [downloadingSingle, setDownloadingSingle] = useState(false);
+  const [downloadingAllExcel, setDownloadingAllExcel] = useState(false);
+  const [downloadingAllPdf, setDownloadingAllPdf] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [estadoCuenta, setEstadoCuenta] = useState<EstadoCuentaResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    cxcApi
+      .getClientesEstadoCuenta()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+        setClientesCatalogo(list);
+        setSelectedClienteId((prev) => prev || clienteInicialId || list[0].id);
+      })
+      .catch(() => {
+        if (!cancelled && clientes.length > 0) {
+          setClientesCatalogo(clientes);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientes, clienteInicialId]);
 
   useEffect(() => {
     if (clienteInicialId) {
@@ -48,6 +97,98 @@ export const EstadoCuentaTab: React.FC<EstadoCuentaTabProps> = ({
     }
   };
 
+  const handleDescargarIndividualExcel = async () => {
+    if (!estadoCuenta) return;
+    setDownloadingSingle(true);
+    setFeedback(null);
+    try {
+      const fileName = await exportEstadoCuentaExcel(estadoCuenta);
+      setFeedback({
+        type: 'success',
+        message: `Estado de cuenta descargado en Excel: ${fileName}`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message || 'No se pudo descargar el estado de cuenta en Excel.',
+      });
+    } finally {
+      setDownloadingSingle(false);
+    }
+  };
+
+  const handleDescargarTodosExcel = async () => {
+    setDownloadingAllExcel(true);
+    setFeedback(null);
+    try {
+      const payload = await cxcApi.getTodosEstadosCuenta({
+        moneda,
+        fechaDesde: fechaDesde || undefined,
+        fechaHasta: fechaHasta || undefined,
+        soloConMovimientos,
+      });
+      if (!payload.estadosCuenta || payload.estadosCuenta.length === 0) {
+        setFeedback({
+          type: 'error',
+          message:
+            'No hay estados de cuenta que coincidan con el filtro actual. Desmarca "Solo con movimientos" para descargar todos los clientes.',
+        });
+        return;
+      }
+      const fileName = await exportTodosEstadosCuentaExcel(payload);
+      setFeedback({
+        type: 'success',
+        message: `Se descargaron ${payload.estadosCuenta.length} estados de cuenta en Excel: ${fileName}`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message:
+          err?.response?.data?.message ||
+          err?.message ||
+          'No se pudieron descargar todos los estados de cuenta.',
+      });
+    } finally {
+      setDownloadingAllExcel(false);
+    }
+  };
+
+  const handleDescargarTodosPdf = async () => {
+    setDownloadingAllPdf(true);
+    setFeedback(null);
+    try {
+      const payload = await cxcApi.getTodosEstadosCuenta({
+        moneda,
+        fechaDesde: fechaDesde || undefined,
+        fechaHasta: fechaHasta || undefined,
+        soloConMovimientos,
+      });
+      if (!payload.estadosCuenta || payload.estadosCuenta.length === 0) {
+        setFeedback({
+          type: 'error',
+          message:
+            'No hay estados de cuenta que coincidan con el filtro actual. Desmarca "Solo con movimientos" para generar todos.',
+        });
+        return;
+      }
+      printTodosEstadosCuentaPdf(payload);
+      setFeedback({
+        type: 'success',
+        message: `Vista PDF / Impresión generada para ${payload.estadosCuenta.length} estados de cuenta.`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message:
+          err?.response?.data?.message ||
+          err?.message ||
+          'No se pudo generar el PDF consolidado de estados de cuenta.',
+      });
+    } finally {
+      setDownloadingAllPdf(false);
+    }
+  };
+
   const formatMonto = (valor: number) => {
     const symbol = moneda === 'USD' ? '$' : 'C$';
     return `${symbol} ${valor.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -55,55 +196,143 @@ export const EstadoCuentaTab: React.FC<EstadoCuentaTabProps> = ({
 
   return (
     <div className="space-y-4 font-sans">
-      {/* Selector de Cliente y Rango de Fechas */}
-      <div className="bg-white p-4 rounded-2xl border border-[#E5E8EE] shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="w-72">
-            <label className="block text-[11px] font-bold text-[#747780] uppercase mb-1">Seleccionar Cliente</label>
-            <select
-              value={selectedClienteId}
-              onChange={(e) => setSelectedClienteId(e.target.value)}
-              className="w-full px-3 py-1.5 text-xs bg-white border border-[#E5E8EE] rounded-xl focus:ring-1 focus:ring-[#1A73E8] focus:border-[#1A73E8] font-bold text-[#1B1D22]"
+      {/* Selector de Cliente, Rango de Fechas y Descargas */}
+      <div className="bg-white p-4 rounded-2xl border border-[#E5E8EE] shadow-xs space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="w-80">
+              <label className="block text-[11px] font-bold text-[#747780] uppercase mb-1">
+                Seleccionar Cliente ({clientesCatalogo.length})
+              </label>
+              <select
+                value={selectedClienteId}
+                onChange={(e) => setSelectedClienteId(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#E5E8EE] rounded-xl focus:ring-1 focus:ring-[#1A73E8] focus:border-[#1A73E8] font-bold text-[#1B1D22]"
+              >
+                <option value="">-- Seleccionar cliente --</option>
+                {clientesCatalogo.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre} ({c.rfc || 'Sin RUC'})
+                    {c.totalMovimientos && c.totalMovimientos > 0
+                      ? ` · ${c.totalMovimientos} mov.`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#747780] uppercase mb-1">Desde</label>
+              <input
+                type="date"
+                value={fechaDesde}
+                onChange={(e) => setFechaDesde(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-white border border-[#E5E8EE] rounded-xl text-[#1B1D22] font-medium"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#747780] uppercase mb-1">Hasta</label>
+              <input
+                type="date"
+                value={fechaHasta}
+                onChange={(e) => setFechaHasta(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-white border border-[#E5E8EE] rounded-xl text-[#1B1D22] font-medium"
+              />
+            </div>
+          </div>
+
+          {/* Botones de Descarga Individual */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDescargarIndividualExcel}
+              disabled={!estadoCuenta || downloadingSingle}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl hover:bg-emerald-100 disabled:opacity-50 shadow-xs cursor-pointer transition-all"
             >
-              <option value="">-- Seleccionar cliente --</option>
-              {clientes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nombre} ({c.rfc || 'Sin RUC'})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-[#747780] uppercase mb-1">Desde</label>
-            <input
-              type="date"
-              value={fechaDesde}
-              onChange={(e) => setFechaDesde(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#E5E8EE] rounded-xl text-[#1B1D22] font-medium"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-[#747780] uppercase mb-1">Hasta</label>
-            <input
-              type="date"
-              value={fechaHasta}
-              onChange={(e) => setFechaHasta(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#E5E8EE] rounded-xl text-[#1B1D22] font-medium"
-            />
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              {downloadingSingle ? 'Generando...' : 'Descargar Excel'}
+            </button>
+            <button
+              type="button"
+              onClick={() => estadoCuenta && printEstadoCuentaPdf(estadoCuenta)}
+              disabled={!estadoCuenta}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#1A73E8] text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 shadow-xs cursor-pointer transition-all"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimir / PDF
+            </button>
           </div>
         </div>
 
-        <button
-          onClick={() => window.print()}
-          disabled={!estadoCuenta}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-[#1A73E8] text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 shadow-xs cursor-pointer transition-all"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          Imprimir Estado de Cuenta
-        </button>
+        {/* Barra de Descarga Masiva de TODOS los Estados de Cuenta */}
+        <div className="pt-3 border-t border-[#E5E8EE] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs font-black text-[#1B1D22] flex items-center gap-1.5">
+              <Files className="w-4 h-4 text-[#1A73E8]" />
+              Descarga Masiva (Todos los Clientes)
+            </span>
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#37474F] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={soloConMovimientos}
+                onChange={(e) => setSoloConMovimientos(e.target.checked)}
+                className="rounded border-slate-300 text-[#1A73E8] focus:ring-[#1A73E8]"
+              />
+              Solo clientes con movimientos / saldo
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDescargarTodosExcel}
+              disabled={downloadingAllExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-50 shadow-xs cursor-pointer transition-all"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {downloadingAllExcel
+                ? 'Descargando todos...'
+                : 'Descargar Todos los Estados de Cuenta (Excel)'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDescargarTodosPdf}
+              disabled={downloadingAllPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50 shadow-xs cursor-pointer transition-all"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              {downloadingAllPdf ? 'Generando PDF...' : 'Descargar Todos (PDF / Imprimir)'}
+            </button>
+          </div>
+        </div>
       </div>
+
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            <span>{feedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] underline cursor-pointer shrink-0"
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="p-12 text-center text-[#747780] font-medium bg-white rounded-2xl border border-[#E5E8EE]">
@@ -111,7 +340,7 @@ export const EstadoCuentaTab: React.FC<EstadoCuentaTabProps> = ({
         </div>
       ) : !estadoCuenta ? (
         <div className="p-12 text-center text-[#747780] font-medium bg-white rounded-2xl border border-[#E5E8EE]">
-          Seleccione un cliente para ver su estado de cuenta oficial.
+          Seleccione un cliente para ver su estado de cuenta oficial o utilice los botones de descarga masiva.
         </div>
       ) : (
         <div className="space-y-4">

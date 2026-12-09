@@ -699,22 +699,30 @@ enum TipoCobro {
 }
 
 model DetalleCotizacion {
-  id             String     @id @default(uuid())
-  cotizacionId   String     @map("cotizacion_id")
-  cotizacion     Cotizacion @relation(fields: [cotizacionId], references: [id], onDelete: Cascade)
-  productoId     String?    @map("producto_id")
-  producto       Producto?  @relation(fields: [productoId], references: [id])
-  equipoId       String?    @map("equipo_id")
-  equipo         Equipo?    @relation(fields: [equipoId], references: [id])
-  descripcion    String
-  tipoCobro      TipoCobro  @default(POR_DIA) @map("tipo_cobro")
-  cantidad       Int        @default(1)
-  dias           Decimal?   @default(1) @db.Decimal(10, 2)
-  horas          Decimal?   @db.Decimal(10, 2)
-  precioUnitario Decimal     @map("precio_unitario") @db.Decimal(14, 4)
-  nivelPrecio    NivelPrecio @default(PRECIO_A) @map("nivel_precio")
-  descuento      Decimal     @default(0.0) @db.Decimal(12, 2)
-  subtotal       Decimal    @db.Decimal(12, 2)
+  id                               String      @id @default(uuid())
+  cotizacionId                     String      @map("cotizacion_id")
+  cotizacion                       Cotizacion  @relation(fields: [cotizacionId], references: [id], onDelete: Cascade)
+  productoId                       String?     @map("producto_id")
+  producto                         Producto?   @relation(fields: [productoId], references: [id])
+  equipoId                         String?     @map("equipo_id")
+  equipo                           Equipo?     @relation(fields: [equipoId], references: [id])
+  descripcion                      String
+  tipoCobro                        TipoCobro   @default(POR_DIA) @map("tipo_cobro")
+  cantidad                         Int         @default(1)
+  dias                             Decimal?    @default(1) @db.Decimal(10, 2)
+  horas                            Decimal?    @db.Decimal(10, 2)
+  precioUnitario                   Decimal     @map("precio_unitario") @db.Decimal(14, 4)
+  nivelPrecio                      NivelPrecio @default(PRECIO_A) @map("nivel_precio")
+  descuento                        Decimal     @default(0.0) @db.Decimal(12, 2)
+  subtotal                         Decimal     @db.Decimal(12, 2)
+  requiereRentaExterna             Boolean     @default(false) @map("requiere_renta_externa")
+  disponibilidadExternaConfirmada  Boolean     @default(false) @map("disponibilidad_externa_confirmada")
+  proveedorExternoNombre           String?     @map("proveedor_externo_nombre")
+  costoRentaExterna                Decimal?    @map("costo_renta_externa") @db.Decimal(14, 4)
+  fechaConfirmacionDisponibilidad  DateTime?   @map("fecha_confirmacion_disponibilidad")
+  confirmadoPorId                  String?     @map("confirmado_por_id")
+  notasRentaExterna                String?     @map("notas_renta_externa")
+  equipoSustitutoId                String?     @map("equipo_sustituto_id")
 
   @@map("detalle_cotizacion")
 }
@@ -1287,6 +1295,7 @@ model Pago {
   id             String     @id @default(uuid())
   facturaId      String     @map("factura_id")
   factura        Factura    @relation(fields: [facturaId], references: [id], onDelete: Cascade)
+  numeroRecibo   String?    @map("numero_recibo")
   monto          Decimal    @db.Decimal(12, 2)
   fechaPago      DateTime   @default(now()) @map("fecha_pago")
   metodo         MetodoPago
@@ -1295,6 +1304,7 @@ model Pago {
   comprobanteUrl String?    @map("comprobante_url")
   createdAt      DateTime   @default(now()) @map("created_at")
 
+  @@index([numeroRecibo])
   @@map("pagos")
 }
 

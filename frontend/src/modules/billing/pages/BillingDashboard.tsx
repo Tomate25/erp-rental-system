@@ -313,10 +313,11 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
       if (invoiceSearch.trim()) {
         const query = invoiceSearch.toLowerCase().trim();
         const folioMatch = inv.folio?.toLowerCase().includes(query);
+        const reciboMatch = (inv.pagos || []).some((p) => p.numeroRecibo?.toLowerCase().includes(query));
         const clienteMatch = inv.cliente?.nombre?.toLowerCase().includes(query);
         const cotizacionMatch = inv.cotizacion?.numeroCotizacion?.toLowerCase().includes(query);
         const contratoMatch = inv.contrato?.codigo?.toLowerCase().includes(query);
-        if (!folioMatch && !clienteMatch && !cotizacionMatch && !contratoMatch) return false;
+        if (!folioMatch && !reciboMatch && !clienteMatch && !cotizacionMatch && !contratoMatch) return false;
       }
 
       return true;
@@ -743,9 +744,9 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
                                   key={pago.id}
                                   onClick={() => setViewingReceipt({ factura: inv, pago })}
                                   className="btn-precision-outline text-xs py-1.5 px-2.5"
-                                  title={`Ver / imprimir recibo del pago ${index + 1}`}
+                                  title={`Ver / imprimir recibo ${pago.numeroRecibo ? `N.º ${pago.numeroRecibo}` : `del pago ${index + 1}`}`}
                                 >
-                                  <Printer className="w-3.5 h-3.5" /> Recibo {index + 1}
+                                  <Printer className="w-3.5 h-3.5" /> Recibo {pago.numeroRecibo || index + 1}
                                 </button>
                               ))}
 

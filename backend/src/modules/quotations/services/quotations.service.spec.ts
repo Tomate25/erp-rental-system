@@ -565,7 +565,7 @@ describe('QuotationsService', () => {
     );
   });
 
-  it('findAll no permite bypass con all=true si el usuario solo tiene rol comercial', async () => {
+  it('findAll permite consultar todas las cotizaciones con all=true a usuarios comerciales (para ver quién las creó)', async () => {
     prisma.cotizacion.findMany.mockResolvedValue([]);
     const userComercial = { id: 'asesor-1', roles: ['COMERCIAL'] };
 
@@ -573,32 +573,28 @@ describe('QuotationsService', () => {
 
     expect(prisma.cotizacion.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          AND: [
-            {
-              OR: [
-                { asesorId: 'asesor-1' },
-                { cliente: { vendedorId: 'asesor-1' } },
-              ],
-            },
+        where: {
+          OR: [
+            { empresaId: 'empresa-a' },
+            { cliente: { empresaId: 'empresa-a' } },
           ],
-        }),
+        },
       }),
     );
   });
 
-  it('findOne rechaza con 403 Forbidden si el usuario comercial consulta cotización de otro asesor', async () => {
-    prisma.cotizacion.findFirst.mockResolvedValue({
+  it('findOne permite al usuario comercial consultar en solo lectura cotización de otro asesor de la misma empresa', async () => {
+    const cotAjena = {
       id: 'cot-1',
       empresaId: 'empresa-a',
       asesorId: 'otro-asesor',
       cliente: { vendedorId: 'otro-asesor' },
-    });
+    };
+    prisma.cotizacion.findFirst.mockResolvedValue(cotAjena);
     const userComercial = { id: 'asesor-1', roles: ['COMERCIAL'] };
 
-    await expect(
-      service.findOne('cot-1', 'empresa-a', userComercial),
-    ).rejects.toThrow(ForbiddenException);
+    const result = await service.findOne('cot-1', 'empresa-a', userComercial);
+    expect(result).toBe(cotAjena);
   });
 
   it('findOne permite al usuario comercial consultar su propia cotización', async () => {
@@ -629,7 +625,7 @@ describe('QuotationsService', () => {
     expect(result).toBe(cotizacionAjena);
   });
 
-  it('findVersionsByNumber restringe versiones al asesor autenticado cuando solo tiene rol comercial', async () => {
+  it('findVersionsByNumber permite a usuarios comerciales consultar el historial de versiones de la empresa', async () => {
     prisma.cotizacion.findMany.mockResolvedValue([]);
     const userComercial = { id: 'asesor-1', roles: ['COMERCIAL'] };
 
@@ -637,18 +633,40 @@ describe('QuotationsService', () => {
 
     expect(prisma.cotizacion.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          AND: [
-            {
-              OR: [
-                { asesorId: 'asesor-1' },
-                { cliente: { vendedorId: 'asesor-1' } },
-              ],
-            },
+        where: {
+          numeroCotizacion: 'COT-001',
+          OR: [
+            { empresaId: 'empresa-a' },
+            { cliente: { empresaId: 'empresa-a' } },
           ],
-        }),
+        },
       }),
     );
+  });
+
+  it('update sigue rechazando con 403 Forbidden si un usuario comercial intenta modificar cotización de otro asesor', async () => {
+    prisma.cotizacion.findFirst.mockResolvedValue({
+      id: 'cot-1',
+      empresaId: 'empresa-a',
+      asesorId: 'otro-asesor',
+      clienteId: 'cli-1',
+      cliente: { vendedorId: 'otro-asesor' },
+      items: [],
+    });
+    prisma.cotizacion.findUnique.mockResolvedValue({
+      id: 'cot-1',
+      empresaId: 'empresa-a',
+      asesorId: 'otro-asesor',
+      clienteId: 'cli-1',
+      cliente: { vendedorId: 'otro-asesor' },
+      items: [],
+      contratos: [],
+    });
+    const userComercial = { id: 'asesor-1', roles: ['COMERCIAL'] };
+
+    await expect(
+      service.update('cot-1', { proyecto: 'Hack' }, 'empresa-a', 'asesor-1', userComercial),
+    ).rejects.toThrow(ForbiddenException);
   });
 
   it('update rechaza reasignar asesorId a otro asesor si el usuario solo tiene rol comercial', async () => {

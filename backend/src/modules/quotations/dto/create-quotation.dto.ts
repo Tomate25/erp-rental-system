@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsEnum,
@@ -83,6 +84,15 @@ export class QuotationItemDto {
   @IsOptional()
   @Max(LIMITS.MONEY_MAX)
   subtotal?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  requiereRentaExterna?: boolean;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  notasRentaExterna?: string;
 }
 
 export class CreateQuotationDto {

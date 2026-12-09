@@ -293,5 +293,44 @@ describe('CxC Module - Unit Tests', () => {
       // Saldo final resultante debe ser 0
       expect(estado.resumen.saldoActualVisualizado).toBe(0);
     });
+
+    it('debe generar la descarga consolidada de todos los estados de cuenta en obtenerTodosEstadosCuenta', async () => {
+      mockPrisma.empresa = {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'emp-1',
+          nombre: 'BM Construcciones',
+          rfc: 'RUC-BM',
+          direccion: 'Managua',
+          telefono: '2222-2222',
+        }),
+      };
+      mockPrisma.cliente.findMany = jest.fn().mockResolvedValue([
+        { id: 'cli-1', nombre: 'Alpha S.A.', rfc: 'J0310001', esRetenedor: false },
+        { id: 'cli-2', nombre: 'Beta Ltda.', rfc: 'J0310002', esRetenedor: true },
+      ]);
+      mockPrisma.factura.findMany.mockResolvedValue([
+        {
+          id: 'fac-1',
+          clienteId: 'cli-1',
+          folio: 'FAC-001',
+          total: 1000,
+          moneda: 'NIO',
+          fechaEmision: new Date('2026-11-01'),
+          tipoCambioEmision: 1,
+          estadoCxc: 'EMITIDA',
+          pagos: [{ id: 'p-1', monto: 400, metodo: 'EFECTIVO', fechaPago: new Date('2026-11-02') }],
+        },
+      ]);
+
+      const todos = await service.obtenerTodosEstadosCuenta('emp-1', 'NIO', undefined, undefined, false);
+      expect(todos.resumenGlobal.totalClientes).toBe(2);
+      expect(todos.resumenGlobal.clientesConMovimientos).toBe(1);
+      expect(todos.resumenGlobal.saldoTotal).toBe(600);
+      expect(todos.estadosCuenta[0].cliente.nombre).toBe('Alpha S.A.');
+      expect(todos.estadosCuenta[0].resumen.saldoActualVisualizado).toBe(600);
+
+      const soloConMov = await service.obtenerTodosEstadosCuenta('emp-1', 'NIO', undefined, undefined, true);
+      expect(soloConMov.estadosCuenta.length).toBe(1);
+    });
   });
 });

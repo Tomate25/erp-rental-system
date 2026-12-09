@@ -560,6 +560,7 @@ describe('BillingService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             facturaId: 'fac-lock-1',
+            numeroRecibo: expect.any(String),
             monto: 400,
           }),
         }),

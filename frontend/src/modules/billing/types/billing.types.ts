@@ -96,6 +96,7 @@ export interface CreateInvoicePayload {
 
 export interface FacturaPago {
   id: string;
+  numeroRecibo?: string | null;
   monto: number;
   metodo: MetodoPago;
   referencia?: string;

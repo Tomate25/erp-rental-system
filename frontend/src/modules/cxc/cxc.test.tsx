@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { CxcKpiCards } from './components/CxcKpiCards';
+import { EstadoCuentaTab } from './components/EstadoCuentaTab';
 import { cxcApi } from './services/cxc.api';
-import type { KpiTramoItem } from './types/cxc.types';
+import { buildTodosEstadosCuentaWorkbook } from './services/export-estado-cuenta.service';
+import type { KpiTramoItem, TodosEstadosCuentaResponse } from './types/cxc.types';
 
 describe('CxC Frontend Module - Unit Tests', () => {
   const mockKpis: KpiTramoItem[] = [
@@ -16,6 +18,8 @@ describe('CxC Frontend Module - Unit Tests', () => {
   it('1. exporta correctamente las funciones del cliente cxcApi', () => {
     expect(typeof cxcApi.getAntiguedad).toBe('function');
     expect(typeof cxcApi.getEstadoCuenta).toBe('function');
+    expect(typeof cxcApi.getClientesEstadoCuenta).toBe('function');
+    expect(typeof cxcApi.getTodosEstadosCuenta).toBe('function');
     expect(typeof cxcApi.getTipoCambioHoy).toBe('function');
     expect(typeof cxcApi.setTipoCambio).toBe('function');
     expect(typeof cxcApi.getRecibos).toBe('function');
@@ -73,5 +77,97 @@ describe('CxC Frontend Module - Unit Tests', () => {
 
     expect(html).toContain('$ 2,730.43');
     expect(html).toContain('$ 1,365.21');
+  });
+
+  it('4. renderiza EstadoCuentaTab con botones de descarga masiva de todos los estados de cuenta', () => {
+    const html = renderToStaticMarkup(
+      <EstadoCuentaTab
+        clientes={[{ id: 'cli-1', nombre: 'Constructora Norte', rfc: 'J03100001' }]}
+        moneda="NIO"
+      />,
+    );
+
+    expect(html).toContain('Descargar Todos los Estados de Cuenta (Excel)');
+    expect(html).toContain('Descargar Todos (PDF / Imprimir)');
+    expect(html).toContain('Solo clientes con movimientos / saldo');
+  });
+
+  it('5. genera libro Excel consolidado multihoja con todos los estados de cuenta', async () => {
+    const payload: TodosEstadosCuentaResponse = {
+      empresa: { nombre: 'BM Construcciones', rfc: 'RUC-BM' },
+      fechaGeneracion: '2026-12-09T00:00:00.000Z',
+      monedaVisualizacion: 'NIO',
+      tipoCambioBcn: 36.6243,
+      resumenGlobal: {
+        totalClientes: 2,
+        clientesConMovimientos: 1,
+        clientesConSaldo: 1,
+        totalCargos: 1500,
+        totalAbonos: 500,
+        saldoTotal: 1000,
+      },
+      estadosCuenta: [
+        {
+          cliente: {
+            id: 'cli-1',
+            nombre: 'Cliente Activo S.A.',
+            rfc: 'J0310001',
+            diasCredito: 30,
+            esRetenedor: false,
+          },
+          empresa: { nombre: 'BM Construcciones', rfc: 'RUC-BM' },
+          resumen: {
+            saldoActualCordobas: 1000,
+            saldoActualVisualizado: 1000,
+            totalCargos: 1500,
+            totalAbonos: 500,
+            monedaVisualizacion: 'NIO',
+            tipoCambioBcn: 36.6243,
+          },
+          movimientos: [
+            {
+              id: 'm1',
+              fecha: '2026-11-10',
+              tipoMovimiento: 'FACTURA',
+              numeroDocumento: 'FAC-001',
+              concepto: 'Factura a Crédito FAC-001',
+              moneda: 'NIO',
+              montoOriginal: 1500,
+              tipoCambio: 1,
+              cargo: 1500,
+              abono: 0,
+              retenciones: 0,
+              saldoAcumulado: 1500,
+              estado: 'EMITIDA',
+            },
+          ],
+        },
+        {
+          cliente: {
+            id: 'cli-2',
+            nombre: 'Cliente Sin Movimientos',
+            rfc: 'J0310002',
+            diasCredito: 15,
+            esRetenedor: false,
+          },
+          empresa: { nombre: 'BM Construcciones', rfc: 'RUC-BM' },
+          resumen: {
+            saldoActualCordobas: 0,
+            saldoActualVisualizado: 0,
+            totalCargos: 0,
+            totalAbonos: 0,
+            monedaVisualizacion: 'NIO',
+            tipoCambioBcn: 36.6243,
+          },
+          movimientos: [],
+        },
+      ],
+    };
+
+    const wb = await buildTodosEstadosCuentaWorkbook(payload);
+    const sheetNames = wb.worksheets.map((ws) => ws.name);
+    expect(sheetNames).toContain('Resumen Estados Cuenta');
+    expect(sheetNames).toContain('Detalle Movimientos');
+    expect(sheetNames).toContain('Cliente Activo S.A.');
   });
 });

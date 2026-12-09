@@ -2,6 +2,8 @@ import api from '../../../shared/services/api';
 import type {
   AntiguedadResponse,
   EstadoCuentaResponse,
+  ClienteEstadoCuentaOption,
+  TodosEstadosCuentaResponse,
   ReciboCajaItem,
   ArregloPagoItem,
   NotaItem,
@@ -32,6 +34,11 @@ export const cxcApi = {
   },
 
   // Estado de Cuenta
+  async getClientesEstadoCuenta(): Promise<ClienteEstadoCuentaOption[]> {
+    const res = await api.get('/cxc/estado-cuenta/clientes');
+    return extract<ClienteEstadoCuentaOption[]>(res);
+  },
+
   async getEstadoCuenta(
     clienteId: string,
     params?: {
@@ -42,6 +49,23 @@ export const cxcApi = {
   ): Promise<EstadoCuentaResponse> {
     const res = await api.get(`/cxc/estado-cuenta/${clienteId}`, { params });
     return extract<EstadoCuentaResponse>(res);
+  },
+
+  async getTodosEstadosCuenta(params?: {
+    moneda?: MonedaTipo;
+    fechaDesde?: string;
+    fechaHasta?: string;
+    soloConMovimientos?: boolean;
+  }): Promise<TodosEstadosCuentaResponse> {
+    const query: Record<string, string> = {};
+    if (params?.moneda) query.moneda = params.moneda;
+    if (params?.fechaDesde) query.fechaDesde = params.fechaDesde;
+    if (params?.fechaHasta) query.fechaHasta = params.fechaHasta;
+    if (params?.soloConMovimientos !== undefined) {
+      query.soloConMovimientos = String(params.soloConMovimientos);
+    }
+    const res = await api.get('/cxc/estados-cuenta/todos', { params: query });
+    return extract<TodosEstadosCuentaResponse>(res);
   },
 
   // Tipo de Cambio BCN

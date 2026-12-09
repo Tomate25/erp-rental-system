@@ -125,6 +125,38 @@ export interface EstadoCuentaResponse {
   movimientos: MovimientoEstadoCuenta[];
 }
 
+export interface ClienteEstadoCuentaOption {
+  id: string;
+  nombre: string;
+  rfc: string;
+  condicionPago?: string | null;
+  totalMovimientos?: number;
+  saldoPendiente?: number;
+}
+
+export interface TodosEstadosCuentaResponse {
+  empresa: {
+    nombre: string;
+    rfc?: string;
+    direccion?: string | null;
+    telefono?: string | null;
+  };
+  fechaGeneracion: string;
+  monedaVisualizacion: MonedaTipo;
+  tipoCambioBcn: number;
+  fechaDesde?: string | null;
+  fechaHasta?: string | null;
+  resumenGlobal: {
+    totalClientes: number;
+    clientesConMovimientos: number;
+    clientesConSaldo: number;
+    totalCargos: number;
+    totalAbonos: number;
+    saldoTotal: number;
+  };
+  estadosCuenta: EstadoCuentaResponse[];
+}
+
 export interface ReciboCajaItem {
   id: string;
   numeroRecibo: string;

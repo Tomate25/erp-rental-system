@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { getCuentasPorCobrar, getCuentasPorPagar, getEstadoResultados, getBalanceGeneral } from '../services/accounting.api';
 import { markInvoiceAsPaid } from '../../billing/services/billing.api';
-import { Calculator, AlertCircle, CheckCircle2, CreditCard, BookOpen, Scale, FileSpreadsheet, Layers, TrendingUp, Landmark, Package, Database, FileCheck2, RefreshCw, Building2 } from 'lucide-react';
+import { cxcApi } from '../../cxc/services/cxc.api';
+import { exportAccountingEstadosFinancierosExcel, exportTodosEstadosCuentaExcel } from '../../cxc/services/export-estado-cuenta.service';
+import { Calculator, AlertCircle, CheckCircle2, CreditCard, BookOpen, Scale, FileSpreadsheet, Layers, TrendingUp, Landmark, Package, Database, FileCheck2, RefreshCw, Building2, Download } from 'lucide-react';
 import { CatalogoCuentasTab } from '../components/CatalogoCuentasTab';
 import { BalanzaComprobacionTab } from '../components/BalanzaComprobacionTab';
 import { LibroDiarioTab } from '../components/LibroDiarioTab';
@@ -65,6 +67,40 @@ export const AccountingDashboard: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [downloadingStatements, setDownloadingStatements] = useState(false);
+
+  const handleDescargarEstadosCuentaTodos = async () => {
+    setDownloadingStatements(true);
+    try {
+      const payload = await cxcApi.getTodosEstadosCuenta({
+        moneda: 'NIO',
+        soloConMovimientos: false,
+      });
+      await exportTodosEstadosCuentaExcel(payload);
+    } catch (err) {
+      console.error('Error descargando estados de cuenta:', err);
+      setError('No se pudieron descargar los estados de cuenta.');
+    } finally {
+      setDownloadingStatements(false);
+    }
+  };
+
+  const handleDescargarEstadosFinancieros = async () => {
+    setDownloadingStatements(true);
+    try {
+      await exportAccountingEstadosFinancierosExcel({
+        cxcData,
+        cxpData,
+        plData,
+        balanceData,
+      });
+    } catch (err) {
+      console.error('Error descargando estados financieros:', err);
+      setError('No se pudieron descargar los estados financieros.');
+    } finally {
+      setDownloadingStatements(false);
+    }
+  };
 
   const loadFinancialData = async () => {
     setIsLoading(true);
@@ -321,9 +357,20 @@ export const AccountingDashboard: React.FC = () => {
 
                 {/* Tabla CxC por Cliente */}
                 <div className="bg-white border border-[#E5E8EE] rounded-3xl p-6 shadow-xs space-y-4">
-                  <h3 className="text-sm font-black text-[#1B1D22] uppercase tracking-wider">
-                    Cartera de Clientes y Antigüedad de Saldos (CxC)
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h3 className="text-sm font-black text-[#1B1D22] uppercase tracking-wider">
+                      Cartera de Clientes y Antigüedad de Saldos (CxC)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={handleDescargarEstadosCuentaTodos}
+                      disabled={downloadingStatements}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {downloadingStatements ? 'Generando...' : 'Descargar Todos los Estados de Cuenta (Excel)'}
+                    </button>
+                  </div>
 
                   {(!cxcData.clientes || cxcData.clientes.length === 0) ? (
                     <div className="p-8 text-center text-xs font-bold text-[#747780] bg-[#F8FAFC] rounded-2xl border border-[#E5E8EE]">
@@ -557,6 +604,15 @@ export const AccountingDashboard: React.FC = () => {
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
+                      onClick={handleDescargarEstadosFinancieros}
+                      disabled={downloadingStatements}
+                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {downloadingStatements ? 'Generando...' : 'Descargar Estados (Excel)'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={loadFinancialData}
                       className="px-3 py-2 rounded-xl border border-[#E5E8EE] text-xs font-bold text-[#1B1D22] hover:bg-[#F4F6F9] flex items-center gap-1.5"
                     >
@@ -727,6 +783,15 @@ export const AccountingDashboard: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDescargarEstadosFinancieros}
+                      disabled={downloadingStatements}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {downloadingStatements ? 'Generando...' : 'Descargar Excel'}
+                    </button>
                     <button
                       type="button"
                       onClick={loadFinancialData}

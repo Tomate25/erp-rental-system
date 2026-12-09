@@ -47,6 +47,14 @@ export interface DetalleCotizacion {
   /** Largo original de la descripción del catálogo cuando se recortó a 200; solo para avisar en la línea (no se envía). */
   descripcionRecortada?: number;
   subtotal: number;
+  requiereRentaExterna?: boolean;
+  disponibilidadExternaConfirmada?: boolean;
+  proveedorExternoNombre?: string | null;
+  costoRentaExterna?: number | null;
+  fechaConfirmacionDisponibilidad?: string | null;
+  confirmadoPorId?: string | null;
+  notasRentaExterna?: string | null;
+  equipoSustitutoId?: string | null;
 }
 
 

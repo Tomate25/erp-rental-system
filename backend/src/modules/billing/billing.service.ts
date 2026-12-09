@@ -326,7 +326,7 @@ export class BillingService {
           folio: await this.numberingService.next(tx, {
             empresaId,
             sucursalId: retorno.contrato?.sucursalId || retorno.sucursalId,
-            tipoDocumento: TipoDocumentoSerie.FACTURA_DANIO,
+            tipoDocumento: TipoDocumentoSerie.FACTURA,
             documentoId: devolucionId,
             usuarioId,
           }),
@@ -965,9 +965,18 @@ export class BillingService {
         );
       }
 
+      const numeroRecibo = await this.numberingService.next(tx, {
+        empresaId: factura.empresaId || empresaId,
+        sucursalId: factura.sucursalId ?? null,
+        tipoDocumento: TipoDocumentoSerie.RECIBO_CAJA,
+        documentoId: factura.id,
+        usuarioId,
+      });
+
       const pago = await tx.pago.create({
         data: {
           facturaId: factura.id,
+          numeroRecibo,
           monto,
           metodo: payload.metodo || MetodoPago.TRANSFERENCIA,
           referencia: payload.referencia || `PAGO-${factura.folio}`,
@@ -1032,6 +1041,7 @@ export class BillingService {
         detalles: {
           facturaId: factura.id,
           folio: factura.folio,
+          numeroRecibo: pago.numeroRecibo ?? numeroRecibo,
           monto,
           metodo: pago.metodo,
           nuevoEstado,
@@ -1075,10 +1085,19 @@ export class BillingService {
         Math.max(0, Number(factura.total) - totalPagado),
       );
 
+      let numeroReciboAuto: string | null = null;
       if (saldoPendiente > 0) {
+        numeroReciboAuto = await this.numberingService.next(tx, {
+          empresaId: factura.empresaId || empresaId,
+          sucursalId: factura.sucursalId ?? null,
+          tipoDocumento: TipoDocumentoSerie.RECIBO_CAJA,
+          documentoId: factura.id,
+          usuarioId,
+        });
         await tx.pago.create({
           data: {
             facturaId: factura.id,
+            numeroRecibo: numeroReciboAuto,
             monto: saldoPendiente,
             metodo: MetodoPago.TRANSFERENCIA,
             referencia: `PAGO-AUTO-${factura.folio}`,
@@ -1130,6 +1149,7 @@ export class BillingService {
         entidadId: factura.id,
         detalles: {
           folio: factura.folio,
+          numeroRecibo: numeroReciboAuto,
           saldoLiquidado: saldoPendiente,
           estado: EstadoFactura.PAGADA,
         },

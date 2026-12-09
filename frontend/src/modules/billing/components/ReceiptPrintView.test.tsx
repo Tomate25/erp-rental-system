@@ -67,4 +67,22 @@ describe('ReceiptPrintView', () => {
     expect(html).toContain('Pago a cuenta de factura FAC-CTR-2026-0003-C1');
     expect(html).not.toContain('Abono a factura');
   });
+
+  it('muestra el consecutivo oficial del recibo (N.º 4497) cuando pago.numeroRecibo está presente', () => {
+    const pagoConsecutivo: FacturaPago = {
+      ...basePago,
+      numeroRecibo: '4497',
+    };
+    const facturaConsecutiva: Factura = {
+      ...baseFactura,
+      folio: '10046',
+    };
+
+    const html = renderToStaticMarkup(
+      <ReceiptPrintView factura={facturaConsecutiva} pago={pagoConsecutivo} onBack={() => undefined} />,
+    );
+
+    expect(html).toContain('N.º <strong>4497</strong>');
+    expect(html).toContain('Cancelación de factura 10046');
+  });
 });

@@ -248,12 +248,23 @@ export class NumberingService {
         return Boolean(ex && (!ex.folio || ex.folio === candidato));
       }
       case TipoDocumentoSerie.RECIBO_CAJA: {
-        if (!client.reciboCaja?.findUnique) return false;
-        const ex = await client.reciboCaja.findUnique({
-          where: { numeroRecibo: candidato },
-          select: { id: true, numeroRecibo: true },
-        });
-        return Boolean(ex && (!ex.numeroRecibo || ex.numeroRecibo === candidato));
+        if (client.reciboCaja?.findUnique) {
+          const ex = await client.reciboCaja.findUnique({
+            where: { numeroRecibo: candidato },
+            select: { id: true, numeroRecibo: true },
+          });
+          if (ex && (!ex.numeroRecibo || ex.numeroRecibo === candidato)) {
+            return true;
+          }
+        }
+        if (client.pago?.findFirst) {
+          const exPago = await client.pago.findFirst({
+            where: { numeroRecibo: candidato },
+            select: { id: true },
+          });
+          if (exPago) return true;
+        }
+        return false;
       }
       case TipoDocumentoSerie.NOTA_DEBITO:
       case TipoDocumentoSerie.NOTA_CREDITO: {

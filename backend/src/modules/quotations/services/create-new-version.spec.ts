@@ -68,7 +68,27 @@ describe('QuotationsService.createNewVersion conserva las lineas de tarifa', () 
       (c) => c !== 'id' && c !== 'cotizacionId',
     );
     expect(escalares.sort()).toEqual(
-      ['cantidad', 'descripcion', 'descuento', 'dias', 'equipoId', 'horas', 'nivelPrecio', 'precioUnitario', 'productoId', 'subtotal', 'tipoCobro'].sort(),
+      [
+        'cantidad',
+        'confirmadoPorId',
+        'costoRentaExterna',
+        'descripcion',
+        'descuento',
+        'dias',
+        'disponibilidadExternaConfirmada',
+        'equipoId',
+        'equipoSustitutoId',
+        'fechaConfirmacionDisponibilidad',
+        'horas',
+        'nivelPrecio',
+        'notasRentaExterna',
+        'precioUnitario',
+        'productoId',
+        'proveedorExternoNombre',
+        'requiereRentaExterna',
+        'subtotal',
+        'tipoCobro',
+      ].sort(),
     );
     for (const campo of escalares) expect(hora).toHaveProperty(campo);
   });

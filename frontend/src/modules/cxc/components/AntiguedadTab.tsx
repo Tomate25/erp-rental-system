@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import type { AntiguedadResponse, MonedaTipo, DocumentoCarteraItem } from '../types/cxc.types';
-import { Search, Download, Printer, ChevronDown, ChevronRight, FileText } from 'lucide-react';
+import { cxcApi } from '../services/cxc.api';
+import { exportTodosEstadosCuentaExcel } from '../services/export-estado-cuenta.service';
+import { Search, Download, Printer, ChevronDown, ChevronRight, FileText, FileSpreadsheet } from 'lucide-react';
 
 interface AntiguedadTabProps {
   data: AntiguedadResponse;
@@ -27,6 +29,22 @@ export const AntiguedadTab: React.FC<AntiguedadTabProps> = ({
   const [subVista, setSubVista] = useState<'CARTERA' | 'POR_CLIENTE' | 'FACTURAS'>('POR_CLIENTE');
   const [busqueda, setBusqueda] = useState('');
   const [clienteExpandidoId, setClienteExpandidoId] = useState<string | null>(null);
+  const [downloadingEstados, setDownloadingEstados] = useState(false);
+
+  const handleDescargarTodosEstadosCuenta = async () => {
+    setDownloadingEstados(true);
+    try {
+      const payload = await cxcApi.getTodosEstadosCuenta({
+        moneda,
+        soloConMovimientos: false,
+      });
+      await exportTodosEstadosCuentaExcel(payload);
+    } catch (err) {
+      console.error('Error descargando todos los estados de cuenta:', err);
+    } finally {
+      setDownloadingEstados(false);
+    }
+  };
 
   const formatMonto = (valor: number) => {
     const symbol = moneda === 'USD' ? '$' : 'C$';
@@ -135,7 +153,16 @@ export const AntiguedadTab: React.FC<AntiguedadTabProps> = ({
           </div>
 
           {/* Acciones: Exportar / Imprimir */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDescargarTodosEstadosCuenta}
+              disabled={downloadingEstados}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-extrabold bg-[#1A73E8] text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 transition-all cursor-pointer shadow-xs"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              {downloadingEstados ? 'Descargando...' : 'Descargar Todos los Estados de Cuenta'}
+            </button>
             <button
               onClick={exportarCsv}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200 hover:bg-emerald-100 transition-all cursor-pointer shadow-xs"

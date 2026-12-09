@@ -883,4 +883,94 @@ describe('QuotationsWorkflow (TAREA-COT-001)', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('6. Renta externa a proveedor y bloqueo de contrato hasta confirmar disponibilidad', () => {
+    it('permite cotizar un equipo sin stock cuando viene marcado con requiereRentaExterna=true', async () => {
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-sin-stock',
+        tipoControl: 'SERIALIZADO',
+        numeroSerie: 'SN-1',
+        codigo: '01-02',
+        modelo: 'EMR75R',
+        descripcion: 'COMPACTADORA MASALTA',
+        cantidadDisponible: 0,
+        disponibleParaRenta: true,
+      });
+
+      await expect(
+        service.validateQuotationAvailability(
+          prisma,
+          [
+            {
+              equipoId: 'eq-sin-stock',
+              cantidad: 1,
+              descripcion: 'COMPACTADORA MASALTA',
+              requiereRentaExterna: true,
+            },
+          ],
+          mockTenantA,
+        ),
+      ).resolves.toBeUndefined();
+    });
+
+    it('bloquea acceptOnBehalf (generación de contrato) si hay ítems pendientes de renta externa sin confirmar', async () => {
+      prisma.cotizacion.findFirst.mockResolvedValue({
+        id: 'cot-ext-1',
+        empresaId: mockTenantA,
+        sucursalId: 'suc-1',
+        clienteId: 'cli-1',
+        asesorId: 'vendedor-1',
+        numeroCotizacion: 'COT-EXT-1',
+        estado: EstadoCotizacion.ENVIADA,
+        fechaVence: new Date(Date.now() + 86400000),
+        cliente: { id: 'cli-1', nombre: 'Cliente Ext', vendedorId: 'vendedor-1' },
+        items: [
+          {
+            id: 'item-ext-1',
+            equipoId: 'eq-1',
+            descripcion: 'COMPACTADORA MASALTA',
+            cantidad: 1,
+            requiereRentaExterna: true,
+            disponibilidadExternaConfirmada: false,
+          },
+        ],
+      });
+
+      await expect(
+        service.acceptOnBehalf(
+          'cot-ext-1',
+          mockTenantA,
+          'vendedor-1',
+          { medioConfirmacion: 'WHATSAPP' },
+          {},
+          { id: 'vendedor-1', roles: ['COMERCIAL'] },
+        ),
+      ).rejects.toThrow(/pendientes de renta externa/i);
+    });
+
+    it('permite al vendedor creador aceptar su propia cotización tras aprobación interna, y bloquea a otro vendedor ajeno', async () => {
+      prisma.cotizacion.findFirst.mockResolvedValue({
+        id: 'cot-vend-1',
+        empresaId: mockTenantA,
+        sucursalId: 'suc-1',
+        clienteId: 'cli-1',
+        asesorId: 'vendedor-dueno',
+        estado: EstadoCotizacion.ENVIADA,
+        fechaVence: new Date(Date.now() + 86400000),
+        cliente: { id: 'cli-1', vendedorId: 'vendedor-dueno' },
+        items: [],
+      });
+
+      await expect(
+        service.acceptOnBehalf(
+          'cot-vend-1',
+          mockTenantA,
+          'otro-vendedor',
+          { medioConfirmacion: 'LLAMADA' },
+          {},
+          { id: 'otro-vendedor', roles: ['COMERCIAL'] },
+        ),
+      ).rejects.toThrow(/No tienes permisos/i);
+    });
+  });
 });

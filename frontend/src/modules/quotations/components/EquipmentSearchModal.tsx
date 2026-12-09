@@ -17,7 +17,11 @@ export interface QuotationLineItemLike {
 interface EquipmentSearchModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (equipment: Equipment, cantidad?: number) => void;
+  onSelect: (
+    equipment: Equipment,
+    cantidad?: number,
+    options?: { requiereRentaExterna?: boolean },
+  ) => void;
   fechaInicioRenta?: string;
   fechaFinRenta?: string;
   currentItems?: QuotationLineItemLike[];
@@ -151,7 +155,11 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
     );
   });
 
-  const handleEquipmentClick = (item: Equipment & Partial<EquipmentPeriodStatus>, cantidad = 1) => {
+  const handleEquipmentClick = (
+    item: Equipment & Partial<EquipmentPeriodStatus>,
+    cantidad = 1,
+    asExternalRental = false,
+  ) => {
     const estadoStr = String(item.estado || '');
     const isMaint =
       item.statusPeriodo === 'MANTENIMIENTO' ||
@@ -159,6 +167,10 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
       estadoStr === 'EN_MANTENIMIENTO' ||
       estadoStr === 'FUERA_DE_SERVICIO' ||
       estadoStr === 'BAJA';
+
+    if (isMaint) {
+      return;
+    }
 
     const stockPeriodo =
       item.cantidadDisponiblePeriodo !== undefined
@@ -171,8 +183,20 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
 
     const quedan = Math.max(0, stockPeriodo - cantEnCotizacion);
 
-    // Bloqueo estricto: no se permite agregar bajo ninguna circunstancia si no quedan unidades en el período
-    if (isMaint || quedan <= 0) {
+    if (asExternalRental) {
+      const isSerial = item.tipoControl
+        ? item.tipoControl === 'SERIALIZADO'
+        : Boolean(item.numeroSerie && (item.cantidadTotal ?? 1) <= 1);
+      if (isSerial && cantEnCotizacion >= 1) return;
+      onSelect(item as Equipment, isSerial ? 1 : Math.max(1, cantidad), {
+        requiereRentaExterna: true,
+      });
+      onClose();
+      return;
+    }
+
+    // Sin marcar renta externa: bloquea si no quedan unidades en el período
+    if (quedan <= 0) {
       return;
     }
 
@@ -530,15 +554,39 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                             En Mantenimiento
                           </button>
                         ) : isAgotado ? (
-                          <button
-                            type="button"
-                            disabled
-                            aria-disabled="true"
-                            title={tooltipExplanation}
-                            className="inline-flex items-center justify-center rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-xs font-black text-slate-400 cursor-not-allowed"
-                          >
-                            {buttonText}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {isSerialAlreadyInQuote || (cantEnCotizacion >= stockPeriodo && stockPeriodo > 0) ? (
+                              <button
+                                type="button"
+                                disabled
+                                aria-disabled="true"
+                                title={tooltipExplanation}
+                                className="inline-flex items-center justify-center rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 text-xs font-black text-slate-400 cursor-not-allowed"
+                              >
+                                {buttonText}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled
+                                  aria-disabled="true"
+                                  title={tooltipExplanation}
+                                  className="inline-flex items-center justify-center rounded-lg bg-slate-100 border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-400 cursor-not-allowed"
+                                >
+                                  Sin stock
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEquipmentClick(e, selectedQtys[e.id] || 1, true)}
+                                  title="Sin existencia propia en este período. Cotizar como Renta Externa a Proveedor (quedará pendiente de confirmar disponibilidad antes de generar el contrato)."
+                                  className="inline-flex items-center justify-center rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-black shadow-xs transition-colors cursor-pointer"
+                                >
+                                  + Renta Externa
+                                </button>
+                              </>
+                            )}
+                          </div>
                         ) : (
                           <div className="flex items-center gap-1.5">
                             {!isSerial && quedan > 1 && (

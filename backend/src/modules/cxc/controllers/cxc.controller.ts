@@ -61,8 +61,42 @@ export class CxcController {
   }
 
   // =========================================================================
-  // 2. ESTADO DE CUENTA POR CLIENTE
+  // 2. ESTADO DE CUENTA POR CLIENTE Y DESCARGA MASIVA DE TODOS LOS ESTADOS
   // =========================================================================
+  @Get('estado-cuenta/clientes')
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION', 'COMERCIAL', 'VENDEDOR')
+  async listarClientesEstadoCuenta(
+    @GetUser('empresaId') empresaId: string,
+  ) {
+    const data = await this.estadoCuentaService.listarClientesEstadoCuenta(empresaId);
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Get('estados-cuenta/todos')
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION', 'COMERCIAL', 'VENDEDOR')
+  async getTodosEstadosCuenta(
+    @GetUser('empresaId') empresaId: string,
+    @Query('moneda') moneda?: 'NIO' | 'USD',
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
+    @Query('soloConMovimientos') soloConMovimientos?: string,
+  ) {
+    const data = await this.estadoCuentaService.obtenerTodosEstadosCuenta(
+      empresaId,
+      moneda || 'NIO',
+      fechaDesde,
+      fechaHasta,
+      soloConMovimientos === 'true',
+    );
+    return {
+      success: true,
+      data,
+    };
+  }
+
   @Get('estado-cuenta/:clienteId')
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION', 'COMERCIAL', 'VENDEDOR')
   async getEstadoCuenta(

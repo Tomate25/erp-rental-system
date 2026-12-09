@@ -2,15 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { Cotizacion, DetalleCotizacion } from '../types/quotation.types';
 import type { EstadoCotizacion } from '../types/quotation.types';
 import { EstadoCotizacionValues } from '../types/quotation.types';
-import { createQuotation, updateQuotation, createNewVersion, getQuotationVersions, acceptQuotationOnBehalf, approveInternalQuotation, cancelQuotation } from '../services/quotations.api';
+import { createQuotation, updateQuotation, createNewVersion, getQuotationVersions, acceptQuotationOnBehalf, approveInternalQuotation, cancelQuotation, sendQuotationEmail, confirmExternalAvailability, type ConfirmExternalItemPayload } from '../services/quotations.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
-import { ArrowLeft, Save, Send, Plus, Trash2, Search, User, Briefcase, History, Check, AlertTriangle, XCircle, Lock, Tag, DollarSign, CreditCard, CheckCircle2, Layers, Sparkles, Link as LinkIcon, Copy } from 'lucide-react';
+import { ArrowLeft, Save, Send, Plus, Trash2, Search, User, Briefcase, History, Check, AlertTriangle, XCircle, Lock, Tag, DollarSign, CreditCard, CheckCircle2, Layers, Sparkles, Link as LinkIcon, Copy, Truck, Mail } from 'lucide-react';
 import { ClientSearchModal } from './ClientSearchModal';
 import { EquipmentSearchModal } from './EquipmentSearchModal';
 import { RevisionNoteModal } from './RevisionNoteModal';
 import { AcceptOnBehalfModal } from './AcceptOnBehalfModal';
 import { CancelQuotationModal } from './CancelQuotationModal';
+import { ConfirmExternalAvailabilityModal } from './ConfirmExternalAvailabilityModal';
+import { SendQuotationModal } from './SendQuotationModal';
 import { ApplyPromotionModal } from './ApplyPromotionModal';
 import type { Promocion } from '../../promotions/types/promotion.types';
 import { LIMITS } from '../../../shared/validation/limits';
@@ -69,15 +71,36 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   const [versionHistory, setVersionHistory] = useState<Cotizacion[]>([]);
 
   const isEditMode = !!activeQuoteId;
+  const currentUser = getStoredUser<any>();
+
+  const userRoles: string[] = (currentUser?.roles || []).map((r: any) =>
+    typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || ''
+  );
+  const canAuthorizeSpecialPrice = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
+  const canApproveInternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
+  const isAdvisorOnly = userRoles.includes('COMERCIAL') && !canApproveInternal;
+  const canConfirmAnyExternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN', 'OPERACIONES', 'INVENTARIO'].includes(r));
+
+  const isQuoteOwner =
+    !initialData ||
+    !currentUser?.id ||
+    initialData.asesorId === currentUser.id ||
+    initialData.asesor?.id === currentUser.id ||
+    initialData.cliente?.vendedorId === currentUser.id;
+
+  const isReadOnlyOtherAdvisor = Boolean(isEditMode && isAdvisorOnly && !isQuoteOwner);
+  const canMutateCurrent = !isReadOnlyOtherAdvisor;
+
   const maxVersionInHistory = versionHistory.length > 0 ? Math.max(...versionHistory.map(v => v.version)) : versionNumber;
   const isLatestVersion = versionHistory.length === 0 || (versionHistory[0]?.id === activeQuoteId && versionNumber >= maxVersionInHistory);
   const isFormEditable =
-    isModificationMode ||
-    (isLatestVersion &&
-      (!isEditMode ||
-        estadoActual === EstadoCotizacionValues.BORRADOR ||
-        estadoActual === EstadoCotizacionValues.PENDIENTE ||
-        estadoActual === EstadoCotizacionValues.RECHAZADA));
+    canMutateCurrent &&
+    (isModificationMode ||
+      (isLatestVersion &&
+        (!isEditMode ||
+          estadoActual === EstadoCotizacionValues.BORRADOR ||
+          estadoActual === EstadoCotizacionValues.PENDIENTE ||
+          estadoActual === EstadoCotizacionValues.RECHAZADA)));
 
   // Form State
   const [clienteId, setClienteId] = useState(initialData?.clienteId || '');
@@ -155,14 +178,6 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   );
   const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
 
-  const currentUser = getStoredUser<any>();
-
-  const userRoles: string[] = (currentUser?.roles || []).map((r: any) =>
-    typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || ''
-  );
-  const canAuthorizeSpecialPrice = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
-  const canApproveInternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
-
   const normalizeItem = (it: DetalleCotizacion): DetalleCotizacion => {
     const isHourly = it.tipoCobro === 'POR_HORA' || it.tipoTarifa === 'HORA' || it.descripcion?.toUpperCase().includes('[POR HORA]') || isYellowLineEquipment(it);
     const desc = it.descuento ? Number(it.descuento) : 0;
@@ -221,13 +236,16 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   const availabilityErrors = React.useMemo(() => {
     if (!isFormEditable) return [];
     const errors: { index: number; equipoId?: string; descripcion: string; message: string }[] = [];
-    const grouped = new Map<string, { total: number; lines: number[]; desc: string }>();
+    const grouped = new Map<string, { total: number; lines: number[]; allLines: number[]; desc: string }>();
 
     items.forEach((it, idx) => {
       if (it.equipoId) {
-        const g = grouped.get(it.equipoId) || { total: 0, lines: [], desc: it.descripcion || 'Equipo' };
-        g.total += Number(it.cantidad) || 0;
-        g.lines.push(idx);
+        const g = grouped.get(it.equipoId) || { total: 0, lines: [], allLines: [], desc: it.descripcion || 'Equipo' };
+        g.allLines.push(idx);
+        if (!it.requiereRentaExterna) {
+          g.total += Number(it.cantidad) || 0;
+          g.lines.push(idx);
+        }
         grouped.set(it.equipoId, g);
       }
     });
@@ -245,7 +263,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
 
     for (const [eqId, g] of grouped.entries()) {
       const avail = periodAvailability[eqId];
-      const itemRef = items[g.lines[0]];
+      const itemRef = items[g.allLines[0]];
       const stockPeriodo =
         avail?.disponible !== undefined
           ? avail.disponible
@@ -259,14 +277,14 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
           ? itemRef.equipo.tipoControl === 'SERIALIZADO'
           : Boolean(itemRef?.equipo?.numeroSerie && (itemRef?.equipo?.cantidadTotal ?? 1) <= 1));
 
-      if (isSerialized && (g.total > 1 || g.lines.length > 1)) {
+      if (isSerialized && (g.total > 1 || g.allLines.length > 1)) {
         errors.push({
-          index: g.lines[0],
+          index: g.allLines[0],
           equipoId: eqId,
           descripcion: g.desc,
           message: `El equipo serializado "${g.desc}" no puede agregarse más de una vez ni con cantidad mayor a 1.`,
         });
-      } else if (stockPeriodo !== undefined && g.total > stockPeriodo) {
+      } else if (g.lines.length > 0 && stockPeriodo !== undefined && g.total > stockPeriodo) {
         errors.push({
           index: g.lines[0],
           equipoId: eqId,
@@ -277,9 +295,12 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     }
 
     return errors;
-  }, [items, periodAvailability, fechaInicioRenta, fechaFinRenta]);
+  }, [items, periodAvailability, fechaInicioRenta, fechaFinRenta, isFormEditable]);
 
   const hasAvailabilityErrors = availabilityErrors.length > 0;
+  const externalRentalItems = items.filter((it) => Boolean(it.requiereRentaExterna));
+  const pendingExternalItems = externalRentalItems.filter((it) => !it.disponibilidadExternaConfirmada);
+  const hasPendingExternalRental = pendingExternalItems.length > 0;
 
   // Modal States
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
@@ -287,8 +308,11 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   const [isRevisionModalOpen, setIsRevisionModalOpen] = useState(false);
   const [isAcceptModalOpen, setIsAcceptModalOpen] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [isSendModalOpen, setIsSendModalOpen] = useState(false);
+  const [isConfirmExternalModalOpen, setIsConfirmExternalModalOpen] = useState(false);
 
   const canCancelCurrentQuotation =
+    canMutateCurrent &&
     !isModificationMode &&
     isEditMode &&
     isLatestVersion &&
@@ -297,6 +321,46 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       estadoActual === EstadoCotizacionValues.VISTA ||
       estadoActual === EstadoCotizacionValues.ACEPTADA ||
       estadoActual === EstadoCotizacionValues.CONVERTIDA_A_CONTRATO);
+
+  const handleSendEmailToClient = async (emailDestino: string) => {
+    if (!activeQuoteId) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await sendQuotationEmail(activeQuoteId, { emailDestino });
+      setEstadoActual(EstadoCotizacionValues.ENVIADA);
+      if (res?.data?.tokenPublico) setTokenPublico(res.data.tokenPublico);
+      setVersionSuccessMsg(res.message || `Cotización enviada al cliente (${emailDestino}).`);
+    } catch (err: any) {
+      setError(serverErrorMessage(err, 'No fue posible enviar la cotización al cliente.'));
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleConfirmExternal = async (payload: { items: ConfirmExternalItemPayload[] }) => {
+    if (!activeQuoteId) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await confirmExternalAvailability(activeQuoteId, payload);
+      if (res?.data?.items) {
+        setItems(res.data.items.map(normalizeItem));
+      }
+      setVersionSuccessMsg(
+        res.message || 'Disponibilidad confirmada. La cotización ya está lista para generar contrato.',
+      );
+      if (numeroCotizacion) {
+        await fetchVersionHistory(numeroCotizacion);
+      }
+    } catch (err: any) {
+      setError(serverErrorMessage(err, 'No fue posible confirmar la disponibilidad externa.'));
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleCancelQuotation = async (motivo: string) => {
     if (!activeQuoteId) return;
@@ -1058,19 +1122,72 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         </div>
         
         <div className="flex flex-wrap items-center gap-2">
-          {/* Aceptación y formalización en contrato: SOLO en ENVIADA o VISTA para ADMIN / GERENTE (fuera de modo modificación) */}
-          {!isModificationMode && isEditMode && isLatestVersion && (estadoActual === EstadoCotizacionValues.ENVIADA || estadoActual === EstadoCotizacionValues.VISTA) && canApproveInternal && (
-            <button
-              type="button"
-              onClick={() => setIsAcceptModalOpen(true)}
-              disabled={isLoading}
-              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs rounded-xl shadow-md shadow-blue-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
-              title="Aceptar cotización y formalizar contrato de renta"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Aceptar y Generar Contrato</span>
-            </button>
-          )}
+          {/* Enviar al Cliente por correo: disponible para Admin/Gerente Y el vendedor creador tras aprobación */}
+          {!isModificationMode &&
+            isEditMode &&
+            isLatestVersion &&
+            canMutateCurrent &&
+            (estadoActual === EstadoCotizacionValues.PENDIENTE ||
+              estadoActual === EstadoCotizacionValues.ENVIADA ||
+              estadoActual === EstadoCotizacionValues.VISTA) && (
+              <button
+                type="button"
+                onClick={() => setIsSendModalOpen(true)}
+                disabled={isLoading}
+                className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Enviar cotización aprobada al cliente por correo o enlace"
+              >
+                <Mail className="w-4 h-4" />
+                <span>Enviar al Cliente</span>
+              </button>
+            )}
+
+          {/* Confirmar Disponibilidad / Renta Externa a Proveedor */}
+          {!isModificationMode &&
+            isEditMode &&
+            isLatestVersion &&
+            hasPendingExternalRental &&
+            estadoActual !== EstadoCotizacionValues.CANCELADA &&
+            estadoActual !== EstadoCotizacionValues.ACEPTADA &&
+            estadoActual !== EstadoCotizacionValues.CONVERTIDA_A_CONTRATO &&
+            (canConfirmAnyExternal || isQuoteOwner) && (
+              <button
+                type="button"
+                onClick={() => setIsConfirmExternalModalOpen(true)}
+                disabled={isLoading}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Confirmar existencia o renta externa a proveedor para desbloquear la generación del contrato"
+              >
+                <Truck className="w-4 h-4" />
+                <span>Confirmar Disponibilidad ({pendingExternalItems.length})</span>
+              </button>
+            )}
+
+          {/* Aceptación y formalización en contrato: disponible para Admin/Gerente Y el vendedor creador en ENVIADA o VISTA */}
+          {!isModificationMode &&
+            isEditMode &&
+            isLatestVersion &&
+            canMutateCurrent &&
+            (estadoActual === EstadoCotizacionValues.ENVIADA || estadoActual === EstadoCotizacionValues.VISTA) && (
+              <button
+                type="button"
+                onClick={() => setIsAcceptModalOpen(true)}
+                disabled={isLoading || hasPendingExternalRental}
+                className={`px-3.5 py-2 font-extrabold text-xs rounded-xl transition-all flex items-center gap-1.5 ${
+                  hasPendingExternalRental
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/20 cursor-pointer'
+                }`}
+                title={
+                  hasPendingExternalRental
+                    ? 'Bloqueado: primero confirma que ya hay existencia o renta externa del proveedor para todos los equipos pendientes'
+                    : 'Aceptar cotización y formalizar contrato de renta'
+                }
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Aceptar y Generar Contrato</span>
+              </button>
+            )}
 
           {/* Aprobación por Gerencia: BORRADOR, PENDIENTE o EN_REVISION para ADMIN / GERENTE */}
           {!isModificationMode && isEditMode && isLatestVersion && (estadoActual === EstadoCotizacionValues.EN_REVISION || estadoActual === EstadoCotizacionValues.BORRADOR || estadoActual === EstadoCotizacionValues.PENDIENTE) && canApproveInternal && (
@@ -1102,7 +1219,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
           )}
 
           {/* Sugerir Modificación (Nueva Versión) si ya fue aprobada/enviada pero el cliente solicitó cambios */}
-          {!isModificationMode && isEditMode && isLatestVersion && (estadoActual === EstadoCotizacionValues.PENDIENTE || estadoActual === EstadoCotizacionValues.ENVIADA || estadoActual === EstadoCotizacionValues.VISTA) && (
+          {!isModificationMode && isEditMode && isLatestVersion && canMutateCurrent && (estadoActual === EstadoCotizacionValues.PENDIENTE || estadoActual === EstadoCotizacionValues.ENVIADA || estadoActual === EstadoCotizacionValues.VISTA) && (
             <button
               type="button"
               onClick={handleSuggestModification}
@@ -1292,6 +1409,72 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         <div className="mx-6 mt-4 p-4 rounded-2xl bg-[#E8F0FE] border border-[#1A73E8]/30 text-[#1A73E8] text-xs font-bold flex items-center justify-between animate-fadeIn">
           <span>{versionSuccessMsg}</span>
           <button onClick={() => setVersionSuccessMsg(null)} className="text-[10px] underline">Entendido</button>
+        </div>
+      )}
+
+      {isReadOnlyOtherAdvisor && (
+        <div className="mx-6 mt-4 p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold flex items-center gap-2 animate-fadeIn">
+          <Lock className="w-4 h-4 text-blue-600 shrink-0" />
+          <span>
+            Cotización creada por{' '}
+            <strong>
+              {initialData?.asesor
+                ? `${initialData.asesor.nombre} ${initialData.asesor.apellido}`
+                : 'otro asesor'}
+            </strong>
+            . Modo solo lectura (puedes consultarla e imprimirla, pero solo su creador o Gerencia/Admin pueden modificarla o enviarla).
+          </span>
+        </div>
+      )}
+
+      {externalRentalItems.length > 0 && (
+        <div
+          className={`mx-6 mt-4 p-4 rounded-2xl border text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn ${
+            hasPendingExternalRental
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <Truck
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                hasPendingExternalRental ? 'text-amber-700' : 'text-emerald-700'
+              }`}
+            />
+            <div>
+              {hasPendingExternalRental ? (
+                <>
+                  <div className="font-black">
+                    PENDIENTE DE RENTA EXTERNA A PROVEEDOR ({pendingExternalItems.length} equipo(s)) — NO DISPONIBLE PARA CONTRATO
+                  </div>
+                  <p className="text-[11px] font-medium mt-0.5 text-amber-900">
+                    Puedes guardar, aprobar y enviar esta cotización al cliente, pero la generación de contrato permanecerá bloqueada hasta confirmar existencia o subarriendo con proveedor.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="font-black">
+                    RENTA EXTERNA / DISPONIBILIDAD CONFIRMADA — LISTA PARA REALIZAR CONTRATO
+                  </div>
+                  <p className="text-[11px] font-medium mt-0.5 text-emerald-800">
+                    Todos los equipos solicitados bajo renta externa ya tienen disponibilidad confirmada.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+          {isEditMode &&
+            hasPendingExternalRental &&
+            estadoActual !== EstadoCotizacionValues.CANCELADA &&
+            (canConfirmAnyExternal || isQuoteOwner) && (
+              <button
+                type="button"
+                onClick={() => setIsConfirmExternalModalOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shrink-0 cursor-pointer shadow-xs"
+              >
+                Confirmar Disponibilidad
+              </button>
+            )}
         </div>
       )}
 
@@ -1684,7 +1867,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                   const currentQty = Number(item.cantidad) || 0;
 
                   let rowError: string | null = null;
-                  if (eqId && isFormEditable) {
+                  if (eqId && isFormEditable && !item.requiereRentaExterna) {
                     if (isSerial && (currentQty > 1 || otherLines.length > 0)) {
                       rowError = 'Equipo serializado: solo puede agregarse 1 unidad una única vez.';
                     } else if (stockPeriodo !== undefined && currentQty > (maxPermitido ?? stockPeriodo)) {
@@ -1760,11 +1943,34 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                               Línea Amarilla (Por Hora)
                             </span>
                           )}
+                          {item.requiereRentaExterna && !item.disponibilidadExternaConfirmada && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-950 font-black text-[9.5px] border border-amber-300">
+                              <Truck className="w-2.5 h-2.5 text-amber-700" />
+                              Pendiente Renta Externa a Proveedor (Sin disp. para contrato)
+                            </span>
+                          )}
+                          {item.requiereRentaExterna && item.disponibilidadExternaConfirmada && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-black text-[9.5px] border border-emerald-300">
+                              <CheckCircle2 className="w-2.5 h-2.5 text-emerald-700" />
+                              Disponibilidad Confirmada · {item.proveedorExternoNombre || 'Listo para contrato'}
+                            </span>
+                          )}
                         </div>
                         {rowError && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-black text-red-600 mt-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                            <span>{rowError}</span>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-black text-red-600 mt-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                              <span>{rowError}</span>
+                            </div>
+                            {!(isSerial && otherLines.length > 0) && (
+                              <button
+                                type="button"
+                                onClick={() => updateItem(index, 'requiereRentaExterna', true)}
+                                className="px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-extrabold cursor-pointer"
+                              >
+                                Cotizar como Renta Externa
+                              </button>
+                            )}
                           </div>
                         )}
                         {item.descripcionRecortada !== undefined && (
@@ -2288,7 +2494,8 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         fechaFinRenta={fechaFinRenta || undefined}
         currentItems={items}
         onClose={() => setIsEquipmentModalOpen(false)}
-        onSelect={(equipment, cantidadAAgregar = 1) => {
+        onSelect={(equipment, cantidadAAgregar = 1, selectOptions) => {
+          const isExternalReq = Boolean(selectOptions?.requiereRentaExterna);
           const existingIndex = items.findIndex(
             (it) => it.equipoId === equipment.id || (equipment.productoId && (it.equipo as any)?.productoId === equipment.productoId)
           );
@@ -2309,6 +2516,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
               cantidad: newQty,
               descuento,
               subtotal: sub,
+              ...(isExternalReq ? { requiereRentaExterna: true, disponibilidadExternaConfirmada: false } : {}),
             };
             setItems(updated);
             return;
@@ -2381,7 +2589,13 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
               descuento: initialDesc,
               subtotal: initialSub,
               tipoCobro: isHourly ? 'POR_HORA' : 'POR_DIA',
-              tipoTarifa: isHourly ? 'HORA' : 'DIA'
+              tipoTarifa: isHourly ? 'HORA' : 'DIA',
+              ...(isExternalReq
+                ? {
+                    requiereRentaExterna: true,
+                    disponibilidadExternaConfirmada: false,
+                  }
+                : {}),
             }
           ]);
         }}
@@ -2430,6 +2644,47 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         selectedPromotionId={promocionId}
         diasRenta={diasRenta > 0 ? diasRenta : 1}
         periodAvailability={periodAvailability}
+      />
+
+      <SendQuotationModal
+        isOpen={isSendModalOpen}
+        quotation={
+          activeQuoteId
+            ? ({
+                ...(initialData || {}),
+                id: activeQuoteId,
+                numeroCotizacion,
+                version: versionNumber,
+                estado: estadoActual,
+                email,
+                tokenPublico: tokenPublico || '',
+                cliente: initialData?.cliente || ({ nombre: clienteNombre, emailFacturacion: email } as any),
+              } as Cotizacion)
+            : null
+        }
+        onClose={() => setIsSendModalOpen(false)}
+        onConfirm={handleSendEmailToClient}
+        isLoading={isLoading}
+      />
+
+      <ConfirmExternalAvailabilityModal
+        isOpen={isConfirmExternalModalOpen}
+        quotation={
+          activeQuoteId
+            ? ({
+                ...(initialData || {}),
+                id: activeQuoteId,
+                numeroCotizacion,
+                version: versionNumber,
+                estado: estadoActual,
+                cliente: initialData?.cliente || ({ nombre: clienteNombre } as any),
+                items,
+              } as Cotizacion)
+            : null
+        }
+        onClose={() => setIsConfirmExternalModalOpen(false)}
+        onConfirm={handleConfirmExternal}
+        isLoading={isLoading}
       />
     </div>
   );

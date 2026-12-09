@@ -21,6 +21,7 @@ import { RejectQuotationDto } from '../dto/reject-quotation.dto';
 import { CancelQuotationDto } from '../dto/cancel-quotation.dto';
 import { SendQuotationEmailDto } from '../dto/send-quotation-email.dto';
 import { AcceptOnBehalfDto } from '../dto/accept-on-behalf.dto';
+import { ConfirmExternalAvailabilityDto } from '../dto/confirm-external-availability.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
@@ -218,10 +219,20 @@ export class QuotationsController {
       roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
     },
     @Query('all') all?: string,
+    @Query('scope') scope?: string,
   ) {
+    const scopeParam = scope?.toLowerCase();
+    const showAll =
+      scopeParam === 'all'
+        ? true
+        : scopeParam === 'mine'
+          ? false
+          : all !== undefined
+            ? all === 'true'
+            : undefined;
     const data =
-      user !== undefined || all !== undefined
-        ? await this.quotationsService.findAll(empresaId, user, all === 'true')
+      user !== undefined || showAll !== undefined
+        ? await this.quotationsService.findAll(empresaId, user, showAll)
         : await this.quotationsService.findAll(empresaId);
     return {
       success: true,
@@ -378,23 +389,60 @@ export class QuotationsController {
 
   @Post(':id/accept-on-behalf')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('ADMIN', 'GERENTE')
+  @Roles('ADMIN', 'GERENTE', 'COMERCIAL')
   async acceptOnBehalf(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
     @Body() acceptDto: AcceptOnBehalfDto,
     @Req() req: Request,
+    @GetUser()
+    user?: {
+      id: string;
+      roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+    },
   ) {
     const ip = extractClientIp(req);
     const userAgent = req.headers['user-agent'];
     const requestId = req.headers['x-request-id'] as string | undefined;
-    return this.quotationsService.acceptOnBehalf(
+    return user !== undefined
+      ? this.quotationsService.acceptOnBehalf(
+          id,
+          empresaId,
+          usuarioId,
+          acceptDto,
+          { ip, userAgent, requestId },
+          user,
+        )
+      : this.quotationsService.acceptOnBehalf(
+          id,
+          empresaId,
+          usuarioId,
+          acceptDto,
+          { ip, userAgent, requestId },
+        );
+  }
+
+  @Post(':id/confirm-external-availability')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'INVENTARIO', 'COMERCIAL')
+  async confirmExternalAvailability(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+    @Body() dto: ConfirmExternalAvailabilityDto,
+    @GetUser()
+    user?: {
+      id: string;
+      roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+    },
+  ) {
+    return this.quotationsService.confirmExternalAvailability(
       id,
       empresaId,
       usuarioId,
-      acceptDto,
-      { ip, userAgent, requestId },
+      dto,
+      user,
     );
   }
 

@@ -112,17 +112,29 @@ async function main() {
       { name: 'ajustes_comision', label: 'Ajustes de Comisión' },
       { name: 'saldos_arrastre_comision', label: 'Saldos Arrastre Comisión' },
 
-      // Series y Folios Bitácora de Uso
+      // Compras de Insumos, Subarriendos Externos y Movimientos de Insumos
+      { name: 'pagos_compras', label: 'Pagos de Compras' },
+      { name: 'compras_insumos_items', label: 'Ítems Compras Insumos' },
+      { name: 'compras_insumos', label: 'Compras de Insumos' },
+      { name: 'subarriendos_proveedores', label: 'Subarriendos Proveedores' },
+      { name: 'insumo_movimientos', label: 'Movimientos de Insumos' },
+
+      // Series, Folios y Secuencias Legacy
       { name: 'series_documento_uso', label: 'Uso de Series y Folios' },
+      { name: 'secuencias_numeracion', label: 'Secuencias Legacy' },
     ];
 
     let totalDeleted = 0;
     for (const table of operationalTables) {
+      await client.query('SAVEPOINT sp_clean_table');
       try {
         const res = await client.query(`DELETE FROM ${table.name}`);
+        await client.query('RELEASE SAVEPOINT sp_clean_table');
         console.log(`  ✓ Eliminados de ${table.label.padEnd(30)} (${table.name}): ${res.rowCount}`);
         totalDeleted += res.rowCount;
       } catch (err) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_clean_table');
+        await client.query('RELEASE SAVEPOINT sp_clean_table');
         if (err.code === '42P01') {
           // Tabla no existe en este ambiente, continuar
           console.log(`  - Tabla ${table.name} no existe, omitida`);
@@ -132,15 +144,15 @@ async function main() {
       }
     }
 
-    // 3. Reiniciar contadores de series a 0
+    // 3. Reiniciar contadores de series al valor previo a su numero_desde (preservando series INACTIVA)
     console.log('\n--- 3. Reiniciando contadores de Series y Folios ---');
     const updateSeries = await client.query(`
       UPDATE series_documento
-      SET numero_actual = 0,
-          estado = 'ACTIVA',
+      SET numero_actual = GREATEST(0, numero_desde - 1),
+          estado = CASE WHEN estado = 'AGOTADA' THEN 'ACTIVA' ELSE estado END,
           updated_at = NOW()
     `);
-    console.log(`  ✓ Series reiniciadas a número 0: ${updateSeries.rowCount}`);
+    console.log(`  ✓ Contadores de series reiniciados a (numero_desde - 1): ${updateSeries.rowCount}`);
 
     // 4. Restablecer estados y stock disponible del inventario
     console.log('\n--- 4. Restableciendo estado de inventario a DISPONIBLE y stock 100% ---');

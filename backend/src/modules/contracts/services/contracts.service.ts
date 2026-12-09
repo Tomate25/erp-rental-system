@@ -404,6 +404,20 @@ export class ContractsService {
         );
       }
 
+      const pendientesExternos = (cotizacion.items || []).filter(
+        (it: any) =>
+          Boolean(it.requiereRentaExterna) &&
+          !Boolean(it.disponibilidadExternaConfirmada),
+      );
+      if (pendientesExternos.length > 0) {
+        const nombres = pendientesExternos
+          .map((it: any) => it.descripcion || 'Equipo')
+          .join(', ');
+        throw new BadRequestException(
+          `No se puede generar el contrato porque hay equipos pendientes de renta externa / confirmación de disponibilidad: ${nombres}.`,
+        );
+      }
+
       const sucursalId =
         cotizacion.sucursalId ||
         (await tx.sucursal.findFirst({ where: { empresaId } }))?.id;
@@ -416,9 +430,13 @@ export class ContractsService {
 
       const codigoContrato = await nextContractCode(tx, undefined, empresaId, sucursalId, usuarioId);
 
+      const resolvedItems = (cotizacion.items || []).map((it: any) =>
+        it.equipoSustitutoId ? { ...it, equipoId: it.equipoSustitutoId } : it,
+      );
+
       const contractItems = await resolveQuotationEquipment(
         tx,
-        cotizacion.items,
+        resolvedItems,
         empresaId,
         sucursalId,
       );

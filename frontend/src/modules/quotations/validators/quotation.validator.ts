@@ -40,6 +40,8 @@ const lineaBase = {
   // `dias` y `horas` se validan en el superRefine: sus reglas y textos dependen de la tarifa.
   dias: z.unknown(),
   horas: z.unknown().optional(),
+  requiereRentaExterna: z.boolean().optional(),
+  notasRentaExterna: z.string().max(500).optional(),
 };
 
 export const quotationItemSchema = z.object(lineaBase).superRefine((linea, ctx) => {
@@ -169,24 +171,27 @@ export function createQuotationWithAvailabilitySchema(
   return quotationSchema.superRefine((cotizacion, ctx) => {
     if (!disponibilidadMap) return;
 
-    const cantidadesPorItem = new Map<string, { total: number; lineas: number[] }>();
+    const cantidadesPorItem = new Map<string, { total: number; lineas: number[]; allLines: number[] }>();
     cotizacion.items.forEach((item, index) => {
       const key = item.equipoId;
       if (key) {
-        const prev = cantidadesPorItem.get(key) || { total: 0, lineas: [] };
-        prev.total += item.cantidad;
-        prev.lineas.push(index);
+        const prev = cantidadesPorItem.get(key) || { total: 0, lineas: [], allLines: [] };
+        prev.allLines.push(index);
+        if (!item.requiereRentaExterna) {
+          prev.total += item.cantidad;
+          prev.lineas.push(index);
+        }
         cantidadesPorItem.set(key, prev);
       }
     });
 
-    for (const [key, { total, lineas }] of cantidadesPorItem.entries()) {
+    for (const [key, { total, lineas, allLines }] of cantidadesPorItem.entries()) {
       const ref = disponibilidadMap[key];
       const disp = typeof ref === 'number' ? ref : ref?.disponible;
       const isSerialized = typeof ref === 'object' ? ref?.isSerialized : false;
 
-      if (isSerialized && lineas.length > 1) {
-        for (const idx of lineas.slice(1)) {
+      if (isSerialized && allLines.length > 1) {
+        for (const idx of allLines.slice(1)) {
           ctx.addIssue({
             code: 'custom',
             path: ['items', idx, 'equipoId'],
@@ -195,7 +200,7 @@ export function createQuotationWithAvailabilitySchema(
         }
       }
 
-      if (disp !== undefined && total > disp) {
+      if (lineas.length > 0 && disp !== undefined && total > disp) {
         const nombre = typeof ref === 'object' ? ref?.nombre : undefined;
         const nombreTexto = nombre ? ` de ${nombre}` : '';
         const rangoTexto =

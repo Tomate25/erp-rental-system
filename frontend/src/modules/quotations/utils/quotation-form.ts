@@ -283,6 +283,12 @@ export function buildQuotationPayload(estado: QuotationFormState) {
         nivelPrecio: i.nivelPrecio || undefined,
         descuento: redondear2(parseNumberOrNaN(i.descuento)),
         subtotal: redondear2(parseNumberOrNaN(i.subtotal)),
+        ...(i.requiereRentaExterna
+          ? {
+              requiereRentaExterna: true,
+              notasRentaExterna: i.notasRentaExterna?.trim() || undefined,
+            }
+          : {}),
       };
     }),
   };

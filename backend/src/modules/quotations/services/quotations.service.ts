@@ -23,6 +23,10 @@ import {
 import { UpdateQuotationDto } from '../dto/update-quotation.dto';
 import { AcceptOnBehalfDto } from '../dto/accept-on-behalf.dto';
 import {
+  ConfirmExternalAvailabilityDto,
+  ConfirmExternalItemDto,
+} from '../dto/confirm-external-availability.dto';
+import {
   EstadoContrato,
   EstadoCotizacion,
   EstadoFactura,
@@ -32,6 +36,7 @@ import {
   TipoControlEquipo,
   EstadoCorteFacturacion,
   NivelPrecio,
+  OrigenEquipo,
   Prisma,
   Equipo,
 } from '@prisma/client';
@@ -97,6 +102,7 @@ export class QuotationsService {
       productoId?: string | null;
       cantidad?: number | null;
       descripcion?: string | null;
+      requiereRentaExterna?: boolean | null;
     }>,
     empresaId: string,
     fechaInicio?: string | Date | null,
@@ -149,10 +155,12 @@ export class QuotationsService {
       }
     }
 
-    // 2. Agrupar cantidades totales solicitadas por equipoId
+    // 2. Agrupar cantidades totales solicitadas por equipoId (solo líneas de flota propia;
+    // las marcadas como requiereRentaExterna se permiten cotizar y quedan bloqueadas
+    // para contrato hasta confirmar disponibilidad/subarriendo con proveedor).
     const cantidadesPorEquipo = new Map<string, number>();
     for (const item of items) {
-      if (item.equipoId) {
+      if (item.equipoId && !item.requiereRentaExterna) {
         const cant = Number(item.cantidad ?? 1);
         cantidadesPorEquipo.set(
           item.equipoId,
@@ -244,7 +252,7 @@ export class QuotationsService {
     // 4. Validar ítems agrupados por productoId
     const cantidadesPorProducto = new Map<string, number>();
     for (const item of items) {
-      if (item.productoId && !item.equipoId) {
+      if (item.productoId && !item.equipoId && !item.requiereRentaExterna) {
         const cant = Number(item.cantidad ?? 1);
         cantidadesPorProducto.set(
           item.productoId,
@@ -413,6 +421,8 @@ export class QuotationsService {
       nivelPrecio: NivelPrecio;
       descuento: number;
       subtotal: number;
+      requiereRentaExterna?: boolean;
+      notasRentaExterna?: string | null;
     }>;
     totals: FinancialTotalsResult;
   }> {
@@ -434,6 +444,8 @@ export class QuotationsService {
       nivelPrecio: NivelPrecio;
       descuento: number;
       subtotal: number;
+      requiereRentaExterna?: boolean;
+      notasRentaExterna?: string | null;
     }> = [];
 
     for (const item of rawItems || []) {
@@ -670,6 +682,15 @@ export class QuotationsService {
         descuento: isPublic || !('descuento' in item) ? 0 : item.descuento,
       });
 
+      const requiereRentaExterna =
+        !isPublic && 'requiereRentaExterna' in item
+          ? Boolean((item as QuotationItemDto).requiereRentaExterna)
+          : false;
+      const notasRentaExterna =
+        !isPublic && 'notasRentaExterna' in item
+          ? (item as QuotationItemDto).notasRentaExterna?.trim() || null
+          : null;
+
       processedItems.push({
         productoId: item.productoId ? item.productoId : undefined,
         equipoId: item.equipoId ? item.equipoId : undefined,
@@ -682,6 +703,9 @@ export class QuotationsService {
         nivelPrecio: effectiveNivelPrecio,
         descuento: calculated.descuento,
         subtotal: calculated.subtotal,
+        ...(requiereRentaExterna
+          ? { requiereRentaExterna: true, notasRentaExterna }
+          : {}),
       });
     }
 
@@ -1166,9 +1190,10 @@ export class QuotationsService {
       !roles.includes('ADMIN') &&
       !roles.includes('GERENTE');
 
-    // Aislamiento comercial estricto: un vendedor solo ve sus cotizaciones.
-    // Se ignora cualquier flag 'all' si el usuario es estrictamente comercial.
-    if (isComercialOnly && user?.id) {
+    // Por defecto un asesor comercial ve solo sus cotizaciones ("Mis cotizaciones"),
+    // pero cualquier usuario puede activar el filtro all=true para consultar
+    // todas las cotizaciones de la empresa y ver quién las creó (solo lectura para ajenas).
+    if (all !== true && isComercialOnly && user?.id) {
       const advisorFilter = {
         OR: [{ asesorId: user.id }, { cliente: { vendedorId: user.id } }],
       };
@@ -1195,7 +1220,7 @@ export class QuotationsService {
   async findOne(
     id: string,
     empresaId: string,
-    user?: {
+    _user?: {
       id: string;
       roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
     },
@@ -1210,6 +1235,9 @@ export class QuotationsService {
       where: whereClause,
       include: {
         cliente: true,
+        asesor: {
+          select: { id: true, nombre: true, apellido: true, email: true },
+        },
         items: {
           include: { equipo: true },
         },
@@ -1222,15 +1250,13 @@ export class QuotationsService {
       throw new NotFoundException(`Cotización con ID ${id} no encontrada`);
     }
 
-    this.assertAdvisorOwnership(cotizacion, user, 'consultar');
-
     return cotizacion;
   }
 
   async findByNumero(
     numeroCotizacion: string,
     empresaId: string,
-    user?: {
+    _user?: {
       id: string;
       roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
     },
@@ -1245,6 +1271,9 @@ export class QuotationsService {
       where: whereClause,
       include: {
         cliente: true,
+        asesor: {
+          select: { id: true, nombre: true, apellido: true, email: true },
+        },
         items: {
           include: { equipo: true },
         },
@@ -1258,8 +1287,6 @@ export class QuotationsService {
         `Cotización con Número ${numeroCotizacion} no encontrada`,
       );
     }
-
-    this.assertAdvisorOwnership(cotizacion, user, 'consultar');
 
     return cotizacion;
   }
@@ -1739,6 +1766,10 @@ export class QuotationsService {
     usuarioId: string,
     dto?: AcceptOnBehalfDto,
     context?: { ip?: string; userAgent?: string; requestId?: string },
+    user?: {
+      id: string;
+      roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
+    },
   ) {
     assertEmpresaId(empresaId);
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
@@ -1761,6 +1792,12 @@ export class QuotationsService {
       if (!cotizacion) {
         throw new NotFoundException('Cotización no encontrada.');
       }
+
+      this.assertAdvisorOwnership(
+        cotizacion,
+        user,
+        'aceptar en nombre del cliente',
+      );
 
       // Idempotencia: si ya fue aceptada, retornar información existente sin duplicar contrato
       if (
@@ -1821,6 +1858,265 @@ export class QuotationsService {
     });
   }
 
+  async confirmExternalAvailability(
+    id: string,
+    empresaId: string,
+    usuarioId: string,
+    dto?: ConfirmExternalAvailabilityDto,
+    user?: {
+      id: string;
+      roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
+    },
+  ) {
+    assertEmpresaId(empresaId);
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await tx.$executeRaw`SELECT id FROM "cotizaciones" WHERE id = ${id} FOR UPDATE`;
+
+      const cotizacion = await tx.cotizacion.findFirst({
+        where: {
+          id,
+          OR: [{ empresaId }, { cliente: { empresaId } }],
+        },
+        include: {
+          cliente: true,
+          items: {
+            include: { equipo: true },
+          },
+        },
+      });
+
+      if (!cotizacion) {
+        throw new NotFoundException('Cotización no encontrada.');
+      }
+
+      const roles = (user?.roles || []).map((r) =>
+        typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '',
+      );
+      const canConfirmAny = roles.some((r) =>
+        ['ADMIN', 'GERENTE', 'OPERACIONES', 'INVENTARIO'].includes(r),
+      );
+      if (!canConfirmAny) {
+        this.assertAdvisorOwnership(
+          cotizacion,
+          user,
+          'confirmar disponibilidad externa de',
+        );
+      }
+
+      const externalItems = (cotizacion.items || []).filter(
+        (it: any) => Boolean(it.requiereRentaExterna),
+      );
+      if (externalItems.length === 0) {
+        throw new BadRequestException(
+          'Esta cotización no tiene equipos pendientes de renta externa.',
+        );
+      }
+
+      const targetSpecs: ConfirmExternalItemDto[] =
+        dto?.items && dto.items.length > 0
+          ? dto.items
+          : externalItems
+              .filter((it: any) => !it.disponibilidadExternaConfirmada)
+              .map((it: any) => ({
+                itemId: it.id,
+                proveedorId: dto?.proveedorId,
+                proveedorNombre: dto?.proveedorNombre,
+                costoRentaExterna: dto?.costoRentaExterna,
+                notas: dto?.notas,
+              }));
+
+      if (targetSpecs.length === 0) {
+        return {
+          success: true,
+          message:
+            'Todos los equipos de renta externa ya tenían disponibilidad confirmada.',
+          data: cotizacion,
+        };
+      }
+
+      const sucursalId = await resolveSucursalIdEnEmpresa(
+        tx,
+        cotizacion.sucursalId,
+        empresaId,
+      );
+      const now = new Date();
+      const confirmedItemsSummary: Array<{
+        itemId: string;
+        descripcion: string;
+        proveedorNombre: string | null;
+        equipoSustitutoId: string | null;
+      }> = [];
+
+      for (const spec of targetSpecs) {
+        const line = externalItems.find((it: any) => it.id === spec.itemId);
+        if (!line) {
+          throw new NotFoundException(
+            `La línea de cotización ${spec.itemId} no pertenece a esta cotización o no requiere renta externa.`,
+          );
+        }
+
+        let proveedorId = spec.proveedorId || dto?.proveedorId || null;
+        let proveedorNombre =
+          spec.proveedorNombre?.trim() || dto?.proveedorNombre?.trim() || null;
+
+        if (proveedorId && tx.proveedor?.findFirst) {
+          const prov = await tx.proveedor.findFirst({
+            where: { id: proveedorId, empresaId },
+          });
+          if (!prov) {
+            throw new NotFoundException(
+              'El proveedor especificado no existe en la empresa.',
+            );
+          }
+          proveedorNombre = prov.nombre;
+        }
+
+        const costoExterno =
+          spec.costoRentaExterna !== undefined
+            ? spec.costoRentaExterna
+            : dto?.costoRentaExterna;
+        const notas = spec.notas?.trim() || dto?.notas?.trim() || null;
+        let equipoSustitutoId: string | null =
+          spec.equipoSustitutoId || (line as any).equipoSustitutoId || null;
+
+        if (equipoSustitutoId) {
+          const sustituto = await tx.equipo.findFirst({
+            where: { id: equipoSustitutoId, empresaId },
+          });
+          if (!sustituto) {
+            throw new NotFoundException(
+              'El equipo sustituto seleccionado no existe en la empresa.',
+            );
+          }
+          const cantReq = Number(line.cantidad || 1);
+          if (
+            sustituto.cantidadDisponible < cantReq ||
+            (sustituto.tipoControl === TipoControlEquipo.SERIALIZADO &&
+              sustituto.estado !== EstadoEquipo.DISPONIBLE)
+          ) {
+            throw new BadRequestException(
+              `El equipo sustituto ${sustituto.descripcion || sustituto.modelo} no cuenta con suficiente existencia disponible (${sustituto.cantidadDisponible}).`,
+            );
+          }
+          if (!proveedorNombre && sustituto.proveedorNombre) {
+            proveedorNombre = sustituto.proveedorNombre;
+          }
+        } else if (line.equipoId) {
+          const orig = await tx.equipo.findFirst({
+            where: { id: line.equipoId, empresaId },
+          });
+          const cantReq = Number(line.cantidad || 1);
+          const origDisponibleAhora =
+            Boolean(orig) &&
+            !spec.crearEquipoProveedor &&
+            orig!.cantidadDisponible >= cantReq &&
+            (orig!.tipoControl !== TipoControlEquipo.SERIALIZADO ||
+              orig!.estado === EstadoEquipo.DISPONIBLE);
+
+          if (!origDisponibleAhora) {
+            if (!proveedorNombre) {
+              throw new BadRequestException(
+                `El equipo "${line.descripcion}" sigue sin existencia en flota propia. Indique el nombre o proveedor de la renta externa (o seleccione un equipo sustituto disponible) para confirmar disponibilidad.`,
+              );
+            }
+            if (orig && tx.equipo?.create) {
+              const shortTag = randomUUID().slice(0, 6).toUpperCase();
+              const extEquipo = await tx.equipo.create({
+                data: {
+                  empresaId,
+                  sucursalId,
+                  productoId: orig.productoId,
+                  categoriaId: orig.categoriaId,
+                  subcategoriaId: orig.subcategoriaId,
+                  marcaId: orig.marcaId,
+                  codigo: `${orig.codigo || 'EXT'}-PROV-${shortTag}`,
+                  modelo: orig.modelo,
+                  numeroSerie: null,
+                  tipoControl:
+                    cantReq > 1
+                      ? TipoControlEquipo.POR_CANTIDAD
+                      : TipoControlEquipo.SERIALIZADO,
+                  descripcion: `${orig.descripcion || orig.modelo} (Renta externa: ${proveedorNombre})`,
+                  estado: EstadoEquipo.DISPONIBLE,
+                  cantidadTotal: cantReq,
+                  cantidadDisponible: cantReq,
+                  precioRentaDia: orig.precioRentaDia,
+                  precioRentaHora: orig.precioRentaHora,
+                  precioDiaB: orig.precioDiaB,
+                  precioDiaC: orig.precioDiaC,
+                  precioHoraB: orig.precioHoraB,
+                  precioHoraC: orig.precioHoraC,
+                  minimoHoras: orig.minimoHoras,
+                  modalidadRenta: orig.modalidadRenta,
+                  origenEquipo: OrigenEquipo.PROVEEDOR,
+                  proveedorId,
+                  proveedorNombre,
+                  precioProveedor:
+                    costoExterno !== undefined ? costoExterno : null,
+                  disponibleParaRenta: true,
+                },
+              });
+              equipoSustitutoId = extEquipo.id;
+            }
+          }
+        }
+
+        await tx.detalleCotizacion.update({
+          where: { id: line.id },
+          data: {
+            disponibilidadExternaConfirmada: true,
+            proveedorExternoNombre:
+              proveedorNombre || 'Flota propia liberada',
+            costoRentaExterna:
+              costoExterno !== undefined ? costoExterno : undefined,
+            fechaConfirmacionDisponibilidad: now,
+            confirmadoPorId: usuarioId || null,
+            notasRentaExterna: notas ?? (line as any).notasRentaExterna ?? null,
+            equipoSustitutoId,
+          },
+        });
+
+        confirmedItemsSummary.push({
+          itemId: line.id,
+          descripcion: line.descripcion,
+          proveedorNombre: proveedorNombre || 'Flota propia liberada',
+          equipoSustitutoId,
+        });
+      }
+
+      const updated = await tx.cotizacion.findUnique({
+        where: { id: cotizacion.id },
+        include: {
+          cliente: true,
+          asesor: {
+            select: { id: true, nombre: true, apellido: true, email: true },
+          },
+          items: { include: { equipo: true } },
+          contratos: true,
+        },
+      });
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId: usuarioId || null,
+        accion: 'COTIZACION_DISPONIBILIDAD_EXTERNA_CONFIRMADA',
+        entidadTipo: 'COTIZACION',
+        entidadId: cotizacion.id,
+        detalles: {
+          numeroCotizacion: cotizacion.numeroCotizacion,
+          itemsConfirmados: confirmedItemsSummary,
+        },
+      });
+
+      return {
+        success: true,
+        message:
+          'Disponibilidad confirmada. La cotización ya está lista para formalizar contrato.',
+        data: updated,
+      };
+    });
+  }
+
   private async executeAcceptAndCreateContract(
     tx: Prisma.TransactionClient,
     cotizacion: any,
@@ -1834,6 +2130,22 @@ export class QuotationsService {
       requestId?: string;
     },
   ) {
+    // Bloqueo estricto: si la cotización tiene equipos en renta externa sin confirmar disponibilidad,
+    // NO se puede formalizar contrato hasta confirmar existencia o subarriendo con proveedor.
+    const pendientesExternos = (cotizacion.items || []).filter(
+      (it: any) =>
+        Boolean(it.requiereRentaExterna) &&
+        !Boolean(it.disponibilidadExternaConfirmada),
+    );
+    if (pendientesExternos.length > 0) {
+      const nombres = pendientesExternos
+        .map((it: any) => it.descripcion || 'Equipo')
+        .join(', ');
+      throw new BadRequestException(
+        `No se puede generar el contrato porque hay equipos pendientes de renta externa / confirmación de disponibilidad: ${nombres}. Confirma primero que ya hay existencia o renta externa con proveedor.`,
+      );
+    }
+
     const now = new Date();
     let vendedorIdToSet = cotizacion.vendedorId;
     if (!vendedorIdToSet && cotizacion.asesorId && tx.vendedor?.findFirst) {
@@ -1914,9 +2226,13 @@ export class QuotationsService {
         );
 
     let contractItems: Prisma.DetalleContratoCreateWithoutContratoInput[] = [];
-    const itemsWithEquipment = (cotizacion.items || []).filter(
-      (item: any) => item.equipoId,
-    );
+    const itemsWithEquipment = (cotizacion.items || [])
+      .filter((item: any) => item.equipoSustitutoId || item.equipoId)
+      .map((item: any) =>
+        item.equipoSustitutoId
+          ? { ...item, equipoId: item.equipoSustitutoId }
+          : item,
+      );
 
     if (itemsWithEquipment.length > 0) {
       contractItems = await resolveQuotationEquipment(
@@ -2210,6 +2526,19 @@ export class QuotationsService {
               precioUnitario: it.precioUnitario,
               descuento: it.descuento,
               subtotal: it.subtotal,
+              ...((it as any).requiereRentaExterna
+                ? {
+                    requiereRentaExterna: true,
+                    disponibilidadExternaConfirmada: Boolean(
+                      (it as any).disponibilidadExternaConfirmada,
+                    ),
+                    proveedorExternoNombre:
+                      (it as any).proveedorExternoNombre ?? null,
+                    costoRentaExterna: (it as any).costoRentaExterna ?? null,
+                    notasRentaExterna: (it as any).notasRentaExterna ?? null,
+                    equipoSustitutoId: (it as any).equipoSustitutoId ?? null,
+                  }
+                : {}),
             })),
           },
         },
@@ -2716,20 +3045,54 @@ export class QuotationsService {
         iva = calculation.totals.iva;
         total = calculation.totals.total;
 
+        const prevByEquipo = new Map<string, any>();
+        for (const prevIt of current.items || []) {
+          if (prevIt.equipoId && (prevIt as any).requiereRentaExterna) {
+            prevByEquipo.set(prevIt.equipoId, prevIt);
+          }
+        }
+
         itemUpdateData = {
-          create: calculation.processedItems.map((item) => ({
-            equipoId: item.equipoId ? item.equipoId : undefined,
-            productoId: item.productoId ? item.productoId : undefined,
-            descripcion: item.descripcion,
-            tipoCobro: item.tipoCobro,
-            cantidad: item.cantidad,
-            dias: item.dias,
-            horas: item.horas,
-            precioUnitario: item.precioUnitario,
-            nivelPrecio: item.nivelPrecio,
-            descuento: item.descuento,
-            subtotal: item.subtotal,
-          })),
+          create: calculation.processedItems.map((item) => {
+            const prevExt = item.equipoId
+              ? prevByEquipo.get(item.equipoId)
+              : undefined;
+            const keepConfirmed =
+              Boolean(item.requiereRentaExterna) &&
+              Boolean(prevExt?.disponibilidadExternaConfirmada) &&
+              Number(prevExt?.cantidad || 0) >= Number(item.cantidad || 0);
+            return {
+              equipoId: item.equipoId ? item.equipoId : undefined,
+              productoId: item.productoId ? item.productoId : undefined,
+              descripcion: item.descripcion,
+              tipoCobro: item.tipoCobro,
+              cantidad: item.cantidad,
+              dias: item.dias,
+              horas: item.horas,
+              precioUnitario: item.precioUnitario,
+              nivelPrecio: item.nivelPrecio,
+              descuento: item.descuento,
+              subtotal: item.subtotal,
+              ...(item.requiereRentaExterna
+                ? {
+                    requiereRentaExterna: true,
+                    notasRentaExterna: item.notasRentaExterna ?? null,
+                    ...(keepConfirmed
+                      ? {
+                          disponibilidadExternaConfirmada: true,
+                          proveedorExternoNombre:
+                            prevExt.proveedorExternoNombre ?? null,
+                          costoRentaExterna: prevExt.costoRentaExterna ?? null,
+                          fechaConfirmacionDisponibilidad:
+                            prevExt.fechaConfirmacionDisponibilidad ?? null,
+                          confirmadoPorId: prevExt.confirmadoPorId ?? null,
+                          equipoSustitutoId: prevExt.equipoSustitutoId ?? null,
+                        }
+                      : {}),
+                  }
+                : {}),
+            };
+          }),
         };
       } else if (updateDto.descuento !== undefined) {
         const hasItemDiscount = (current.items || []).some(
@@ -3143,6 +3506,7 @@ export class QuotationsService {
     },
   ) {
     const existing = await this.findOne(id, empresaId, user);
+    this.assertAdvisorOwnership(existing, user, 'crear nueva versión de');
     const validez = existing.validezDias || 15;
     const fechaVence = new Date();
     fechaVence.setDate(fechaVence.getDate() + validez);
@@ -3188,6 +3552,18 @@ export class QuotationsService {
               nivelPrecio: item.nivelPrecio,
               descuento: item.descuento,
               subtotal: item.subtotal,
+              requiereRentaExterna: Boolean((item as any).requiereRentaExterna),
+              disponibilidadExternaConfirmada: Boolean(
+                (item as any).disponibilidadExternaConfirmada,
+              ),
+              proveedorExternoNombre:
+                (item as any).proveedorExternoNombre ?? null,
+              costoRentaExterna: (item as any).costoRentaExterna ?? null,
+              fechaConfirmacionDisponibilidad:
+                (item as any).fechaConfirmacionDisponibilidad ?? null,
+              confirmadoPorId: (item as any).confirmadoPorId ?? null,
+              notasRentaExterna: (item as any).notasRentaExterna ?? null,
+              equipoSustitutoId: (item as any).equipoSustitutoId ?? null,
             })),
           },
         },
@@ -3227,7 +3603,7 @@ export class QuotationsService {
   async findVersionsByNumber(
     numeroCotizacion: string,
     empresaId: string,
-    user?: {
+    _user?: {
       id: string;
       roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
     },
@@ -3237,22 +3613,6 @@ export class QuotationsService {
       numeroCotizacion,
       OR: [{ empresaId }, { cliente: { empresaId } }],
     };
-
-    const roles = (user?.roles || []).map((r) =>
-      typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '',
-    );
-    const isComercialOnly =
-      roles.includes('COMERCIAL') &&
-      !roles.includes('ADMIN') &&
-      !roles.includes('GERENTE');
-
-    if (isComercialOnly && user?.id) {
-      whereClause.AND = [
-        {
-          OR: [{ asesorId: user.id }, { cliente: { vendedorId: user.id } }],
-        },
-      ];
-    }
 
     return this.prisma.cotizacion.findMany({
       where: whereClause,

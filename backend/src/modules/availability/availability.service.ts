@@ -430,6 +430,7 @@ export class AvailabilityService {
             select: {
               equipoId: true,
               cantidad: true,
+              requiereRentaExterna: true,
             },
           },
         },
@@ -443,7 +444,7 @@ export class AvailabilityService {
             : true;
         if (!overlaps) continue;
         for (const item of cot.items || []) {
-          if (!item.equipoId) continue;
+          if (!item.equipoId || item.requiereRentaExterna) continue;
           const cant = Math.max(1, Number(item.cantidad) || 1);
           quoteCommittedByEquipment.set(
             item.equipoId,

@@ -43,7 +43,7 @@ export const ReceiptPrintView: React.FC<ReceiptPrintViewProps> = ({ factura, pag
       </header>
       <div className="billing-receipt-top">
         <div className="billing-date-box"><span>DÍA</span><span>MES</span><span>AÑO</span><b>{paymentDate.getDate()}</b><b>{paymentDate.getMonth() + 1}</b><b>{paymentDate.getFullYear()}</b></div>
-        <div className="billing-document-number">Referencia de pago: <strong>{pago.referencia || pago.id.slice(0, 8).toUpperCase()}</strong></div>
+        <div className="billing-document-number">N.º <strong>{pago.numeroRecibo || pago.referencia || pago.id.slice(0, 8).toUpperCase()}</strong></div>
         <div className="billing-receipt-amount">Por {amount}</div>
       </div>
       <div className="billing-receipt-fields">

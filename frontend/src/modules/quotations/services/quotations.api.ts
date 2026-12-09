@@ -13,8 +13,16 @@ const extractObject = <T>(resData: any): T => {
   return resData;
 };
 
-export const getQuotations = async (): Promise<Cotizacion[]> => {
-  const response = await api.get('/quotations');
+export const getQuotations = async (params?: {
+  all?: boolean;
+  scope?: 'mine' | 'all';
+}): Promise<Cotizacion[]> => {
+  const query: Record<string, string> = {};
+  if (params?.all !== undefined) query.all = String(params.all);
+  if (params?.scope) query.scope = params.scope;
+  const response = await api.get('/quotations', {
+    params: Object.keys(query).length > 0 ? query : undefined,
+  });
   return extractArray<Cotizacion>(response.data);
 };
 
@@ -110,6 +118,34 @@ export const cancelQuotation = async (
   contratosCancelados?: string[];
 }> => {
   const response = await api.post(`/quotations/${id}/cancel`, { motivo });
+  return response.data;
+};
+
+export interface ConfirmExternalItemPayload {
+  itemId: string;
+  proveedorId?: string;
+  proveedorNombre?: string;
+  costoRentaExterna?: number;
+  equipoSustitutoId?: string;
+  crearEquipoProveedor?: boolean;
+  notas?: string;
+}
+
+export const confirmExternalAvailability = async (
+  id: string,
+  data: {
+    items?: ConfirmExternalItemPayload[];
+    proveedorId?: string;
+    proveedorNombre?: string;
+    costoRentaExterna?: number;
+    notas?: string;
+  },
+): Promise<{
+  success: boolean;
+  message: string;
+  data: Cotizacion;
+}> => {
+  const response = await api.post(`/quotations/${id}/confirm-external-availability`, data);
   return response.data;
 };
 

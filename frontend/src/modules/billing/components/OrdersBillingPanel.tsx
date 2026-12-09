@@ -509,9 +509,9 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
                                             type="button"
                                             onClick={() => onOpenReceipt({ factura, pago })}
                                             className="btn-precision-outline text-xs py-1 px-2 cursor-pointer"
-                                            title={`Ver recibo de pago ${index + 1}`}
+                                            title={`Ver recibo ${pago.numeroRecibo ? `N.º ${pago.numeroRecibo}` : `de pago ${index + 1}`}`}
                                           >
-                                            <Printer className="w-3 h-3" /> R#{index + 1}
+                                            <Printer className="w-3 h-3" /> R#{pago.numeroRecibo || index + 1}
                                           </button>
                                         ))}
 
@@ -649,9 +649,9 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
                                           type="button"
                                           onClick={() => onOpenReceipt({ factura: extraInv, pago })}
                                           className="btn-precision-outline text-xs py-1 px-2 cursor-pointer"
-                                          title={`Ver recibo de pago ${index + 1}`}
+                                          title={`Ver recibo ${pago.numeroRecibo ? `N.º ${pago.numeroRecibo}` : `de pago ${index + 1}`}`}
                                         >
-                                          <Printer className="w-3 h-3" /> R#{index + 1}
+                                          <Printer className="w-3 h-3" /> R#{pago.numeroRecibo || index + 1}
                                         </button>
                                       ))}
 
@@ -735,9 +735,9 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
                                         type="button"
                                         onClick={() => onOpenReceipt({ factura: inv, pago })}
                                         className="btn-precision-outline text-xs py-1 px-2 cursor-pointer"
-                                        title={`Ver recibo de pago ${index + 1}`}
+                                        title={`Ver recibo ${pago.numeroRecibo ? `N.º ${pago.numeroRecibo}` : `de pago ${index + 1}`}`}
                                       >
-                                        <Printer className="w-3 h-3" /> R#{index + 1}
+                                        <Printer className="w-3 h-3" /> R#{pago.numeroRecibo || index + 1}
                                       </button>
                                     ))}
                                     {!isPaid && (

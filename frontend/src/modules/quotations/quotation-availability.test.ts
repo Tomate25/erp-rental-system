@@ -558,4 +558,43 @@ describe('EquipmentSearchModal & Quotation Line Inventory Availability Validatio
       expect(issue?.message).toContain('Este equipo serializado no puede agregarse más de una vez');
     }
   });
+
+  it('Permite cotizar un equipo sin stock (disponible=0) cuando se marca requiereRentaExterna=true', () => {
+    const schemaSinStock = createQuotationWithAvailabilitySchema(
+      {
+        [serialEquipment.id]: {
+          disponible: 0,
+          nombre: serialEquipment.descripcion,
+          isSerialized: true,
+        },
+      },
+      { inicio: '2026-10-10', fin: '2026-10-12' },
+    );
+
+    const payloadRentaExterna = {
+      clienteId: 'cli-1',
+      validezDias: 15,
+      descuento: 0,
+      subtotal: 7000,
+      iva: 1050,
+      total: 8050,
+      items: [
+        {
+          equipoId: serialEquipment.id,
+          descripcion: 'Retro CAT vía proveedor externo',
+          tipoCobro: 'POR_DIA' as const,
+          tipoTarifa: 'DIA' as const,
+          cantidad: 1,
+          dias: 2,
+          precioUnitario: 3500,
+          descuento: 0,
+          subtotal: 7000,
+          requiereRentaExterna: true,
+        },
+      ],
+    };
+
+    const res = schemaSinStock.safeParse(payloadRentaExterna);
+    expect(res.success).toBe(true);
+  });
 });

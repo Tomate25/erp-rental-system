@@ -18,9 +18,12 @@ model Empresa {
   sitioWeb           String?  @map("sitio_web")
   eslogan            String?
   representanteLegal String?  @map("representante_legal")
-  licenciaMti        String?  @map("licencia_mti")
-  notaPieDocumento   String?  @map("nota_pie_documento")
-  createdAt          DateTime @default(now()) @map("created_at")
+  licenciaMti             String?  @map("licencia_mti")
+  notaPieDocumento        String?  @map("nota_pie_documento")
+  horasPromedioJornada    Float    @default(8.0) @map("horas_promedio_jornada")
+  toleranciaAtrasoMinutos Int      @default(30) @map("tolerancia_atraso_minutos")
+  modoCalculoHorasExtra   String   @default("HOROMETRO_O_RELOJ") @map("modo_calculo_horas_extra")
+  createdAt               DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   sucursales          Sucursal[]
@@ -894,8 +897,11 @@ model Despacho {
   solicitudDespacho   SolicitudDespacho? @relation(fields: [solicitudDespachoId], references: [id])
   operadorNombre      String?            @map("operador_nombre")
   vehiculoEnvio       String?            @map("vehiculo_envio")
-  fechaDespacho       DateTime           @default(now()) @map("fecha_despacho")
-  comentarios         String?
+  fechaDespacho        DateTime           @default(now()) @map("fecha_despacho")
+  estadoEntrega        String             @default("ENTREGADO_EN_OBRA") @map("estado_entrega")
+  fechaEntregaObra     DateTime?          @map("fecha_entrega_obra")
+  confirmadoEntregaPor String?            @map("confirmado_entrega_por")
+  comentarios          String?
   actaEntregaData     Json?              @map("acta_entrega_data")
   createdAt           DateTime           @default(now()) @map("created_at")
 

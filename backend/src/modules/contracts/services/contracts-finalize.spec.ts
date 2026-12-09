@@ -82,4 +82,34 @@ describe('ContractsService.finalizeContract', () => {
     tx.contrato.findFirst.mockResolvedValue(null);
     await expect(service.finalizeContract('ctr-1', 'empresa-b')).rejects.toThrow(NotFoundException);
   });
+
+  it('rechaza finalizar si existe liquidación anticipada pendiente de aprobación en Caja', async () => {
+    tx.contrato.findFirst.mockResolvedValue(
+      contrato({
+        liquidacionRetorno: { estado: 'PENDIENTE_APROBACION', creditoCliente: 500, destinoCredito: null },
+      }),
+    );
+    await expect(service.finalizeContract('ctr-1', 'empresa-a')).rejects.toThrow(/pendiente de aprobación/i);
+    expect(tx.contrato.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza finalizar si la liquidación aprobada tiene excedente sin destino definido', async () => {
+    tx.contrato.findFirst.mockResolvedValue(
+      contrato({
+        liquidacionRetorno: { estado: 'APROBADA', creditoCliente: 500, destinoCredito: null },
+      }),
+    );
+    await expect(service.finalizeContract('ctr-1', 'empresa-a')).rejects.toThrow(/Saldo a Favor|Reembolso/i);
+    expect(tx.contrato.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza finalizar si existen cortes de facturación pendientes', async () => {
+    tx.contrato.findFirst.mockResolvedValue(
+      contrato({
+        cortesFacturacion: [{ id: 'corte-1', estado: 'PENDIENTE' }],
+      }),
+    );
+    await expect(service.finalizeContract('ctr-1', 'empresa-a')).rejects.toThrow(/corte\(s\) de facturación en estado PENDIENTE/i);
+    expect(tx.contrato.update).not.toHaveBeenCalled();
+  });
 });

@@ -13,6 +13,10 @@ import {
   CreateSolicitudRetornoDto,
   UpdateEstadoSolicitudDto,
   SwapEquipmentDto,
+  SeleccionarDestinoCreditoDto,
+  ConfirmarEntregaObraDto,
+  FacturarSobretiempoRetornoDto,
+  ExonerarSobretiempoRetornoDto,
 } from '../dto/create-operations.dto';
 import {
   EstadoEquipo,
@@ -26,8 +30,19 @@ import {
   EstadoLiquidacionRetorno,
   TipoCierreContrato,
   TipoDocumentoSerie,
+  EstadoNotaCxc,
+  OrigenNotaCxc,
+  TipoNotaCxc,
+  TipoFactura,
+  CondicionPagoFactura,
+  EstadoFactura,
+  EstadoCxcFactura,
   Prisma,
 } from '@prisma/client';
+import {
+  calculateReturnOvertime,
+  type ReturnOvertimeSummary,
+} from '../utils/overtime-calculator.util';
 import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
 import {
   assertScheduledDate,
@@ -541,12 +556,23 @@ export class OperationsService {
           ) as Prisma.InputJsonObject)
         : ({ folio: codigoDespacho } as Prisma.InputJsonObject);
 
+      const entregadoEnObra = dto.entregadoEnObra !== false;
+      const fechaEntregaObra = entregadoEnObra
+        ? dto.fechaEntregaObra
+          ? parseValidDate(dto.fechaEntregaObra, 'fechaEntregaObra')
+          : fechaDespacho
+        : null;
+      const estadoEntrega = entregadoEnObra ? 'ENTREGADO_EN_OBRA' : 'EN_TRANSITO';
+
       const despacho = await tx.despacho.create({
         data: {
           codigo: codigoDespacho,
           sucursalId: contrato.sucursalId,
           contratoId: contrato.id,
           fechaDespacho,
+          estadoEntrega,
+          fechaEntregaObra,
+          confirmadoEntregaPor: entregadoEnObra ? (operadorNombre || 'Patio BM') : null,
           solicitudDespachoId: solicitudDespachoId || undefined,
           operadorNombre,
           vehiculoEnvio,
@@ -702,6 +728,9 @@ export class OperationsService {
         where: {
           id: contratoId,
           sucursal: { empresaId },
+        },
+        include: {
+          items: true,
         },
       });
 
@@ -1076,7 +1105,9 @@ export class OperationsService {
         },
       });
 
-      // Si todos los equipos despachados fueron devueltos, cerrar el contrato
+      // Si todos los equipos despachados fueron devueltos, registrar fechaCierreReal
+      // pero mantener el contrato ACTIVO para cierre manual controlado desde Contratos
+      // (esto garantiza que se validen cortes, daños y liquidaciones anticipadas antes de finalizar).
       if (tx.detalleDespacho?.findMany && tx.detalleDevolucion?.findMany) {
         const despachosTodos = await tx.detalleDespacho.findMany({
           where: { despacho: { contratoId: contrato.id } },
@@ -1095,7 +1126,6 @@ export class OperationsService {
           await tx.contrato.update({
             where: { id: contrato.id },
             data: {
-              estado: 'FINALIZADO',
               fechaCierreReal: fechaRecepcionFisica,
             },
           });
@@ -1109,7 +1139,86 @@ export class OperationsService {
           retorno.id,
         );
 
-      return liquidacionRetorno ? { ...retorno, liquidacionRetorno } : retorno;
+      // Calcular control de horas usadas, promedio por día y sobretiempo (horas/días extra)
+      let controlHoras: ReturnOvertimeSummary | null = null;
+      if (tx.despacho?.findMany && tx.devolucion?.update) {
+        const empresaPolitica = tx.empresa?.findUnique
+          ? await tx.empresa.findUnique({
+              where: { id: empresaId },
+              select: {
+                horasPromedioJornada: true,
+                toleranciaAtrasoMinutos: true,
+                modoCalculoHorasExtra: true,
+              },
+            })
+          : null;
+        const despachosContrato = await tx.despacho.findMany({
+          where: { contratoId: contrato.id },
+          include: { items: true },
+          orderBy: { fechaDespacho: 'asc' },
+        });
+        const fechaFinPactadaContrato =
+          (contrato as any).fechaFinPactada ?? contrato.fechaFin;
+        const contratoItems = ((contrato as any).items || []) as any[];
+        const overtimeInputs = itemsConHoras.map(({ item, equipo, horoAnterior, horoFinal, requiereHorometro }) => {
+          const itemContrato = contratoItems.find(
+            (ci: any) => ci.equipoId === item.equipoId,
+          ) as any;
+          const matchingDispatch = (despachosContrato || []).find((d: any) =>
+            (d.items || []).some((di: any) => di.equipoId === item.equipoId),
+          ) as any;
+          const dispatchItem = (matchingDispatch?.items || []).find(
+            (di: any) => di.equipoId === item.equipoId,
+          );
+          const fechaInicioCobroItem: Date =
+            matchingDispatch?.fechaEntregaObra ||
+            matchingDispatch?.fechaDespacho ||
+            contrato.fechaInicio;
+          const horoSalidaReal =
+            dispatchItem?.horometroInicial !== undefined &&
+            dispatchItem?.horometroInicial !== null
+              ? Number(dispatchItem.horometroInicial)
+              : horoAnterior;
+          const tipoTarifaRaw = String(itemContrato?.tipoTarifa || 'DIA').toUpperCase();
+          return {
+            equipoId: item.equipoId,
+            equipoNombre: formatEquipmentFullName(equipo, { includeCode: true }),
+            tipoTarifa: (tipoTarifaRaw === 'HORA' ? 'HORA' : 'DIA') as 'DIA' | 'HORA',
+            tieneHorometro: Boolean(requiereHorometro),
+            cantidad: item.cantidadRetornada ?? 1,
+            precioTarifa: Number(itemContrato?.precioRenta || 0),
+            horasPactadas: Number(itemContrato?.horasPactadas || itemContrato?.dias || 0),
+            diasPactados: Number(itemContrato?.dias || 1),
+            horometroSalida: horoSalidaReal,
+            horometroRetorno: horoFinal,
+            fechaInicioCobro: new Date(fechaInicioCobroItem),
+            fechaFinPactada: new Date(fechaFinPactadaContrato),
+            fechaRecepcion: fechaRecepcionFisica,
+          };
+        });
+        if (overtimeInputs.length > 0) {
+          controlHoras = calculateReturnOvertime(overtimeInputs, empresaPolitica as any);
+          const prevActa =
+            retorno.actaRetornoData && typeof retorno.actaRetornoData === 'object'
+              ? (retorno.actaRetornoData as Record<string, unknown>)
+              : {};
+          await tx.devolucion.update({
+            where: { id: retorno.id },
+            data: {
+              actaRetornoData: {
+                ...prevActa,
+                controlHoras,
+              } as unknown as Prisma.InputJsonObject,
+            },
+          });
+        }
+      }
+
+      return {
+        ...retorno,
+        ...(liquidacionRetorno ? { liquidacionRetorno } : {}),
+        ...(controlHoras ? { controlHoras } : {}),
+      };
     });
   }
 
@@ -1167,10 +1276,13 @@ export class OperationsService {
     if (diasAnticipados < 1) return null;
 
     const firstDispatch = contrato.despachos.reduce<Date | null>(
-      (earliest, despacho) =>
-        !earliest || despacho.fechaDespacho < earliest
-          ? despacho.fechaDespacho
-          : earliest,
+      (earliest, despacho: any) => {
+        if (despacho.estadoEntrega === 'EN_TRANSITO' && !despacho.fechaEntregaObra) {
+          return earliest;
+        }
+        const effectiveStart: Date = despacho.fechaEntregaObra || despacho.fechaDespacho;
+        return !earliest || effectiveStart < earliest ? effectiveStart : earliest;
+      },
       null,
     );
     if (!firstDispatch) return null;
@@ -1255,6 +1367,29 @@ export class OperationsService {
           lineas: usage?.lines ?? [],
         },
       },
+    });
+  }
+
+  async findAllReturnSettlements(empresaId: string) {
+    return this.prisma.liquidacionRetorno.findMany({
+      where: {
+        contrato: { sucursal: { empresaId } },
+      },
+      include: {
+        contrato: {
+          include: {
+            cliente: true,
+            sucursal: { select: { id: true, nombre: true, codigo: true } },
+            cortesFacturacion: { orderBy: { numeroCorte: 'asc' } },
+          },
+        },
+        devolucionCierre: {
+          include: {
+            items: { include: { equipo: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
     });
   }
 
@@ -1416,7 +1551,6 @@ export class OperationsService {
       await tx.contrato.update({
         where: { id: contrato.id },
         data: {
-          estado: 'FINALIZADO',
           fechaCierreReal: liquidacion.fechaRecepcion,
           tipoCierre: TipoCierreContrato.ANTICIPADO,
         },
@@ -1451,32 +1585,274 @@ export class OperationsService {
 
   async selectReturnCreditDestination(
     retornoId: string,
-    destinoCredito: 'REEMBOLSO' | 'SALDO_FAVOR',
+    destinoOrDto: 'REEMBOLSO' | 'SALDO_FAVOR' | SeleccionarDestinoCreditoDto,
     empresaId: string,
     usuarioId?: string,
   ) {
+    const payload: SeleccionarDestinoCreditoDto =
+      typeof destinoOrDto === 'string'
+        ? { destinoCredito: destinoOrDto }
+        : destinoOrDto;
+    const { destinoCredito } = payload;
+
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const liquidacion = await tx.liquidacionRetorno.findFirst({
         where: {
           devolucionCierreId: retornoId,
           contrato: { sucursal: { empresaId } },
         },
+        include: {
+          contrato: {
+            include: {
+              cliente: true,
+              sucursal: true,
+            },
+          },
+        },
       });
       if (!liquidacion)
         throw new NotFoundException('Liquidación anticipada no encontrada');
+
+      await tx.$executeRaw`SELECT id FROM "liquidaciones_retorno" WHERE id = ${liquidacion.id} FOR UPDATE`;
+
       if (liquidacion.estado !== EstadoLiquidacionRetorno.APROBADA) {
         throw new BadRequestException(
           'Primero debe aprobarse manualmente la liquidación',
         );
       }
-      if (Number(liquidacion.creditoCliente) <= 0) {
+      const creditoCliente = Number(liquidacion.creditoCliente || 0);
+      if (creditoCliente <= 0) {
         throw new BadRequestException(
           'La liquidación no genera crédito para el cliente',
         );
       }
+      if (liquidacion.destinoCredito) {
+        throw new BadRequestException(
+          `El destino del excedente ya fue procesado como ${liquidacion.destinoCredito === 'SALDO_FAVOR' ? 'Saldo a Favor' : 'Reembolso'}.`,
+        );
+      }
+
+      const detallePrevio =
+        liquidacion.detalle && typeof liquidacion.detalle === 'object'
+          ? (liquidacion.detalle as Record<string, unknown>)
+          : {};
+
+      const contratoInfo = (liquidacion as any).contrato;
+      const sucursalId = contratoInfo?.sucursalId;
+      const clienteId = contratoInfo?.clienteId;
+      const clienteNombre = contratoInfo?.cliente?.nombre || 'Cliente';
+      const codigoContrato = contratoInfo?.codigo || liquidacion.contratoId;
+
+      const resolucionCredito: Record<string, unknown> = {
+        destinoCredito,
+        monto: creditoCliente,
+        fechaProcesamiento: new Date().toISOString(),
+        procesadoPorId: usuarioId || null,
+        observaciones: payload.observaciones?.trim() || null,
+      };
+
+      // Calcular base + IVA proporcional (15% Nicaragua) para contabilización estándar
+      const subtotalBase = Math.round((creditoCliente / 1.15) * 100) / 100;
+      const ivaBase = Math.round((creditoCliente - subtotalBase) * 100) / 100;
+
+      if (
+        destinoCredito === 'SALDO_FAVOR' &&
+        sucursalId &&
+        clienteId &&
+        tx.notaDebito?.create &&
+        tx.asientoContable?.create
+      ) {
+        const numeroNota = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId,
+          tipoDocumento: TipoDocumentoSerie.NOTA_CREDITO,
+          documentoId: liquidacion.id,
+          usuarioId,
+        });
+        const notaCredito = await tx.notaDebito.create({
+          data: {
+            empresaId,
+            sucursalId,
+            clienteId,
+            tipoNota: TipoNotaCxc.CREDITO,
+            numeroNota,
+            fechaEmision: new Date(),
+            fechaVence: new Date(),
+            moneda: 'NIO',
+            montoMonedaOrigen: creditoCliente,
+            tipoCambioEmision: 1.0,
+            subtotal: subtotalBase,
+            iva: ivaBase,
+            total: creditoCliente,
+            saldoPendiente: creditoCliente,
+            condicionPago: 'CREDITO',
+            estado: EstadoNotaCxc.PENDIENTE,
+            origen: OrigenNotaCxc.DEVOLUCION_EQUIPO,
+            concepto: `Saldo a favor por retorno anticipado de contrato ${codigoContrato} (${liquidacion.diasAnticipados} días no utilizados). ${payload.observaciones || ''}`.trim(),
+            devolucionId: retornoId,
+          },
+        });
+
+        const numeroAsiento = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId,
+          tipoDocumento: TipoDocumentoSerie.ASIENTO,
+          documentoId: notaCredito.id,
+          usuarioId,
+        });
+        await tx.asientoContable.create({
+          data: {
+            empresaId,
+            sucursalId,
+            numeroAsiento,
+            fecha: new Date(),
+            tipoAsiento: 'DIARIO',
+            origenModulo: 'CXC',
+            documentoReferencia: numeroNota,
+            concepto: `Nota de Crédito ${numeroNota} por retorno anticipado ${codigoContrato} – ${clienteNombre}`,
+            totalDebe: creditoCliente,
+            totalHaber: creditoCliente,
+            cuadrado: true,
+            estado: 'PUBLICADO',
+            creadoPorId: usuarioId || null,
+            lineas: {
+              create: [
+                {
+                  cuentaCodigo: '410103',
+                  cuentaNombre: 'DESCUENTOS Y DEVOLUCIONES SOBRE VENTAS',
+                  debe: subtotalBase,
+                  haber: 0,
+                  conceptoLinea: `Ajuste por retorno anticipado ${codigoContrato} (${numeroNota})`,
+                },
+                ...(ivaBase > 0
+                  ? [
+                      {
+                        cuentaCodigo: '210201',
+                        cuentaNombre: 'IVA 15% POR PAGAR',
+                        debe: ivaBase,
+                        haber: 0,
+                        conceptoLinea: `IVA 15% ajuste ${numeroNota}`,
+                      },
+                    ]
+                  : []),
+                {
+                  cuentaCodigo: '110301',
+                  cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
+                  debe: 0,
+                  haber: creditoCliente,
+                  conceptoLinea: `Saldo a favor cliente por ${numeroNota} – ${clienteNombre}`,
+                  clienteId,
+                },
+              ],
+            },
+          },
+        });
+
+        resolucionCredito.notaCreditoId = notaCredito.id;
+        resolucionCredito.numeroNotaCredito = numeroNota;
+        resolucionCredito.numeroAsiento = numeroAsiento;
+      } else if (
+        destinoCredito === 'REEMBOLSO' &&
+        sucursalId &&
+        tx.asientoContable?.create
+      ) {
+        const metodoReembolso = payload.metodoReembolso || 'EFECTIVO';
+        const cuentaEgresoCodigo =
+          payload.bancoCuentaCodigo ||
+          (metodoReembolso === 'EFECTIVO' ? '110101' : '110201');
+        const CUENTAS_TESORERIA_BM: Record<string, string> = {
+          '110101': 'CAJA GENERAL',
+          '110102': 'CAJA CHICA',
+          '110201': 'LA FISE 750-100-489',
+          '110202': 'LA FISE 133-023-603',
+          '110203': 'BANPRO 701-279-700',
+          '110204': 'LA FISE US 751-100-361',
+          '110205': 'BANPRO US 711-279-691',
+          '110207': 'LA FISE 541-501-104',
+        };
+        const cuentaEgresoNombre =
+          CUENTAS_TESORERIA_BM[cuentaEgresoCodigo] ||
+          `BANCO / TESORERÍA (${cuentaEgresoCodigo})`;
+
+        const numeroAsiento = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId,
+          tipoDocumento: TipoDocumentoSerie.ASIENTO,
+          documentoId: liquidacion.id,
+          usuarioId,
+        });
+        await tx.asientoContable.create({
+          data: {
+            empresaId,
+            sucursalId,
+            numeroAsiento,
+            fecha: new Date(),
+            tipoAsiento: 'EGRESOS',
+            origenModulo: 'FACTURACION',
+            documentoReferencia: `REEMB-${codigoContrato}`,
+            concepto: `Reembolso por retorno anticipado ${codigoContrato} (${metodoReembolso}${payload.referenciaReembolso ? ` · Ref: ${payload.referenciaReembolso}` : ''}) – ${clienteNombre}`,
+            totalDebe: creditoCliente,
+            totalHaber: creditoCliente,
+            cuadrado: true,
+            estado: 'PUBLICADO',
+            creadoPorId: usuarioId || null,
+            lineas: {
+              create: [
+                {
+                  cuentaCodigo: '410103',
+                  cuentaNombre: 'DESCUENTOS Y DEVOLUCIONES SOBRE VENTAS',
+                  debe: subtotalBase,
+                  haber: 0,
+                  conceptoLinea: `Devolución renta anticipada ${codigoContrato}`,
+                },
+                ...(ivaBase > 0
+                  ? [
+                      {
+                        cuentaCodigo: '210201',
+                        cuentaNombre: 'IVA 15% POR PAGAR',
+                        debe: ivaBase,
+                        haber: 0,
+                        conceptoLinea: `IVA 15% reembolso ${codigoContrato}`,
+                      },
+                    ]
+                  : []),
+                {
+                  cuentaCodigo: cuentaEgresoCodigo,
+                  cuentaNombre: cuentaEgresoNombre,
+                  debe: 0,
+                  haber: creditoCliente,
+                  conceptoLinea: `Salida por reembolso (${metodoReembolso}) – ${clienteNombre}`,
+                  clienteId: clienteId || null,
+                },
+              ],
+            },
+          },
+        });
+
+        resolucionCredito.metodoReembolso = metodoReembolso;
+        resolucionCredito.bancoCuentaCodigo = cuentaEgresoCodigo;
+        resolucionCredito.bancoCuentaNombre = cuentaEgresoNombre;
+        resolucionCredito.referenciaReembolso =
+          payload.referenciaReembolso?.trim() || null;
+        resolucionCredito.numeroAsiento = numeroAsiento;
+      }
+
+      const updateData: Record<string, unknown> = { destinoCredito };
+      if (
+        resolucionCredito.numeroNotaCredito ||
+        resolucionCredito.numeroAsiento ||
+        payload.metodoReembolso ||
+        payload.observaciones
+      ) {
+        updateData.detalle = {
+          ...detallePrevio,
+          resolucionCredito,
+        } as Prisma.InputJsonObject;
+      }
+
       const updated = await tx.liquidacionRetorno.update({
         where: { id: liquidacion.id },
-        data: { destinoCredito: destinoCredito },
+        data: updateData,
       });
       await recordAuditInTx(tx, {
         empresaId,
@@ -1484,7 +1860,7 @@ export class OperationsService {
         accion: 'DESTINO_CREDITO_RETORNO_SELECCIONADO',
         entidadTipo: 'LIQUIDACION_RETORNO',
         entidadId: liquidacion.id,
-        detalles: { destinoCredito },
+        detalles: resolucionCredito,
       });
       return updated;
     });
@@ -1811,6 +2187,51 @@ export class OperationsService {
         },
       });
 
+      // 7b. Registrar devolución técnica del equipo averiado retirado para mantener exacto
+      // el balance de unidades despachadas vs retornadas en Operaciones y Contratos
+      if (tx.devolucion?.create) {
+        const codigoRetiroSustitucion = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId: contrato.sucursalId,
+          tipoDocumento: TipoDocumentoSerie.ACTA_RECEPCION,
+          documentoId: contrato.id,
+          usuarioId,
+        });
+        await tx.devolucion.create({
+          data: {
+            codigo: codigoRetiroSustitucion,
+            sucursalId: contrato.sucursalId,
+            contratoId: contrato.id,
+            recibidoPor: responsableEntrega || 'Operador de Patio',
+            entregadoPor: responsableRecepcion || contrato.cliente?.nombre || 'Cliente',
+            fechaDevolucion: ahora,
+            actaRetornoData: {
+              tipoRetorno: 'SUSTITUCION',
+              folio: codigoRetiroSustitucion,
+              motivo,
+              equipoSalienteId: equipoActual.id,
+              equipoEntranteId: equipoNuevo.id,
+              mantenimientoId: mantenimiento.id,
+              despachoSustitucionId: despacho.id,
+            } as Prisma.InputJsonObject,
+            items: {
+              create: [
+                {
+                  equipoId: equipoActual.id,
+                  numeroSerie: equipoActual.numeroSerie,
+                  cantidadRetornada: 1,
+                  cantidadDañada: 1,
+                  cantidadPerdida: 0,
+                  horometroFinal: nuevoHoroActual,
+                  daniosDetectados: true,
+                  descripcionDanios: `Retiro por sustitución en obra: ${motivo}`,
+                },
+              ],
+            },
+          },
+        });
+      }
+
       // 8. Auditoría Forense
       await recordAuditInTx(tx, {
         empresaId,
@@ -1848,6 +2269,379 @@ export class OperationsService {
         },
         despacho,
       };
+    });
+  }
+
+  // --- CONFIRMACIÓN DE ENTREGA EN OBRA (INICIO REAL DE COBRO) ---
+
+  async confirmDeliveryOnSite(
+    despachoId: string,
+    dto: ConfirmarEntregaObraDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT d.id FROM "despachos" d JOIN "sucursales" s ON s.id = d.sucursal_id WHERE d.id = ${despachoId} AND s.empresa_id = ${empresaId} FOR UPDATE OF d`;
+
+      const despacho = await tx.despacho.findFirst({
+        where: { id: despachoId, sucursal: { empresaId } },
+        include: {
+          contrato: { include: { cliente: true } },
+          items: { include: { equipo: true } },
+        },
+      });
+      if (!despacho) {
+        throw new NotFoundException(`No se encontró el despacho con ID: ${despachoId}`);
+      }
+      if (despacho.estadoEntrega === 'ENTREGADO_EN_OBRA' && despacho.fechaEntregaObra) {
+        return despacho;
+      }
+
+      const fechaEntregaObra = dto.fechaEntregaObra
+        ? parseValidDate(dto.fechaEntregaObra, 'fechaEntregaObra')
+        : new Date();
+
+      if (dto.horometrosEntrega?.length) {
+        for (const h of dto.horometrosEntrega) {
+          await tx.detalleDespacho.updateMany({
+            where: { despachoId: despacho.id, equipoId: h.equipoId },
+            data: { horometroInicial: h.horometroEntrega },
+          });
+        }
+      }
+
+      const prevActa =
+        despacho.actaEntregaData && typeof despacho.actaEntregaData === 'object'
+          ? (despacho.actaEntregaData as Record<string, unknown>)
+          : {};
+
+      const updated = await tx.despacho.update({
+        where: { id: despacho.id },
+        data: {
+          estadoEntrega: 'ENTREGADO_EN_OBRA',
+          fechaEntregaObra,
+          confirmadoEntregaPor: dto.recibidoPor?.trim() || despacho.operadorNombre || 'Confirmado en obra',
+          actaEntregaData: {
+            ...prevActa,
+            estadoEntrega: 'ENTREGADO_EN_OBRA',
+            fechaEntregaObra: fechaEntregaObra.toISOString(),
+            recibidoEnObraPor: dto.recibidoPor?.trim() || null,
+            observacionesEntregaObra: dto.observaciones?.trim() || null,
+          } as Prisma.InputJsonObject,
+        },
+        include: {
+          contrato: { include: { cliente: true } },
+          items: { include: { equipo: true } },
+        },
+      });
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'DESPACHO_ENTREGADO_EN_OBRA',
+        entidadTipo: 'DESPACHO',
+        entidadId: despacho.id,
+        detalles: {
+          despachoId: despacho.id,
+          codigo: despacho.codigo,
+          contratoId: despacho.contratoId,
+          fechaEntregaObra: fechaEntregaObra.toISOString(),
+          recibidoPor: dto.recibidoPor || null,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  // --- SOBRETIEMPO / HORAS EXTRA (FACTURACIÓN Y CAJA) ---
+
+  async findAllOvertimeReturns(empresaId: string) {
+    const retornos = await this.prisma.devolucion.findMany({
+      where: { sucursal: { empresaId } },
+      include: {
+        contrato: {
+          include: {
+            cliente: true,
+            sucursal: { select: { id: true, nombre: true, codigo: true } },
+          },
+        },
+        items: { include: { equipo: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return retornos
+      .map((r) => {
+        const acta =
+          r.actaRetornoData && typeof r.actaRetornoData === 'object'
+            ? (r.actaRetornoData as Record<string, any>)
+            : null;
+        const controlHoras = acta?.controlHoras as ReturnOvertimeSummary | undefined;
+        if (!controlHoras || Number(controlHoras.totalExtra || 0) <= 0) {
+          return null;
+        }
+        return {
+          ...r,
+          controlHoras,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  }
+
+  async invoiceReturnOvertime(
+    retornoId: string,
+    dto: FacturarSobretiempoRetornoDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT d.id FROM "devoluciones" d JOIN "sucursales" s ON s.id = d.sucursal_id WHERE d.id = ${retornoId} AND s.empresa_id = ${empresaId} FOR UPDATE OF d`;
+
+      const retorno = await tx.devolucion.findFirst({
+        where: { id: retornoId, sucursal: { empresaId } },
+        include: {
+          contrato: { include: { cliente: true } },
+          items: { include: { equipo: true } },
+        },
+      });
+      if (!retorno) {
+        throw new NotFoundException(`Retorno ${retornoId} no encontrado.`);
+      }
+
+      const prevActa =
+        retorno.actaRetornoData && typeof retorno.actaRetornoData === 'object'
+          ? (retorno.actaRetornoData as Record<string, any>)
+          : {};
+      const controlHoras = prevActa.controlHoras as ReturnOvertimeSummary | undefined;
+      if (!controlHoras || Number(controlHoras.totalExtra || 0) <= 0) {
+        throw new BadRequestException('Este retorno no tiene horas o días extra pendientes por facturar.');
+      }
+      if (controlHoras.estadoSobretiempo === 'FACTURADO') {
+        throw new BadRequestException(
+          `El sobretiempo de este retorno ya fue facturado (${controlHoras.numeroFactura || controlHoras.facturaId}).`,
+        );
+      }
+      if (controlHoras.estadoSobretiempo === 'EXONERADO') {
+        throw new BadRequestException('El sobretiempo de este retorno ya fue exonerado.');
+      }
+
+      const subtotal =
+        dto.subtotalAjustado !== undefined
+          ? Math.round(Number(dto.subtotalAjustado) * 100) / 100
+          : Math.round(Number(controlHoras.subtotalExtra) * 100) / 100;
+      const iva = Math.round(subtotal * 0.15 * 100) / 100;
+      const total = Math.round((subtotal + iva) * 100) / 100;
+
+      const condicionPago =
+        dto.condicionPago === 'CONTADO'
+          ? CondicionPagoFactura.CONTADO
+          : CondicionPagoFactura.CREDITO;
+      const esContado = condicionPago === CondicionPagoFactura.CONTADO;
+      const now = new Date();
+      const fechaVence = new Date(now.getTime() + (esContado ? 0 : 30 * 86_400_000));
+
+      const numeroFactura = await this.numberingService.next(tx, {
+        empresaId,
+        sucursalId: retorno.sucursalId,
+        tipoDocumento: TipoDocumentoSerie.FACTURA,
+        documentoId: retorno.id,
+        usuarioId,
+      });
+
+      const conceptoItems = controlHoras.items
+        .filter((it) => it.totalExtra > 0)
+        .map((it) =>
+          it.tipoTarifa === 'HORA'
+            ? `${it.equipoNombre}: ${it.horasExtra} hr(s) extra`
+            : `${it.equipoNombre}: ${it.diasExtra} día(s) extra`,
+        )
+        .join(' | ');
+
+      const factura = await tx.factura.create({
+        data: {
+          empresaId,
+          sucursalId: retorno.sucursalId,
+          clienteId: retorno.contrato.clienteId,
+          contratoId: retorno.contratoId,
+          folio: numeroFactura,
+          tipoFactura: TipoFactura.ESTANDAR,
+          condicionPago,
+          plazoCreditoDias: esContado ? 0 : 30,
+          fechaEmision: now,
+          fechaVence,
+          moneda: 'NIO',
+          subtotal,
+          iva,
+          total,
+          montoMonedaOrigen: total,
+          saldoPendiente: esContado ? 0 : total,
+          estado: esContado ? EstadoFactura.PAGADA : EstadoFactura.PENDIENTE,
+          estadoCxc: esContado ? EstadoCxcFactura.PAGADA : EstadoCxcFactura.PENDIENTE,
+          detalleCargo: {
+            tipoCargo: 'SOBRETIEMPO_HORAS_EXTRA',
+            retornoId: retorno.id,
+            retornoCodigo: retorno.codigo || null,
+            contratoCodigo: retorno.contrato.codigo,
+            concepto: `Cargo por sobretiempo / horas extra (${retorno.contrato.codigo} · Retorno ${retorno.codigo || ''}). ${conceptoItems}. ${dto.observaciones || ''}`.trim(),
+            items: controlHoras.items
+              .filter((it) => it.totalExtra > 0)
+              .map((it) => ({
+                equipoId: it.equipoId,
+                descripcion:
+                  it.tipoTarifa === 'HORA'
+                    ? `Sobretiempo ${it.equipoNombre} (${it.horasExtra} hrs extra · Horóm: ${it.horometroSalida}→${it.horometroRetorno})`
+                    : `Días extra ${it.equipoNombre} (${it.diasExtra} día(s) adicionales)`,
+                cantidad: it.cantidad,
+                horasExtra: it.horasExtra,
+                diasExtra: it.diasExtra,
+                tarifaAplicada: it.tarifaAplicada,
+                subtotal: it.subtotalExtra,
+              })),
+          } as unknown as Prisma.InputJsonObject,
+        },
+      });
+
+      const CUENTAS_TESORERIA_BM: Record<string, string> = {
+        '110101': 'CAJA GENERAL',
+        '110102': 'CAJA CHICA',
+        '110201': 'LA FISE 750-100-489',
+        '110202': 'LA FISE 133-023-603',
+        '110203': 'BANPRO 701-279-700',
+        '110204': 'LA FISE US 751-100-361',
+        '110205': 'BANPRO US 711-279-691',
+        '110207': 'LA FISE 541-501-104',
+      };
+
+      const metodoPago = dto.metodoPago || 'EFECTIVO';
+      const cuentaDebitoCodigo = esContado
+        ? dto.bancoCuentaCodigo || (metodoPago === 'EFECTIVO' ? '110101' : '110201')
+        : '110301';
+      const cuentaDebitoNombre = esContado
+        ? CUENTAS_TESORERIA_BM[cuentaDebitoCodigo] || `BANCO / CAJA (${cuentaDebitoCodigo})`
+        : 'CUENTAS POR COBRAR CLIENTES';
+
+      let numeroRecibo: string | null = null;
+      if (esContado && tx.pago?.create) {
+        numeroRecibo = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId: retorno.sucursalId,
+          tipoDocumento: TipoDocumentoSerie.RECIBO_CAJA,
+          documentoId: factura.id,
+          usuarioId,
+        });
+        await tx.pago.create({
+          data: {
+            facturaId: factura.id,
+            numeroRecibo,
+            monto: total,
+            metodo: metodoPago as any,
+            referencia: dto.referenciaPago?.trim() || null,
+            banco: `${cuentaDebitoCodigo} - ${cuentaDebitoNombre}`,
+            fechaPago: now,
+          },
+        });
+      }
+
+      // Nota contable: AccountingService contabiliza automáticamente cada Factura y sus Pagos
+      // (410101 Ingreso por Alquiler + 210201 IVA 15% vs 110301 CxC o 110101/1102xx Caja/Banco).
+      // No se duplica un AsientoContable adicional para evitar doble conteo en Balanza/EE.RR.
+
+      const updatedControlHoras: ReturnOvertimeSummary = {
+        ...controlHoras,
+        subtotalExtra: subtotal,
+        ivaExtra: iva,
+        totalExtra: total,
+        estadoSobretiempo: 'FACTURADO',
+        facturaId: factura.id,
+        numeroFactura,
+      };
+
+      await tx.devolucion.update({
+        where: { id: retorno.id },
+        data: {
+          actaRetornoData: {
+            ...prevActa,
+            controlHoras: updatedControlHoras,
+          } as unknown as Prisma.InputJsonObject,
+        },
+      });
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'SOBRETIEMPO_RETORNO_FACTURADO',
+        entidadTipo: 'FACTURA',
+        entidadId: factura.id,
+        detalles: {
+          retornoId: retorno.id,
+          contratoId: retorno.contratoId,
+          numeroFactura,
+          numeroRecibo,
+          subtotal,
+          iva,
+          total,
+          condicionPago,
+        },
+      });
+
+      return { factura, numeroFactura, numeroRecibo, controlHoras: updatedControlHoras };
+    });
+  }
+
+  async waiveReturnOvertime(
+    retornoId: string,
+    dto: ExonerarSobretiempoRetornoDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT d.id FROM "devoluciones" d JOIN "sucursales" s ON s.id = d.sucursal_id WHERE d.id = ${retornoId} AND s.empresa_id = ${empresaId} FOR UPDATE OF d`;
+
+      const retorno = await tx.devolucion.findFirst({
+        where: { id: retornoId, sucursal: { empresaId } },
+      });
+      if (!retorno) {
+        throw new NotFoundException(`Retorno ${retornoId} no encontrado.`);
+      }
+      const prevActa =
+        retorno.actaRetornoData && typeof retorno.actaRetornoData === 'object'
+          ? (retorno.actaRetornoData as Record<string, any>)
+          : {};
+      const controlHoras = prevActa.controlHoras as ReturnOvertimeSummary | undefined;
+      if (!controlHoras || Number(controlHoras.totalExtra || 0) <= 0) {
+        throw new BadRequestException('Este retorno no tiene sobretiempo pendiente.');
+      }
+      if (controlHoras.estadoSobretiempo !== 'PENDIENTE') {
+        throw new BadRequestException(`El sobretiempo ya está en estado ${controlHoras.estadoSobretiempo}.`);
+      }
+
+      const updatedControlHoras: ReturnOvertimeSummary = {
+        ...controlHoras,
+        estadoSobretiempo: 'EXONERADO',
+        motivoExoneracion: dto.motivo.trim(),
+      };
+
+      await tx.devolucion.update({
+        where: { id: retorno.id },
+        data: {
+          actaRetornoData: {
+            ...prevActa,
+            controlHoras: updatedControlHoras,
+          } as unknown as Prisma.InputJsonObject,
+        },
+      });
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'SOBRETIEMPO_RETORNO_EXONERADO',
+        entidadTipo: 'DEVOLUCION',
+        entidadId: retorno.id,
+        detalles: { motivo: dto.motivo.trim(), montoExonerado: controlHoras.totalExtra },
+      });
+
+      return updatedControlHoras;
     });
   }
 

@@ -2,9 +2,10 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Receipt, CheckCircle, CreditCard, Coins, X, Printer, 
   Search, Sparkles, 
-  TrendingUp, CheckCheck, Filter, Layers, Wrench, Landmark 
+  TrendingUp, CheckCheck, Filter, Layers, Wrench, Landmark, RotateCcw 
 } from 'lucide-react';
 import { getContractCortes, getDamageReturns, invoiceCorte, getInvoices, registerInvoicePayment } from '../services/billing.api';
+import { getReturnSettlements, getOvertimeReturns, type LiquidacionRetorno, type OvertimeReturnRecord } from '../../operations/services/operations.api';
 import { getCuentasBancarias, type CuentasBancariasRes } from '../../accounting/services/accounting.api';
 import { BANCOS_BM_OPTIONS, resolveCuentaDestinoLabel } from '../../../shared/constants/bank-accounts';
 import type { Factura, FacturaPago, CorteFacturacionResumen, RetornoConDanos } from '../types/billing.types';
@@ -13,6 +14,7 @@ import { InvoicePrintView } from '../components/InvoicePrintView';
 import { ReceiptPrintView } from '../components/ReceiptPrintView';
 import { RepairChargesBillingView } from '../components/RepairChargesBillingView';
 import { OrdersBillingPanel, type PedidoGrupo } from '../components/OrdersBillingPanel';
+import { EarlyReturnSettlementsPanel } from '../components/EarlyReturnSettlementsPanel';
 import { FACTURA_CORTE_CREDITO_30, FACTURA_CORTE_CONTADO } from '../constants/invoice-payload';
 import {
   formatCondicionPagoLabel,
@@ -25,7 +27,7 @@ import { serverErrorMessage } from '../../../shared/utils/errors';
 import { LIMITS } from '../../../shared/validation/limits';
 import { readTabFromUrl, syncTabToUrl } from '../../../shared/utils/module-navigation';
 
-const BILLING_TABS = ['ORDERS', 'INVOICES', 'DAMAGES'] as const;
+const BILLING_TABS = ['ORDERS', 'INVOICES', 'DAMAGES', 'EARLY_RETURNS'] as const;
 type BillingTab = (typeof BILLING_TABS)[number];
 
 export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDamage?: boolean }> = ({ canEditRepair: _canEditRepair = false, canInvoiceDamage = false }) => {
@@ -39,6 +41,8 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
   const [contractCortes, setContractCortes] = useState<CorteFacturacionResumen[]>([]);
   const [invoices, setInvoices] = useState<Factura[]>([]);
   const [damageReturns, setDamageReturns] = useState<RetornoConDanos[]>([]);
+  const [earlyReturnSettlements, setEarlyReturnSettlements] = useState<LiquidacionRetorno[]>([]);
+  const [overtimeReturns, setOvertimeReturns] = useState<OvertimeReturnRecord[]>([]);
   const [bancosData, setBancosData] = useState<CuentasBancariasRes | null>(null);
   const [mostrarSaldosBancos, setMostrarSaldosBancos] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -68,11 +72,13 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
   const fetchData = async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     try {
-      const [cortesResult, invoicesResult, damageResult, bancosResult] = await Promise.allSettled([
+      const [cortesResult, invoicesResult, damageResult, bancosResult, settlementsResult, overtimeResult] = await Promise.allSettled([
         getContractCortes(),
         getInvoices(),
         getDamageReturns(),
         getCuentasBancarias(),
+        getReturnSettlements(),
+        getOvertimeReturns(),
       ]);
       setCortesError(cortesResult.status === 'rejected');
       setInvoicesError(invoicesResult.status === 'rejected');
@@ -84,6 +90,8 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
       if (damageResult.status === 'fulfilled') setDamageReturns(damageResult.value);
       else console.error('Error cargando retornos con daños', damageResult.reason);
       if (bancosResult.status === 'fulfilled' && bancosResult.value) setBancosData(bancosResult.value);
+      if (settlementsResult.status === 'fulfilled') setEarlyReturnSettlements(settlementsResult.value);
+      if (overtimeResult.status === 'fulfilled') setOvertimeReturns(overtimeResult.value);
     } finally {
       if (showLoading) setIsLoading(false);
     }
@@ -444,6 +452,23 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
           >
             Fallas por facturar ({damageReturns.filter(retorno => !retorno.facturaCargo).length})
           </button>
+
+          <button
+            onClick={() => setActiveTab('EARLY_RETURNS')}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+              activeTab === 'EARLY_RETURNS' ? 'bg-white text-[#1A73E8] shadow-xs border border-[#E5E8EE]' : 'text-[#747780] hover:text-[#1B1D22]'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Retornos y Horas Extra (
+            {earlyReturnSettlements.filter(
+              (s) =>
+                s.estado === 'PENDIENTE_APROBACION' ||
+                (s.estado === 'APROBADA' && Number(s.creditoCliente || 0) > 0 && !s.destinoCredito),
+            ).length +
+              overtimeReturns.filter((o) => o.controlHoras?.estadoSobretiempo === 'PENDIENTE').length}
+            )
+          </button>
         </div>
       </div>
 
@@ -510,6 +535,13 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
           />
         ) : activeTab === 'DAMAGES' ? (
           <RepairChargesBillingView returns={damageReturns} onRefresh={() => fetchData(false)} onOpenInvoice={setViewingInvoice} canInvoice={canInvoiceDamage} />
+        ) : activeTab === 'EARLY_RETURNS' ? (
+          <EarlyReturnSettlementsPanel
+            settlements={earlyReturnSettlements}
+            overtimeReturns={overtimeReturns}
+            canManage={canInvoiceDamage}
+            onRefresh={() => fetchData(false)}
+          />
         ) : (
           <div className="space-y-4">
             {/* Barra de Filtros, Sub-pestañas y Buscador */}

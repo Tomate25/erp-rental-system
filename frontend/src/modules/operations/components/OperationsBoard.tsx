@@ -16,6 +16,7 @@ import {
   RotateCcw,
   CheckCircle2,
   MapPin,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 export interface ContractItemProgress {
@@ -58,6 +59,7 @@ interface OperationsBoardProps {
   solicitudesRetorno?: SolicitudRetorno[];
   onProcessDespacho: (contract: any) => void;
   onProcessRetorno: (contract: any) => void;
+  onSwapEquipment?: (contract: any) => void;
   onScheduleDespacho?: (contract: any, date: string, time?: string) => Promise<void>;
   onScheduleRetorno?: (contract: any, date: string, time?: string) => Promise<void>;
 }
@@ -70,6 +72,7 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
   solicitudesRetorno = [],
   onProcessDespacho,
   onProcessRetorno,
+  onSwapEquipment,
   onScheduleDespacho,
   onScheduleRetorno,
 }) => {
@@ -449,6 +452,7 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
               task={task}
               onProcessDespacho={onProcessDespacho}
               onProcessRetorno={onProcessRetorno}
+              onSwapEquipment={onSwapEquipment}
               onScheduleDespacho={onScheduleDespacho}
               onScheduleRetorno={onScheduleRetorno}
             />
@@ -465,6 +469,7 @@ interface OperationOrderCardProps {
   task: OperationTask;
   onProcessDespacho: (contract: any) => void;
   onProcessRetorno: (contract: any) => void;
+  onSwapEquipment?: (contract: any) => void;
   onScheduleDespacho?: (contract: any, date: string, time?: string) => Promise<void>;
   onScheduleRetorno?: (contract: any, date: string, time?: string) => Promise<void>;
 }
@@ -473,6 +478,7 @@ const OperationOrderCard: React.FC<OperationOrderCardProps> = ({
   task,
   onProcessDespacho,
   onProcessRetorno,
+  onSwapEquipment,
   onScheduleDespacho,
   onScheduleRetorno,
 }) => {
@@ -572,6 +578,17 @@ const OperationOrderCard: React.FC<OperationOrderCardProps> = ({
         {task.esParcial && <p className="mt-2 text-xs text-precision-neutral">{isDespacho ? 'Flete parcial activo' : 'Retorno parcial en curso'} · {task.fletesRealizados} viaje(s)</p>}
       </div>
       <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-precision-neutral-border pt-3">
+        {!isDespacho && onSwapEquipment && task.rawContract && (
+          <button
+            type="button"
+            onClick={() => onSwapEquipment(task.rawContract)}
+            className="btn-precision-outline text-xs inline-flex items-center gap-1.5 border-[#1D2B4E]/30 text-[#1D2B4E] hover:bg-[#EEF2F8]"
+            title="Retirar equipo averiado a taller y entregar maquinaria de reemplazo"
+          >
+            <ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5 text-[#D99B00]" />
+            Cambiar equipo
+          </button>
+        )}
         {((isDespacho && onScheduleDespacho) || (!isDespacho && onScheduleRetorno)) && <button type="button" onClick={() => setShowSchedule(true)} className="btn-precision-outline text-xs">Programar</button>}
         <button type="button" onClick={handleAction} className={isDespacho ? 'btn-precision-primary text-xs' : 'btn-precision-tertiary text-xs'}>
           {isDespacho ? `Procesar salida (${task.totalPendientesUnidades} u.)` : `Iniciar recepción (${task.totalPendientesUnidades} u.)`}

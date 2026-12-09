@@ -70,6 +70,8 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
   const [cedula, setCedula] = useState(defaultCedula);
   const [vehiculoEnvio, setVehiculoEnvio] = useState('');
   const [operadorNombre, setOperadorNombre] = useState('');
+  // Por defecto: salida en tránsito (el cobro inicia al confirmar entrega en obra)
+  const [entregadoEnObra, setEntregadoEnObra] = useState(false);
   const [observacionesActa, setObservacionesActa] = useState(
     'Equipo entregado en perfecto estado de funcionamiento y limpieza.'
   );
@@ -205,6 +207,7 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
         contratoId: contract.id,
         operadorNombre: operadorNombre.trim() || entregadoPor,
         vehiculoEnvio,
+        entregadoEnObra,
         comentarios: observacionesActa.trim() || undefined,
         actaEntregaData: actaData,
         items: itemForms.map((item) => ({
@@ -359,6 +362,47 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
                     </button>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* Modalidad de inicio de cobro: En tránsito vs Retiro inmediato */}
+            <div className="md:col-span-2 p-3.5 rounded-xl bg-[#F8FAFC] border border-[#DCE2EC] space-y-2">
+              <span className="text-xs font-extrabold text-[#1D2B4E] uppercase tracking-wider block">
+                ¿Cuándo inicia el cobro de renta?
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setEntregadoEnObra(false)}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    !entregadoEnObra
+                      ? 'bg-[#FFFDF5] border-[#FDC62B] ring-1 ring-[#FDC62B]'
+                      : 'bg-white border-[#DCE2EC] hover:border-[#1D2B4E]/35'
+                  }`}
+                >
+                  <p className="text-xs font-extrabold text-[#1D2B4E]">
+                    Salida en tránsito a obra (Recomendado)
+                  </p>
+                  <p className="text-[11px] text-[#6E6E6E] mt-0.5">
+                    La maquinaria sale del patio; el reloj de cobro inicia al confirmar entrega física en la obra.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntregadoEnObra(true)}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    entregadoEnObra
+                      ? 'bg-[#EEF2F8] border-[#1D2B4E] ring-1 ring-[#1D2B4E]'
+                      : 'bg-white border-[#DCE2EC] hover:border-[#1D2B4E]/35'
+                  }`}
+                >
+                  <p className="text-xs font-extrabold text-[#1D2B4E]">
+                    Entregado ya / Retiro directo en patio
+                  </p>
+                  <p className="text-[11px] text-[#6E6E6E] mt-0.5">
+                    El cliente recibe el equipo en este instante y el cobro inicia inmediatamente.
+                  </p>
+                </button>
               </div>
             </div>
 

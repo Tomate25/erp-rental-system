@@ -198,6 +198,14 @@ export class CreateDespachoDto {
   @MaxLength(LIMITS.TEXT.NOTES)
   comentarios?: string;
 
+  @IsBoolean()
+  @IsOptional()
+  entregadoEnObra?: boolean;
+
+  @IsDateString()
+  @IsOptional()
+  fechaEntregaObra?: string;
+
   @IsOptional()
   @IsObject({ message: 'actaEntregaData debe ser un objeto' })
   @MaxJsonSize(ACTA_MAX_JSON_CHARS, {
@@ -407,6 +415,25 @@ export class CreateRetornoDto {
 export class SeleccionarDestinoCreditoDto {
   @IsIn(['REEMBOLSO', 'SALDO_FAVOR'])
   destinoCredito: 'REEMBOLSO' | 'SALDO_FAVOR';
+
+  @IsIn(['EFECTIVO', 'TRANSFERENCIA', 'CHEQUE'])
+  @IsOptional()
+  metodoReembolso?: 'EFECTIVO' | 'TRANSFERENCIA' | 'CHEQUE';
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.CODE)
+  bancoCuentaCodigo?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.NAME)
+  referenciaReembolso?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.NOTES)
+  observaciones?: string;
 }
 
 export class SwapEquipmentDto {
@@ -457,5 +484,76 @@ export class SwapEquipmentDto {
   @IsOptional()
   @MaxLength(30)
   cedulaReceptor?: string;
+}
+
+export class HorometroEntregaItemDto {
+  @IsUUID('4')
+  @IsNotEmpty()
+  equipoId: string;
+
+  @IsNumber()
+  @Min(0)
+  @Max(LIMITS.HOROMETRO_MAX)
+  horometroEntrega: number;
+}
+
+export class ConfirmarEntregaObraDto {
+  @IsDateString()
+  @IsOptional()
+  fechaEntregaObra?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.NAME)
+  recibidoPor?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.NOTES)
+  observaciones?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => HorometroEntregaItemDto)
+  @IsOptional()
+  horometrosEntrega?: HorometroEntregaItemDto[];
+}
+
+export class FacturarSobretiempoRetornoDto {
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsOptional()
+  @Min(0.01)
+  @Max(LIMITS.MONEY_MAX)
+  subtotalAjustado?: number;
+
+  @IsIn(['CONTADO', 'CREDITO'])
+  @IsOptional()
+  condicionPago?: 'CONTADO' | 'CREDITO';
+
+  @IsIn(['EFECTIVO', 'TRANSFERENCIA', 'CHEQUE'])
+  @IsOptional()
+  metodoPago?: 'EFECTIVO' | 'TRANSFERENCIA' | 'CHEQUE';
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.CODE)
+  bancoCuentaCodigo?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.NAME)
+  referenciaPago?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(LIMITS.TEXT.NOTES)
+  observaciones?: string;
+}
+
+export class ExonerarSobretiempoRetornoDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(LIMITS.TEXT.NOTES)
+  motivo: string;
 }
 

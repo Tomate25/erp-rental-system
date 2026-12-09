@@ -40,6 +40,9 @@ export const CompanyDocumentProfilePanel: React.FC<CompanyDocumentProfilePanelPr
   const [representanteLegal, setRepresentanteLegal] = useState('');
   const [licenciaMti, setLicenciaMti] = useState('');
   const [notaPieDocumento, setNotaPieDocumento] = useState('');
+  const [horasPromedioJornada, setHorasPromedioJornada] = useState<string>('8');
+  const [toleranciaAtrasoMinutos, setToleranciaAtrasoMinutos] = useState<string>('30');
+  const [modoCalculoHorasExtra, setModoCalculoHorasExtra] = useState<'HOROMETRO_O_RELOJ' | 'MAYOR_HOROMETRO_RELOJ' | 'SOLO_RELOJ'>('HOROMETRO_O_RELOJ');
   const [actualizarSucursalCentral, setActualizarSucursalCentral] = useState(true);
   const [sucursalInfo, setSucursalInfo] = useState<CompanyDocumentProfile['sucursalCentral']>(null);
 
@@ -59,6 +62,9 @@ export const CompanyDocumentProfilePanel: React.FC<CompanyDocumentProfilePanelPr
         setRepresentanteLegal(data.representanteLegal || '');
         setLicenciaMti(data.licenciaMti || '');
         setNotaPieDocumento(data.notaPieDocumento || '');
+        setHorasPromedioJornada(String(data.horasPromedioJornada ?? 8));
+        setToleranciaAtrasoMinutos(String(data.toleranciaAtrasoMinutos ?? 30));
+        setModoCalculoHorasExtra(data.modoCalculoHorasExtra || 'HOROMETRO_O_RELOJ');
         setSucursalInfo(data.sucursalCentral ?? null);
       }
     } catch (err: unknown) {
@@ -97,6 +103,9 @@ export const CompanyDocumentProfilePanel: React.FC<CompanyDocumentProfilePanelPr
         licenciaMti: licenciaMti.trim() || null,
         notaPieDocumento: notaPieDocumento.trim() || null,
         actualizarSucursalCentral,
+        horasPromedioJornada: Math.max(1, Math.min(24, Number(horasPromedioJornada) || 8)),
+        toleranciaAtrasoMinutos: Math.max(0, Math.min(240, Math.round(Number(toleranciaAtrasoMinutos) || 0))),
+        modoCalculoHorasExtra,
       });
       setSucursalInfo(res.data.sucursalCentral ?? null);
       setSuccessMsg(
@@ -312,6 +321,67 @@ export const CompanyDocumentProfilePanel: React.FC<CompanyDocumentProfilePanelPr
               placeholder="Ej. Todos los equipos se entregan revisados en planta. Para consultas comuníquese con nuestro departamento comercial."
               className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-slate-500 disabled:bg-slate-50"
             />
+          </div>
+
+          {/* Parámetros globales de control de horas y sobretiempo */}
+          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#DCE2EC] space-y-3">
+            <div>
+              <h4 className="text-xs font-extrabold text-[#1D2B4E]">
+                Política de Control de Horas y Sobretiempo (Maquinaria por Hora)
+              </h4>
+              <p className="text-[11px] text-[#6E6E6E] mt-0.5">
+                Define el promedio de horas por jornada y la tolerancia antes de generar cargo de horas extra al retornar un equipo.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Promedio horas / jornada
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  step="0.5"
+                  value={horasPromedioJornada}
+                  onChange={(e) => setHorasPromedioJornada(e.target.value)}
+                  disabled={readOnly || saving}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1D2B4E] disabled:bg-slate-50"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Tolerancia de gracia (min)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={240}
+                  step={5}
+                  value={toleranciaAtrasoMinutos}
+                  onChange={(e) => setToleranciaAtrasoMinutos(e.target.value)}
+                  disabled={readOnly || saving}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:border-[#1D2B4E] disabled:bg-slate-50"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Base de cálculo (Equipos por Hora)
+                </label>
+                <select
+                  value={modoCalculoHorasExtra}
+                  onChange={(e) => setModoCalculoHorasExtra(e.target.value as any)}
+                  disabled={readOnly || saving}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-[#1D2B4E] disabled:bg-slate-50"
+                >
+                  <option value="HOROMETRO_O_RELOJ">Horómetro (o reloj si no tiene)</option>
+                  <option value="MAYOR_HOROMETRO_RELOJ">Mayor entre horómetro y reloj</option>
+                  <option value="SOLO_RELOJ">Solo reloj (entrega obra → retorno)</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           {sucursalInfo && (

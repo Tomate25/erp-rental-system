@@ -8,9 +8,11 @@ import { ContractForm } from '../components/ContractForm';
 import { ContractPrintView } from '../components/ContractPrintView';
 import { ContractCortesModal } from '../components/ContractCortesModal';
 import { ContractOpenModal } from '../components/ContractOpenModal';
+import { SwapEquipmentModal } from '../../operations/components/SwapEquipmentModal';
 import { isContractContado } from '../utils/contractCondition';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
-import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag } from 'lucide-react';
+import { serverErrorMessage } from '../../../shared/utils/errors';
+import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag, ArrowLeftRight, AlertTriangle } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 
 
@@ -26,15 +28,44 @@ export const ContractsPage: React.FC = () => {
   const currentUser = getStoredUser<any>();
 
   const userRoles: string[] = (currentUser?.roles || []).map((r: any) =>
-    typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || ''
+    String(typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '').toUpperCase()
   );
   const isAdvisorOnly = userRoles.includes('COMERCIAL') && !userRoles.includes('ADMIN') && !userRoles.includes('GERENTE');
+  const canSwapEquipment = userRoles.some((r) => ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO'].includes(r));
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedContractForDetail, setSelectedContractForDetail] = useState<Contract | null>(null);
   const [contractToPrint, setContractToPrint] = useState<Contract | null>(null);
   const [selectedContractForCortes, setSelectedContractForCortes] = useState<Contract | null>(null);
   const [selectedContractForOpen, setSelectedContractForOpen] = useState<Contract | null>(null);
+  const [selectedContractForSwap, setSelectedContractForSwap] = useState<Contract | null>(null);
+  const [actionNotice, setActionNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+  const getContractOpsSummary = (c: any) => {
+    const despachos = c?.despachos || [];
+    const devoluciones = c?.devoluciones || [];
+    const totalDespachado = despachos.reduce(
+      (sum: number, d: any) => sum + (d.items || []).reduce((s: number, it: any) => s + (Number(it.cantidad) || 0), 0),
+      0,
+    );
+    const totalRetornado = devoluciones.reduce(
+      (sum: number, r: any) =>
+        sum + (r.items || []).reduce((s: number, it: any) => s + (Number(it.cantidadRetornada) || 0) + (Number(it.cantidadPerdida) || 0), 0),
+      0,
+    );
+    const enObra = Math.max(0, totalDespachado - totalRetornado);
+    const todosDevueltos = totalDespachado > 0 && enObra === 0;
+    const cortesPendientes = (c?.cortesFacturacion || []).filter((ct: any) => ct.estado === 'PENDIENTE').length;
+    const liquidacion = c?.liquidacionRetorno || null;
+    const liquidacionPendienteCaja = Boolean(
+      liquidacion &&
+        (liquidacion.estado === 'PENDIENTE_APROBACION' ||
+          (liquidacion.estado === 'APROBADA' && Number(liquidacion.creditoCliente || 0) > 0 && !liquidacion.destinoCredito)),
+    );
+    const sustituciones = despachos.filter((d: any) => d.actaEntregaData?.tipoActa === 'SUSTITUCION');
+    const listoParaCerrar = c?.estado === 'ACTIVO' && todosDevueltos && cortesPendientes === 0 && !liquidacionPendienteCaja;
+    return { totalDespachado, totalRetornado, enObra, todosDevueltos, cortesPendientes, liquidacion, liquidacionPendienteCaja, sustituciones, listoParaCerrar };
+  };
 
   const loadContracts = async () => {
     setIsLoading(true);
@@ -83,14 +114,19 @@ export const ContractsPage: React.FC = () => {
   }, [searchQuery, selectedAdvisor, activeTab, contracts]);
 
   const handleFinalizeContract = async (contractId: string, codigo: string) => {
-    if (!window.confirm(`¿Está seguro de finalizar el contrato ${codigo}? Esta acción dará por terminado el arrendamiento.`)) {
+    if (!window.confirm(`¿Está seguro de finalizar el contrato ${codigo}? Esta acción cerrará definitivamente el arrendamiento.`)) {
       return;
     }
+    setActionNotice(null);
     try {
       await finalizeContract(contractId);
-      loadContracts();
-    } catch {
-      alert('Error al finalizar el contrato');
+      setActionNotice({ type: 'success', text: `Contrato ${codigo} finalizado correctamente.` });
+      await loadContracts();
+    } catch (err: unknown) {
+      setActionNotice({
+        type: 'error',
+        text: serverErrorMessage(err, `No se pudo finalizar el contrato ${codigo}.`),
+      });
     }
   };
 
@@ -276,6 +312,25 @@ export const ContractsPage: React.FC = () => {
       })()}
 
       {/* Content */}
+      {actionNotice && (
+        <div
+          role="alert"
+          className={`rounded-2xl border p-3.5 text-xs font-semibold flex items-center justify-between gap-3 ${
+            actionNotice.type === 'error'
+              ? 'bg-red-50 border-red-200 text-red-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {actionNotice.type === 'error' ? <AlertTriangle className="w-4 h-4 shrink-0" /> : <CheckCircle className="w-4 h-4 shrink-0" />}
+            {actionNotice.text}
+          </span>
+          <button type="button" onClick={() => setActionNotice(null)} className="p-1 rounded-lg hover:bg-black/5 cursor-pointer" aria-label="Cerrar aviso">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {isLoading ? (
         <LoadingState message="Cargando contratos jurídicos..." />
       ) : error ? (
@@ -289,7 +344,9 @@ export const ContractsPage: React.FC = () => {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredContracts.map((c) => (
+          {filteredContracts.map((c) => {
+            const ops = getContractOpsSummary(c);
+            return (
             <div
               key={c.id}
               className="bg-white border border-[#E5E8EE] hover:border-[#37474F]/40 rounded-2xl p-5 shadow-xs transition-all flex flex-col justify-between"
@@ -312,6 +369,32 @@ export const ContractsPage: React.FC = () => {
                     {getStatusBadge(c.estado)}
                   </div>
                 </div>
+
+                {/* Indicadores operativos de cierre manual y sustituciones */}
+                {(ops.todosDevueltos || ops.sustituciones.length > 0) && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {c.estado === 'ACTIVO' && ops.listoParaCerrar && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
+                        <CheckCircle className="w-3 h-3" /> Equipos devueltos · Listo para cierre manual
+                      </span>
+                    )}
+                    {c.estado === 'ACTIVO' && ops.todosDevueltos && ops.liquidacionPendienteCaja && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+                        <AlertTriangle className="w-3 h-3" /> Retorno anticipado · Pendiente en Caja
+                      </span>
+                    )}
+                    {c.estado === 'ACTIVO' && ops.todosDevueltos && !ops.liquidacionPendienteCaja && ops.cortesPendientes > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+                        <Clock className="w-3 h-3" /> Equipos devueltos · {ops.cortesPendientes} corte(s) por facturar
+                      </span>
+                    )}
+                    {ops.sustituciones.length > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF8E1] text-[#8A6100] border border-[#FDC62B]">
+                        <ArrowLeftRight className="w-3 h-3" /> {ops.sustituciones.length} sustitución(es) de equipo
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <span className="text-[9px] font-extrabold text-[#747780] uppercase block">Arrendatario / Cliente</span>
@@ -378,10 +461,18 @@ export const ContractsPage: React.FC = () => {
                     {c.estado === 'ACTIVO' && (
                       <button
                         onClick={() => handleFinalizeContract(c.id, c.codigo)}
-                        className="btn-precision-outline border-slate-300 text-slate-700 hover:bg-slate-100 text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold"
-                        title="Finalizar contrato"
+                        className={`text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border transition-all cursor-pointer ${
+                          ops.listoParaCerrar
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
+                            : 'btn-precision-outline border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                        title={
+                          ops.listoParaCerrar
+                            ? 'Todos los equipos regresaron y no hay pendientes: cerrar contrato'
+                            : 'Finalizar contrato manualmente (valida retornos, cortes y liquidaciones)'
+                        }
                       >
-                        <Flag className="w-3.5 h-3.5 text-slate-500" /> Finalizar
+                        <Flag className={`w-3.5 h-3.5 ${ops.listoParaCerrar ? 'text-white' : 'text-slate-500'}`} /> Finalizar
                       </button>
                     )}
                   </div>
@@ -404,7 +495,8 @@ export const ContractsPage: React.FC = () => {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -493,6 +585,37 @@ export const ContractsPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Historial de Sustituciones de Equipo (si hubo cambios por avería) */}
+              {(() => {
+                const detailOps = getContractOpsSummary(selectedContractForDetail);
+                if (detailOps.sustituciones.length === 0) return null;
+                return (
+                  <div>
+                    <h4 className="font-black text-[#1D2B4E] uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                      <ArrowLeftRight className="w-3.5 h-3.5 text-[#D99B00]" />
+                      Historial de Cambios / Sustituciones de Equipo ({detailOps.sustituciones.length})
+                    </h4>
+                    <div className="space-y-2">
+                      {detailOps.sustituciones.map((s: any) => (
+                        <div key={s.id} className="p-3 rounded-xl bg-[#FFFDF5] border border-[#FDC62B]/60 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-[#1D2B4E]">
+                              Acta {s.codigo || s.actaEntregaData?.folio || '—'}
+                            </span>
+                            <span className="text-[10px] font-semibold text-[#6E6E6E]">
+                              {s.fechaDespacho ? formatDate(s.fechaDespacho) : ''}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#37474F] leading-relaxed">
+                            {s.actaEntregaData?.observaciones || s.comentarios || 'Sustitución de equipo en obra.'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div>
                 <h4 className="font-black text-[#1B1D22] uppercase tracking-wider text-[11px] mb-1">Cláusulas Legales y Términos</h4>
                 <div className="bg-[#F4F6F9] p-3 rounded-xl border border-[#E5E8EE] text-[#37474F] italic leading-relaxed">
@@ -501,17 +624,35 @@ export const ContractsPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="border-t border-[#E5E8EE] p-4 flex items-center justify-between">
-              <button
-                onClick={() => {
-                  const c = selectedContractForDetail;
-                  setSelectedContractForDetail(null);
-                  setContractToPrint(c);
-                }}
-                className="btn-precision-primary bg-[#1A73E8] text-xs flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" /> Ver / Imprimir Formato Oficial
-              </button>
+            <div className="border-t border-[#E5E8EE] p-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => {
+                    const c = selectedContractForDetail;
+                    setSelectedContractForDetail(null);
+                    setContractToPrint(c);
+                  }}
+                  className="btn-precision-primary bg-[#1A73E8] text-xs flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" /> Ver / Imprimir Formato Oficial
+                </button>
+
+                {canSwapEquipment &&
+                  selectedContractForDetail.estado === 'ACTIVO' &&
+                  getContractOpsSummary(selectedContractForDetail).enObra > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const c = selectedContractForDetail;
+                        setSelectedContractForDetail(null);
+                        setSelectedContractForSwap(c);
+                      }}
+                      className="btn-precision-outline text-xs flex items-center gap-1.5 border-[#1D2B4E]/35 text-[#1D2B4E] hover:bg-[#EEF2F8]"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5 text-[#D99B00]" /> Cambiar / Sustituir Equipo
+                    </button>
+                  )}
+              </div>
 
               <button
                 onClick={() => setSelectedContractForDetail(null)}
@@ -523,6 +664,23 @@ export const ContractsPage: React.FC = () => {
 
           </div>
         </div>
+      )}
+
+      {/* Modal de Sustitución de Maquinaria desde Contratos */}
+      {selectedContractForSwap && (
+        <SwapEquipmentModal
+          contract={selectedContractForSwap}
+          onClose={() => setSelectedContractForSwap(null)}
+          onSuccess={async () => {
+            const code = selectedContractForSwap.codigo;
+            setSelectedContractForSwap(null);
+            setActionNotice({
+              type: 'success',
+              text: `Sustitución de equipo aplicada en contrato ${code}. El equipo averiado pasó a taller y el reemplazo quedó despachado.`,
+            });
+            await loadContracts();
+          }}
+        />
       )}
 
     </div>

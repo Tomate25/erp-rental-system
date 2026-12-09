@@ -16,6 +16,9 @@ export interface CompanyDocumentProfile {
   representanteLegal: string | null;
   licenciaMti: string | null;
   notaPieDocumento: string | null;
+  horasPromedioJornada: number;
+  toleranciaAtrasoMinutos: number;
+  modoCalculoHorasExtra: string;
   sucursalCentral: {
     id: string;
     nombre: string;
@@ -65,6 +68,9 @@ export class CompanyService {
       representanteLegal: empresa.representanteLegal ?? null,
       licenciaMti: empresa.licenciaMti ?? null,
       notaPieDocumento: empresa.notaPieDocumento ?? null,
+      horasPromedioJornada: Number(empresa.horasPromedioJornada ?? 8),
+      toleranciaAtrasoMinutos: Number(empresa.toleranciaAtrasoMinutos ?? 30),
+      modoCalculoHorasExtra: empresa.modoCalculoHorasExtra || 'HOROMETRO_O_RELOJ',
       sucursalCentral: sucursalCentral
         ? {
             id: sucursalCentral.id,
@@ -96,6 +102,15 @@ export class CompanyService {
       representanteLegal: cleanOptionalText(dto.representanteLegal),
       licenciaMti: cleanOptionalText(dto.licenciaMti),
       notaPieDocumento: cleanOptionalText(dto.notaPieDocumento),
+      ...(dto.horasPromedioJornada !== undefined
+        ? { horasPromedioJornada: Number(dto.horasPromedioJornada) }
+        : {}),
+      ...(dto.toleranciaAtrasoMinutos !== undefined
+        ? { toleranciaAtrasoMinutos: Math.round(Number(dto.toleranciaAtrasoMinutos)) }
+        : {}),
+      ...(dto.modoCalculoHorasExtra !== undefined
+        ? { modoCalculoHorasExtra: dto.modoCalculoHorasExtra }
+        : {}),
     };
 
     return this.prisma.$transaction(async (tx) => {
@@ -165,6 +180,9 @@ export class CompanyService {
         representanteLegal: updated.representanteLegal ?? null,
         licenciaMti: updated.licenciaMti ?? null,
         notaPieDocumento: updated.notaPieDocumento ?? null,
+        horasPromedioJornada: Number(updated.horasPromedioJornada ?? 8),
+        toleranciaAtrasoMinutos: Number(updated.toleranciaAtrasoMinutos ?? 30),
+        modoCalculoHorasExtra: updated.modoCalculoHorasExtra || 'HOROMETRO_O_RELOJ',
         sucursalCentral: sucursalCentral
           ? {
               id: sucursalCentral.id,

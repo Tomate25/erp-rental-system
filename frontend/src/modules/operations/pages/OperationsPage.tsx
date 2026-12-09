@@ -2,7 +2,7 @@ import { LoadingState } from '../../../shared/components/LoadingState';
 import { ErrorAlert } from '../../../shared/components/ErrorAlert';
 import React, { useState, useEffect, useMemo } from 'react';
 import type { Contract } from '../services/operations.api';
-import { getContracts, getContractById, getDespachos, getRetornos, getSolicitudesDespacho, getSolicitudesRetorno, createSolicitudDespacho, scheduleSolicitudDespacho, createSolicitudRetorno, aprobarLiquidacionRetorno, actualizarDestinoCreditoRetorno } from '../services/operations.api';
+import { getContracts, getContractById, getDespachos, getRetornos, getSolicitudesDespacho, getSolicitudesRetorno, createSolicitudDespacho, scheduleSolicitudDespacho, createSolicitudRetorno, confirmarEntregaEnObra } from '../services/operations.api';
 import type { SolicitudDespacho, SolicitudRetorno } from '../services/operations.api';
 import { DespachoForm } from '../components/DespachoForm';
 import { RetornoForm } from '../components/RetornoForm';
@@ -10,11 +10,11 @@ import { ActaEntregaPrintView } from '../components/ActaEntregaPrintView';
 import { ActaRecepcionPrintView } from '../components/ActaRecepcionPrintView';
 import { OperationsBoard } from '../components/OperationsBoard';
 import { SwapEquipmentModal } from '../components/SwapEquipmentModal';
-import { Truck, RotateCcw, LayoutDashboard } from 'lucide-react';
+import { Truck, RotateCcw, LayoutDashboard, CheckCircle2, X } from 'lucide-react';
 import { FilterTabs } from '../../../shared/components/FilterTabs';
-import { useConfirm } from '../../../shared/components/Toast/useConfirm';
 import { DispatchHistory, ReturnHistory } from '../components/OperationsLists';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
+import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 
 type OperationsTab = 'kanban' | 'despachos' | 'retornos';
 const readTab = (): OperationsTab => {
@@ -23,12 +23,11 @@ const readTab = (): OperationsTab => {
 };
 
 export const OperationsPage: React.FC = () => {
-  const confirm = useConfirm();
   const currentUser = getStoredUser<any>();
   const userRoles: string[] = (currentUser?.roles || []).map((role: any) =>
     String(typeof role === 'string' ? role : role?.nombre || role?.rol?.nombre || '').toUpperCase(),
   );
-  const canManageSettlements = userRoles.some((role) => ['ADMIN', 'GERENTE', 'CONTABILIDAD'].includes(role));
+  const canSwapEquipment = userRoles.some((role) => ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO'].includes(role));
   const [activeTab, setActiveTab] = useState<OperationsTab>(readTab);
   const selectTab = (tab: OperationsTab) => {
     setActiveTab(tab);
@@ -48,13 +47,58 @@ export const OperationsPage: React.FC = () => {
   const [solicitudesRetorno, setSolicitudesRetorno] = useState<SolicitudRetorno[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [processingLiquidationId, setProcessingLiquidationId] = useState<string | null>(null);
 
   // Vistas de Pantalla Completa (Formularios Operativos)
   const [selectedContractForDespacho, setSelectedContractForDespacho] = useState<Contract | null>(null);
   const [selectedContractForRetorno, setSelectedContractForRetorno] = useState<Contract | null>(null);
   const [selectedContractForSwap, setSelectedContractForSwap] = useState<Contract | null>(null);
   const [openingRetornoId, setOpeningRetornoId] = useState<string | null>(null);
+  const [confirmingDelivery, setConfirmingDelivery] = useState<any | null>(null);
+  const [deliveryDateTime, setDeliveryDateTime] = useState('');
+  const [deliveryReceivedBy, setDeliveryReceivedBy] = useState('');
+  const [deliveryNotes, setDeliveryNotes] = useState('');
+  const [deliveryHorometros, setDeliveryHorometros] = useState<Record<string, string>>({});
+  const [isSavingDelivery, setIsSavingDelivery] = useState(false);
+
+  const openConfirmDeliveryModal = (despacho: any) => {
+    const now = new Date();
+    const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    setDeliveryDateTime(localIso);
+    setDeliveryReceivedBy(despacho.actaEntregaData?.recibidoPor || despacho.contrato?.cliente?.nombre || '');
+    setDeliveryNotes('');
+    const horos: Record<string, string> = {};
+    for (const it of despacho.items || []) {
+      if (it.equipo?.tieneHorometro || Number(it.horometroInicial) > 0) {
+        horos[it.equipoId] = String(it.horometroInicial ?? it.equipo?.horometro ?? 0);
+      }
+    }
+    setDeliveryHorometros(horos);
+    setConfirmingDelivery(despacho);
+  };
+
+  const handleConfirmDeliverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmingDelivery) return;
+    setIsSavingDelivery(true);
+    setError(null);
+    try {
+      const horometrosEntrega = Object.entries(deliveryHorometros)
+        .filter(([, val]) => val !== '' && !Number.isNaN(Number(val)))
+        .map(([equipoId, val]) => ({ equipoId, horometroEntrega: Number(val) }));
+      await confirmarEntregaEnObra(confirmingDelivery.id, {
+        fechaEntregaObra: deliveryDateTime ? new Date(deliveryDateTime).toISOString() : new Date().toISOString(),
+        recibidoPor: deliveryReceivedBy.trim() || undefined,
+        observaciones: deliveryNotes.trim() || undefined,
+        horometrosEntrega: horometrosEntrega.length > 0 ? horometrosEntrega : undefined,
+      });
+      setConfirmingDelivery(null);
+      await loadData();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'No se pudo confirmar la entrega en obra.');
+    } finally {
+      setIsSavingDelivery(false);
+    }
+  };
 
   // Vistas de Impresión Oficial de Actas
   const [selectedForActaEntrega, setSelectedForActaEntrega] = useState<any | null>(null);
@@ -130,30 +174,17 @@ export const OperationsPage: React.FC = () => {
     return map;
   }, [despachos, retornos]);
 
-  const approveReturnSettlement = async (returnId: string) => {
-    if (!await confirm('¿Aprobar la liquidación? Esta acción cerrará anticipadamente el contrato y ajustará los cortes pendientes.')) return;
-    setProcessingLiquidationId(returnId);
-    setError(null);
-    try {
-      await aprobarLiquidacionRetorno(returnId);
-      await loadData();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'No se pudo aprobar la liquidación.');
-    } finally {
-      setProcessingLiquidationId(null);
+  const openSwapByContractId = async (contractId: string) => {
+    const existing = contracts.find((c) => c.id === contractId);
+    if (existing?.items?.length) {
+      setSelectedContractForSwap(existing);
+      return;
     }
-  };
-
-  const setCreditDestination = async (returnId: string, destination: 'REEMBOLSO' | 'SALDO_FAVOR') => {
-    setProcessingLiquidationId(returnId);
-    setError(null);
     try {
-      await actualizarDestinoCreditoRetorno(returnId, destination);
-      await loadData();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'No se pudo guardar el destino del crédito.');
-    } finally {
-      setProcessingLiquidationId(null);
+      const fullContract = await getContractById(contractId);
+      setSelectedContractForSwap(fullContract);
+    } catch {
+      setError('No se pudo cargar el detalle del contrato para sustituir el equipo.');
     }
   };
 
@@ -336,31 +367,204 @@ export const OperationsPage: React.FC = () => {
           {error && <ErrorAlert message={error} />}
           {/* TAB 0: TABLERO KANBAN DE AGENDA OPERATIVA DE PATIO */}
           {activeTab === 'kanban' && (
-            <OperationsBoard
-              contracts={contracts}
-              despachos={despachos}
-              retornos={retornos}
-              solicitudesDespacho={solicitudesDespacho}
-              solicitudesRetorno={solicitudesRetorno}
-              onScheduleDespacho={programarSalida}
-              onScheduleRetorno={programarRetorno}
-              onProcessDespacho={(contract) => setSelectedContractForDespacho(contract)}
-              onProcessRetorno={(contract) => void openRetorno(contract.id)}
-            />
+            <div className="space-y-4">
+              {(() => {
+                const inTransitDispatches = despachos.filter(
+                  (d) => d.estadoEntrega === 'EN_TRANSITO' && !d.fechaEntregaObra,
+                );
+                if (inTransitDispatches.length === 0) return null;
+                return (
+                  <div className="rounded-2xl border border-[#FDC62B] bg-[#FFFDF5] p-4 shadow-xs space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#1D2B4E]">
+                          Equipos en tránsito a obra ({inTransitDispatches.length}) — Cobro pausado hasta confirmar llegada
+                        </h3>
+                        <p className="text-[11px] text-[#6E6E6E]">
+                          Confirma la hora exacta de entrega en obra para activar el reloj de cobro y control de horas.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {inTransitDispatches.map((d) => (
+                        <div
+                          key={d.id}
+                          className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-[#DCE2EC]"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#1D2B4E] truncate">
+                              {d.contrato?.codigo || 'Contrato'} · {d.contrato?.cliente?.nombre || 'Cliente'}
+                            </p>
+                            <p className="text-[11px] text-[#6E6E6E] truncate">
+                              Acta {d.codigo || '—'} · Salida patio:{' '}
+                              {d.fechaDespacho ? new Date(d.fechaDespacho).toLocaleString('es-NI', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openConfirmDeliveryModal(d)}
+                            className="btn-precision-primary text-xs py-1.5 px-3 shrink-0 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#FDC62B]" />
+                            Confirmar en obra
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <OperationsBoard
+                contracts={contracts}
+                despachos={despachos}
+                retornos={retornos}
+                solicitudesDespacho={solicitudesDespacho}
+                solicitudesRetorno={solicitudesRetorno}
+                onScheduleDespacho={programarSalida}
+                onScheduleRetorno={programarRetorno}
+                onProcessDespacho={(contract) => setSelectedContractForDespacho(contract)}
+                onProcessRetorno={(contract) => void openRetorno(contract.id)}
+                onSwapEquipment={canSwapEquipment ? (contract) => void openSwapByContractId(contract.id) : undefined}
+              />
+            </div>
           )}
 
 
           {activeTab === 'despachos' && <DispatchHistory
             despachos={despachos} pendingUnitsByContract={pendingUnitsByContract}
             openingRetornoId={openingRetornoId} onOpenRetorno={id => void openRetorno(id)}
+            onOpenSwap={canSwapEquipment ? id => void openSwapByContractId(id) : undefined}
+            onConfirmDelivery={d => openConfirmDeliveryModal(d)}
             onPrint={d => setSelectedForActaEntrega({ despacho: d, contrato: d.contrato })} />}
           {activeTab === 'retornos' && <ReturnHistory
-            retornos={retornos} canManageSettlements={canManageSettlements}
-            processingLiquidationId={processingLiquidationId}
-            onPrint={r => setSelectedForActaRecepcion({ retorno: r, contrato: r.contrato })}
-            onApprove={id => void approveReturnSettlement(id)}
-            onCreditDestination={(id, destination) => void setCreditDestination(id, destination)} />}
+            retornos={retornos}
+            onPrint={r => setSelectedForActaRecepcion({ retorno: r, contrato: r.contrato })} />}
         </>
+      )}
+
+      {confirmingDelivery && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F182E]/50 flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setConfirmingDelivery(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-[#DCE2EC] shadow-2xl max-w-md w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#1D2B4E] text-white border-b-2 border-[#FDC62B] flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#FDC62B]" />
+                  Confirmar Entrega en Obra
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  {confirmingDelivery.codigo} · {confirmingDelivery.contrato?.codigo} ({confirmingDelivery.contrato?.cliente?.nombre})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmingDelivery(null)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmDeliverySubmit} className="p-5 space-y-4 text-xs">
+              <p className="text-[#6E6E6E] leading-relaxed">
+                A partir de la <strong>fecha y hora exacta de entrega en obra</strong> comenzará a correr el cobro de renta y el cálculo de horas.
+              </p>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#1D2B4E] mb-1">
+                  Fecha y hora de llegada / entrega en obra *
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={deliveryDateTime}
+                  onChange={(e) => setDeliveryDateTime(e.target.value)}
+                  className="precision-input text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#1D2B4E] mb-1">
+                  Recibido en obra por *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deliveryReceivedBy}
+                  onChange={(e) => setDeliveryReceivedBy(e.target.value)}
+                  placeholder="Nombre del ingeniero, residente o bodeguero en obra"
+                  className="precision-input text-xs"
+                />
+              </div>
+
+              {Object.keys(deliveryHorometros).length > 0 && (
+                <div className="space-y-2 p-3 rounded-xl bg-[#F8FAFC] border border-[#DCE2EC]">
+                  <span className="text-[11px] font-bold text-[#1D2B4E] block">
+                    Horómetro de inicio en obra (confirmar lectura)
+                  </span>
+                  {(confirmingDelivery.items || [])
+                    .filter((it: any) => deliveryHorometros[it.equipoId] !== undefined)
+                    .map((it: any) => (
+                      <div key={it.equipoId} className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#37474F] truncate flex-1">
+                          {formatEquipmentFullName(it.equipo, { includeCode: true })}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          value={deliveryHorometros[it.equipoId] ?? ''}
+                          onChange={(e) =>
+                            setDeliveryHorometros((prev) => ({
+                              ...prev,
+                              [it.equipoId]: e.target.value,
+                            }))
+                          }
+                          className="precision-input w-28 py-1 text-xs font-mono text-right"
+                        />
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#1D2B4E] mb-1">
+                  Observaciones de entrega (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={deliveryNotes}
+                  onChange={(e) => setDeliveryNotes(e.target.value)}
+                  placeholder="Ej. Equipo descargado en frente norte, operando normal..."
+                  className="precision-input text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E9F0]">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelivery(null)}
+                  className="btn-precision-outline text-xs py-2 px-4 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingDelivery}
+                  className="btn-precision-primary text-xs py-2 px-4 cursor-pointer"
+                >
+                  {isSavingDelivery ? 'Confirmando...' : 'Confirmar entrega e iniciar cobro'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {selectedContractForSwap && (

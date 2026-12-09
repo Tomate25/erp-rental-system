@@ -256,6 +256,7 @@ describe('OperationsService early return settlement', () => {
       creditoCliente: 600,
     };
     const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       liquidacionRetorno: {
         findFirst: jest.fn().mockResolvedValue(approved),
         update: jest
@@ -290,6 +291,7 @@ describe('OperationsService early return settlement', () => {
       creditoCliente: 600,
     };
     const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       liquidacionRetorno: {
         findFirst: jest.fn().mockResolvedValue(pending),
       },
@@ -302,5 +304,149 @@ describe('OperationsService early return settlement', () => {
     await expect(
       service.selectReturnCreditDestination('dev-1', 'REEMBOLSO', empresaId),
     ).rejects.toThrow('Primero debe aprobarse manualmente la liquidación');
+  });
+
+  it('selectReturnCreditDestination con SALDO_FAVOR emite Nota de Crédito en CxC y asiento contable', async () => {
+    const approved = {
+      id: 'liq-1',
+      contratoId: 'ctr-1',
+      devolucionCierreId: 'dev-1',
+      estado: EstadoLiquidacionRetorno.APROBADA,
+      creditoCliente: 1150,
+      diasAnticipados: 5,
+      destinoCredito: null,
+      detalle: {},
+      contrato: {
+        id: 'ctr-1',
+        codigo: 'CTR-2026-0001',
+        sucursalId: 'suc-1',
+        clienteId: 'cli-1',
+        cliente: { nombre: 'Constructora Norte' },
+      },
+    };
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      liquidacionRetorno: {
+        findFirst: jest.fn().mockResolvedValue(approved),
+        update: jest.fn(async ({ data }) => ({ ...approved, ...data })),
+      },
+      notaDebito: {
+        create: jest.fn(async ({ data }) => ({ id: 'nc-1', ...data })),
+      },
+      asientoContable: {
+        create: jest.fn(async ({ data }) => ({ id: 'as-1', ...data })),
+      },
+      auditoria: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const numberingMock: any = {
+      next: jest
+        .fn()
+        .mockResolvedValueOnce('NC-0001')
+        .mockResolvedValueOnce('AS-0001'),
+    };
+    const prisma: any = {
+      $transaction: (callback: (client: any) => unknown) => callback(tx),
+    };
+    const service = new OperationsService(prisma, numberingMock);
+
+    const result: any = await service.selectReturnCreditDestination(
+      'dev-1',
+      { destinoCredito: 'SALDO_FAVOR', observaciones: 'Para próximo proyecto' },
+      empresaId,
+      'user-1',
+    );
+
+    expect(result.destinoCredito).toBe('SALDO_FAVOR');
+    expect(tx.notaDebito.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tipoNota: 'CREDITO',
+          origen: 'DEVOLUCION_EQUIPO',
+          numeroNota: 'NC-0001',
+          total: 1150,
+          saldoPendiente: 1150,
+          devolucionId: 'dev-1',
+        }),
+      }),
+    );
+    expect(tx.asientoContable.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          numeroAsiento: 'AS-0001',
+          totalDebe: 1150,
+          totalHaber: 1150,
+        }),
+      }),
+    );
+    expect(result.detalle.resolucionCredito.numeroNotaCredito).toBe('NC-0001');
+  });
+
+  it('selectReturnCreditDestination con REEMBOLSO registra asiento de egreso y bloquea doble procesamiento', async () => {
+    const approved = {
+      id: 'liq-2',
+      contratoId: 'ctr-2',
+      devolucionCierreId: 'dev-2',
+      estado: EstadoLiquidacionRetorno.APROBADA,
+      creditoCliente: 575,
+      diasAnticipados: 3,
+      destinoCredito: null,
+      detalle: {},
+      contrato: {
+        id: 'ctr-2',
+        codigo: 'CTR-2026-0002',
+        sucursalId: 'suc-1',
+        clienteId: 'cli-2',
+        cliente: { nombre: 'Obras del Sur' },
+      },
+    };
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      liquidacionRetorno: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce(approved)
+          .mockResolvedValueOnce({ ...approved, destinoCredito: 'REEMBOLSO' }),
+        update: jest.fn(async ({ data }) => ({ ...approved, ...data })),
+      },
+      asientoContable: {
+        create: jest.fn(async ({ data }) => ({ id: 'as-2', ...data })),
+      },
+      auditoria: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const numberingMock: any = {
+      next: jest.fn().mockResolvedValue('AS-0002'),
+    };
+    const prisma: any = {
+      $transaction: (callback: (client: any) => unknown) => callback(tx),
+    };
+    const service = new OperationsService(prisma, numberingMock);
+
+    const res: any = await service.selectReturnCreditDestination(
+      'dev-2',
+      {
+        destinoCredito: 'REEMBOLSO',
+        metodoReembolso: 'TRANSFERENCIA',
+        bancoCuentaCodigo: '110201',
+        referenciaReembolso: 'TRF-900',
+      },
+      empresaId,
+      'user-1',
+    );
+    expect(res.destinoCredito).toBe('REEMBOLSO');
+    expect(tx.asientoContable.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tipoAsiento: 'EGRESOS',
+          totalDebe: 575,
+          totalHaber: 575,
+        }),
+      }),
+    );
+    expect(res.detalle.resolucionCredito.referenciaReembolso).toBe('TRF-900');
+
+    // Segundo intento debe ser rechazado
+    await expect(
+      service.selectReturnCreditDestination('dev-2', 'SALDO_FAVOR', empresaId),
+    ).rejects.toThrow(/ya fue procesado/i);
   });
 });

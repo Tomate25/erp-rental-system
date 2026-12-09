@@ -1337,8 +1337,19 @@ export class ContractsService {
           include: { equipo: true },
         },
         cortesFacturacion: true,
-        despachos: true,
-        devoluciones: true,
+        despachos: {
+          include: {
+            items: { include: { equipo: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
+        devoluciones: {
+          include: {
+            items: { include: { equipo: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
+        liquidacionRetorno: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -1392,6 +1403,7 @@ export class ContractsService {
             },
           },
         },
+        liquidacionRetorno: true,
       },
     });
 
@@ -1514,6 +1526,8 @@ export class ContractsService {
         include: {
           despachos: { include: { items: true } },
           devoluciones: { include: { items: true } },
+          cortesFacturacion: true,
+          liquidacionRetorno: true,
         },
       });
       if (!contrato) {
@@ -1536,6 +1550,32 @@ export class ContractsService {
         );
       }
 
+      const liq = (contrato as any).liquidacionRetorno;
+      if (liq && liq.estado === 'PENDIENTE_APROBACION') {
+        throw new BadRequestException(
+          'No se puede finalizar el contrato: existe una liquidación por retorno anticipado pendiente de aprobación en Facturación y Caja.',
+        );
+      }
+      if (
+        liq &&
+        liq.estado === 'APROBADA' &&
+        Number(liq.creditoCliente || 0) > 0 &&
+        !liq.destinoCredito
+      ) {
+        throw new BadRequestException(
+          'No se puede finalizar el contrato: debe elegir en Facturación y Caja si el excedente del cliente se deja como Saldo a Favor o se devuelve (Reembolso).',
+        );
+      }
+
+      const cortesPendientes = ((contrato as any).cortesFacturacion || []).filter(
+        (c: any) => c.estado === EstadoCorteFacturacion.PENDIENTE,
+      );
+      if (cortesPendientes.length > 0) {
+        throw new BadRequestException(
+          `No se puede finalizar el contrato: existen ${cortesPendientes.length} corte(s) de facturación en estado PENDIENTE. Factúrelos o ajústelos antes de cerrar el contrato.`,
+        );
+      }
+
       await tx.reserva.updateMany({
         where: { contratoId: id },
         data: { estado: EstadoReserva.CANCELADA },
@@ -1543,7 +1583,10 @@ export class ContractsService {
 
       const updated = await tx.contrato.update({
         where: { id },
-        data: { estado: 'FINALIZADO' },
+        data: {
+          estado: 'FINALIZADO',
+          ...(!contrato.fechaCierreReal ? { fechaCierreReal: new Date() } : {}),
+        },
       });
 
       await recordAuditInTx(tx, {

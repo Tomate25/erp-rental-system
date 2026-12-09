@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Printer, RotateCcw, Search, Truck } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Clock, Printer, RotateCcw, Search, Truck } from 'lucide-react';
 import { EmptyState } from '../../../shared/components/EmptyState';
 import { StatusBadge } from '../../../shared/components/StatusBadge';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 
 const dateText = (value?: string) => value ? new Date(value).toLocaleDateString('es-NI', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+const dateTimeText = (value?: string) => value ? new Date(value).toLocaleString('es-NI', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
 const contractId = (record: any) => record.contratoId || record.contrato?.id || '';
 const contractCode = (record: any) => record.contrato?.codigo || 'Sin código';
 const money = (value: unknown) => `C$ ${Number(value || 0).toLocaleString('es-NI', { minimumFractionDigits: 2 })}`;
@@ -28,9 +29,9 @@ function EquipmentSummary({ items, mode }: { items?: any[]; mode: 'dispatch' | '
   </div>;
 }
 
-export function DispatchHistory({ despachos, pendingUnitsByContract, openingRetornoId, onOpenRetorno, onPrint }: {
+export function DispatchHistory({ despachos, pendingUnitsByContract, openingRetornoId, onOpenRetorno, onOpenSwap, onConfirmDelivery, onPrint }: {
   despachos: any[]; pendingUnitsByContract: Map<string, number>; openingRetornoId: string | null;
-  onOpenRetorno: (id: string) => void; onPrint: (despacho: any) => void;
+  onOpenRetorno: (id: string) => void; onOpenSwap?: (id: string) => void; onConfirmDelivery?: (despacho: any) => void; onPrint: (despacho: any) => void;
 }) {
   const [query, setQuery] = useState('');
   const groups = useMemo(() => grouped(despachos).filter(({ trips }) => {
@@ -51,16 +52,59 @@ export function DispatchHistory({ despachos, pendingUnitsByContract, openingReto
             <StatusBadge tone={pending ? 'tertiary' : 'success'}>{pending ? `${pending} u. en obra` : 'Retornado'}</StatusBadge>
           </summary>
           <div className="border-t border-precision-neutral-border px-4 pb-4">
-            {pending > 0 && <button type="button" disabled={openingRetornoId === id} onClick={() => onOpenRetorno(id)} className="btn-precision-outline my-3 inline-flex items-center gap-1 text-xs"><RotateCcw className="h-4 w-4" />{openingRetornoId === id ? 'Cargando…' : 'Registrar retorno'}</button>}
-            <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-xs">
-              <thead className="text-precision-neutral"><tr><th className="py-2 font-medium">Folio / Acta</th><th className="py-2 font-medium">Fecha</th><th className="font-medium">Operador / vehículo</th><th className="font-medium">Equipos</th><th className="text-right font-medium">Acciones</th></tr></thead>
-              <tbody className="divide-y divide-precision-neutral-border">{trips.map(d => <tr key={d.id}>
-                <td className="py-2 pr-3 font-mono font-semibold text-slate-700 whitespace-nowrap">{d.codigo || d.actaEntregaData?.folio || '—'}</td>
-                <td className="py-2 pr-3 whitespace-nowrap">{dateText(d.fechaDespacho)}</td>
-                <td className="pr-3">{d.operadorNombre || '—'}<span className="block text-precision-neutral">{d.vehiculoEnvio || '—'}</span></td>
-                <td className="pr-3"><EquipmentSummary items={d.items} mode="dispatch" /></td>
-                <td className="text-right"><button type="button" onClick={() => onPrint(d)} className="btn-precision-outline inline-flex items-center gap-1 text-xs"><Printer className="h-3.5 w-3.5" />Acta</button></td>
-              </tr>)}</tbody>
+            {pending > 0 && (
+              <div className="my-3 flex flex-wrap items-center gap-2">
+                <button type="button" disabled={openingRetornoId === id} onClick={() => onOpenRetorno(id)} className="btn-precision-outline inline-flex items-center gap-1 text-xs">
+                  <RotateCcw className="h-4 w-4" />{openingRetornoId === id ? 'Cargando…' : 'Registrar retorno'}
+                </button>
+                {onOpenSwap && (
+                  <button type="button" onClick={() => onOpenSwap(id)} className="btn-precision-outline inline-flex items-center gap-1 text-xs border-[#1D2B4E]/30 text-[#1D2B4E] hover:bg-[#EEF2F8]">
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-[#D99B00]" />Cambiar equipo
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="overflow-x-auto"><table className="w-full min-w-[780px] text-left text-xs">
+              <thead className="text-precision-neutral"><tr><th className="py-2 font-medium">Folio / Acta</th><th className="py-2 font-medium">Salida / Entrega en obra</th><th className="font-medium">Operador / vehículo</th><th className="font-medium">Equipos</th><th className="text-right font-medium">Acciones</th></tr></thead>
+              <tbody className="divide-y divide-precision-neutral-border">{trips.map(d => {
+                const isSwap = d.actaEntregaData?.tipoActa === 'SUSTITUCION';
+                const inTransit = d.estadoEntrega === 'EN_TRANSITO' && !d.fechaEntregaObra;
+                return <tr key={d.id}>
+                  <td className="py-2 pr-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <span>{d.codigo || d.actaEntregaData?.folio || '—'}</span>
+                      {isSwap && <span className="rounded-full bg-[#FFF8E1] border border-[#FDC62B] px-2 py-0.5 text-[10px] font-bold text-[#8A6100]">Sustitución</span>}
+                    </div>
+                  </td>
+                  <td className="py-2 pr-3 whitespace-nowrap">
+                    <div>Salida: {dateTimeText(d.fechaDespacho)}</div>
+                    {inTransit ? (
+                      <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        <Clock className="w-3 h-3" /> En tránsito · Cobro pausado
+                      </span>
+                    ) : (
+                      <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                        <CheckCircle2 className="w-3 h-3" /> En obra: {dateTimeText(d.fechaEntregaObra || d.fechaDespacho)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="pr-3">{d.operadorNombre || '—'}<span className="block text-precision-neutral">{d.vehiculoEnvio || '—'}</span></td>
+                  <td className="pr-3"><EquipmentSummary items={d.items} mode="dispatch" /></td>
+                  <td className="text-right whitespace-nowrap space-x-1.5">
+                    {inTransit && onConfirmDelivery && (
+                      <button
+                        type="button"
+                        onClick={() => onConfirmDelivery(d)}
+                        className="btn-precision-primary inline-flex items-center gap-1 text-xs py-1.5 px-2.5"
+                        title="Confirmar entrega física en obra para iniciar el cobro"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#FDC62B]" />Confirmar en obra
+                      </button>
+                    )}
+                    <button type="button" onClick={() => onPrint(d)} className="btn-precision-outline inline-flex items-center gap-1 text-xs"><Printer className="h-3.5 w-3.5" />Acta</button>
+                  </td>
+                </tr>;
+              })}</tbody>
             </table></div>
           </div>
         </details>;
@@ -68,9 +112,9 @@ export function DispatchHistory({ despachos, pendingUnitsByContract, openingReto
   </div>;
 }
 
-export function ReturnHistory({ retornos, canManageSettlements, processingLiquidationId, onPrint, onApprove, onCreditDestination }: {
-  retornos: any[]; canManageSettlements: boolean; processingLiquidationId: string | null;
-  onPrint: (retorno: any) => void; onApprove: (id: string) => void; onCreditDestination: (id: string, destination: 'REEMBOLSO' | 'SALDO_FAVOR') => void;
+export function ReturnHistory({ retornos, onPrint }: {
+  retornos: any[];
+  onPrint: (retorno: any) => void;
 }) {
   const [query, setQuery] = useState('');
   const groups = useMemo(() => grouped(retornos).filter(({ trips }) =>
@@ -85,22 +129,48 @@ export function ReturnHistory({ retornos, canManageSettlements, processingLiquid
         <summary className="cursor-pointer p-4 text-sm font-semibold text-precision-neutral-dark">{contractCode(trips[0])} · {trips[0].contrato?.cliente?.nombre || 'Cliente'} <span className="text-xs text-precision-neutral">({trips.length} retorno(s))</span></summary>
         <div className="overflow-x-auto border-t border-precision-neutral-border px-4 pb-4">
           <table className="w-full min-w-[850px] text-left text-xs">
-            <thead className="text-precision-neutral"><tr><th className="py-2 font-medium">Folio / Acta</th><th className="py-2 font-medium">Fecha</th><th className="font-medium">Recibido por</th><th className="font-medium">Equipos</th><th className="font-medium">Liquidación</th><th className="text-right font-medium">Acciones</th></tr></thead>
+            <thead className="text-precision-neutral"><tr><th className="py-2 font-medium">Folio / Acta</th><th className="py-2 font-medium">Fecha</th><th className="font-medium">Recibido por</th><th className="font-medium">Equipos</th><th className="font-medium">Estado / Liquidación</th><th className="text-right font-medium">Acciones</th></tr></thead>
             <tbody className="divide-y divide-precision-neutral-border">{trips.map(r => {
               const settlement = r.liquidacionRetorno;
+              const isSwapReturn = r.actaRetornoData?.tipoRetorno === 'SUSTITUCION';
+              const resolucion = settlement?.detalle?.resolucionCredito;
               return <tr key={r.id}>
-                <td className="py-3 pr-3 font-mono font-semibold text-slate-700 whitespace-nowrap">{r.codigo || r.actaRetornoData?.folio || '—'}</td>
+                <td className="py-3 pr-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                  <div className="flex items-center gap-1.5">
+                    <span>{r.codigo || r.actaRetornoData?.folio || '—'}</span>
+                    {isSwapReturn && <span className="rounded-full bg-[#FFF8E1] border border-[#FDC62B] px-2 py-0.5 text-[10px] font-bold text-[#8A6100]">Retiro por cambio</span>}
+                  </div>
+                </td>
                 <td className="py-3 pr-3 whitespace-nowrap">{dateText(r.fechaDevolucion)}</td>
                 <td className="pr-3">{r.recibidoPor || '—'}</td>
                 <td className="pr-3"><EquipmentSummary items={r.items} mode="return" /></td>
-                <td className="pr-3">{settlement ? <div className="space-y-1"><StatusBadge tone={settlement.estado === 'APROBADA' ? 'success' : 'warning'}>{settlement.estado === 'PENDIENTE_APROBACION' ? 'Pendiente de aprobación' : settlement.estado === 'APROBADA' ? 'Aprobada' : settlement.estado}</StatusBadge><p>{settlement.diasCobrados} de {settlement.diasPactados} días · {money(settlement.montoDevengado)}</p></div> : '—'}</td>
+                <td className="pr-3">
+                  {settlement ? (
+                    <div className="space-y-1">
+                      <StatusBadge tone={settlement.estado === 'APROBADA' ? 'success' : 'warning'}>
+                        {settlement.estado === 'PENDIENTE_APROBACION'
+                          ? 'Retorno anticipado · Pendiente en Caja'
+                          : settlement.destinoCredito === 'SALDO_FAVOR'
+                            ? `Saldo a favor${resolucion?.numeroNotaCredito ? ` (${resolucion.numeroNotaCredito})` : ''}`
+                            : settlement.destinoCredito === 'REEMBOLSO'
+                              ? 'Reembolso registrado en Caja'
+                              : Number(settlement.creditoCliente) > 0
+                                ? 'Aprobada · Definir crédito en Caja'
+                                : 'Liquidación aprobada'}
+                      </StatusBadge>
+                      <p className="text-[11px] text-precision-neutral">
+                        {settlement.diasCobrados} de {settlement.diasPactados} días · {money(settlement.montoDevengado)}
+                        {Number(settlement.creditoCliente) > 0 && ` · Excedente: ${money(settlement.creditoCliente)}`}
+                      </p>
+                    </div>
+                  ) : isSwapReturn ? (
+                    <span className="text-[11px] text-precision-neutral">Enviado a taller por sustitución</span>
+                  ) : (
+                    '—'
+                  )}
+                </td>
                 <td className="space-x-1 py-2 text-right">
                   <button type="button" onClick={() => onPrint(r)} className="btn-precision-outline text-xs">Acta</button>
-                  {canManageSettlements && r.actaRetornoData?.tipoRetorno === 'TOTAL' && settlement?.estado === 'PENDIENTE_APROBACION' && <button type="button" disabled={processingLiquidationId === r.id} onClick={() => onApprove(r.id)} className="btn-precision-primary text-xs">Aprobar</button>}
-                  {canManageSettlements && settlement?.estado === 'APROBADA' && Number(settlement.creditoCliente) > 0 && <>
-                    <button type="button" disabled={processingLiquidationId === r.id} onClick={() => onCreditDestination(r.id, 'REEMBOLSO')} className="btn-precision-outline text-xs">Reembolso</button>
-                    <button type="button" disabled={processingLiquidationId === r.id} onClick={() => onCreditDestination(r.id, 'SALDO_FAVOR')} className="btn-precision-outline text-xs">Saldo a favor</button>
-                  </>}
                 </td>
               </tr>;
             })}</tbody>

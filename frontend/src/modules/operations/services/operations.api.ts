@@ -153,6 +153,8 @@ export interface CreateDespachoPayload {
   operadorNombre?: string;
   vehiculoEnvio?: string;
   comentarios?: string;
+  entregadoEnObra?: boolean;
+  fechaEntregaObra?: string;
   actaEntregaData?: {
     fecha: string;
     hora: string;
@@ -415,8 +417,25 @@ export const createRetorno = async (payload: CreateRetornoPayload): Promise<any>
 
 export type DestinoCreditoRetorno = 'REEMBOLSO' | 'SALDO_FAVOR';
 
+export interface ResolucionCreditoRetorno {
+  destinoCredito: DestinoCreditoRetorno;
+  monto: number;
+  fechaProcesamiento: string;
+  procesadoPorId?: string | null;
+  observaciones?: string | null;
+  notaCreditoId?: string;
+  numeroNotaCredito?: string;
+  metodoReembolso?: 'EFECTIVO' | 'TRANSFERENCIA' | 'CHEQUE';
+  bancoCuentaCodigo?: string;
+  bancoCuentaNombre?: string;
+  referenciaReembolso?: string | null;
+  numeroAsiento?: string;
+}
+
 export interface LiquidacionRetorno {
   id: string;
+  contratoId?: string;
+  devolucionCierreId?: string;
   estado: 'PENDIENTE_APROBACION' | 'APROBADA' | 'ANULADA';
   fechaInicioCobro: string;
   fechaRecepcion: string;
@@ -430,7 +449,40 @@ export interface LiquidacionRetorno {
   creditoCliente: number;
   requiereNotaCredito: boolean;
   destinoCredito?: DestinoCreditoRetorno | null;
+  aprobadoPor?: string | null;
+  aprobadoAt?: string | null;
+  createdAt?: string;
+  detalle?: {
+    politica?: string;
+    resolucionCredito?: ResolucionCreditoRetorno;
+    [key: string]: unknown;
+  } | null;
+  contrato?: Contract & {
+    sucursal?: { id: string; nombre: string; codigo?: string };
+    cortesFacturacion?: any[];
+  };
+  devolucionCierre?: {
+    id: string;
+    codigo?: string | null;
+    fechaDevolucion: string;
+    recibidoPor?: string;
+    actaRetornoData?: Record<string, any> | null;
+    items?: any[];
+  };
 }
+
+export interface DestinoCreditoPayload {
+  destinoCredito: DestinoCreditoRetorno;
+  metodoReembolso?: 'EFECTIVO' | 'TRANSFERENCIA' | 'CHEQUE';
+  bancoCuentaCodigo?: string;
+  referenciaReembolso?: string;
+  observaciones?: string;
+}
+
+export const getReturnSettlements = async (): Promise<LiquidacionRetorno[]> => {
+  const response = await api.get('/operations/retornos/liquidaciones');
+  return extractArray<LiquidacionRetorno>(response.data);
+};
 
 export const getLiquidacionRetorno = async (retornoId: string): Promise<LiquidacionRetorno> => {
   const response = await api.get(`/operations/retornos/${retornoId}/liquidacion`);
@@ -444,9 +496,13 @@ export const aprobarLiquidacionRetorno = async (retornoId: string): Promise<Liqu
 
 export const actualizarDestinoCreditoRetorno = async (
   retornoId: string,
-  destinoCredito: DestinoCreditoRetorno,
+  destinoOrPayload: DestinoCreditoRetorno | DestinoCreditoPayload,
 ): Promise<LiquidacionRetorno> => {
-  const response = await api.patch(`/operations/retornos/${retornoId}/liquidacion/destino-credito`, { destinoCredito });
+  const body =
+    typeof destinoOrPayload === 'string'
+      ? { destinoCredito: destinoOrPayload }
+      : destinoOrPayload;
+  const response = await api.patch(`/operations/retornos/${retornoId}/liquidacion/destino-credito`, body);
   return extractObject<LiquidacionRetorno>(response.data);
 };
 
@@ -481,6 +537,106 @@ export const swapEquipment = async (
   payload: SwapEquipmentPayload,
 ): Promise<any> => {
   const response = await api.post('/operations/swap-equipment', payload);
+  return extractObject<any>(response.data);
+};
+
+export interface ConfirmarEntregaObraPayload {
+  fechaEntregaObra?: string;
+  recibidoPor?: string;
+  observaciones?: string;
+  horometrosEntrega?: Array<{ equipoId: string; horometroEntrega: number }>;
+}
+
+export const confirmarEntregaEnObra = async (
+  despachoId: string,
+  payload: ConfirmarEntregaObraPayload,
+): Promise<any> => {
+  const response = await api.patch(`/operations/despachos/${despachoId}/confirmar-entrega`, payload);
+  return extractObject<any>(response.data);
+};
+
+export interface OvertimeItemSummary {
+  equipoId: string;
+  equipoNombre: string;
+  tipoTarifa: 'DIA' | 'HORA';
+  cantidad: number;
+  horometroSalida: number;
+  horometroRetorno: number;
+  horasHorometro: number;
+  horasRelojEnObra: number;
+  diasEnObra: number;
+  horasPromedioPorDia: number;
+  horasPromedioJornadaConfig: number;
+  horasPactadas: number;
+  horasUsadasBase: number;
+  fuenteCalculo: 'HOROMETRO' | 'RELOJ' | 'DIA_CALENDARIO';
+  toleranciaMinutos: number;
+  horasExtra: number;
+  diasExtra: number;
+  tarifaAplicada: number;
+  subtotalExtra: number;
+  ivaExtra: number;
+  totalExtra: number;
+  nota: string;
+}
+
+export interface ReturnOvertimeSummary {
+  politica: {
+    horasPromedioJornada: number;
+    toleranciaAtrasoMinutos: number;
+    modoCalculoHorasExtra: string;
+  };
+  fechaInicioCobro: string;
+  fechaRecepcion: string;
+  totalHorasUsadas: number;
+  promedioHorasDiaGlobal: number;
+  totalHorasExtra: number;
+  totalDiasExtra: number;
+  subtotalExtra: number;
+  ivaExtra: number;
+  totalExtra: number;
+  estadoSobretiempo: 'SIN_CARGO' | 'PENDIENTE' | 'FACTURADO' | 'EXONERADO';
+  facturaId?: string | null;
+  numeroFactura?: string | null;
+  motivoExoneracion?: string | null;
+  items: OvertimeItemSummary[];
+}
+
+export interface OvertimeReturnRecord {
+  id: string;
+  codigo?: string | null;
+  contratoId: string;
+  fechaDevolucion: string;
+  recibidoPor?: string;
+  contrato?: Contract;
+  controlHoras: ReturnOvertimeSummary;
+}
+
+export const getOvertimeReturns = async (): Promise<OvertimeReturnRecord[]> => {
+  const response = await api.get('/operations/retornos/sobretiempo');
+  return extractArray<OvertimeReturnRecord>(response.data);
+};
+
+export const facturarSobretiempoRetorno = async (
+  retornoId: string,
+  payload: {
+    subtotalAjustado?: number;
+    condicionPago?: 'CONTADO' | 'CREDITO';
+    metodoPago?: 'EFECTIVO' | 'TRANSFERENCIA' | 'CHEQUE';
+    bancoCuentaCodigo?: string;
+    referenciaPago?: string;
+    observaciones?: string;
+  },
+): Promise<any> => {
+  const response = await api.post(`/operations/retornos/${retornoId}/sobretiempo/facturar`, payload);
+  return extractObject<any>(response.data);
+};
+
+export const exonerarSobretiempoRetorno = async (
+  retornoId: string,
+  motivo: string,
+): Promise<any> => {
+  const response = await api.post(`/operations/retornos/${retornoId}/sobretiempo/exonerar`, { motivo });
   return extractObject<any>(response.data);
 };
 

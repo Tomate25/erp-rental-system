@@ -13,6 +13,9 @@ export interface CompanyDocumentProfile {
   representanteLegal: string | null;
   licenciaMti: string | null;
   notaPieDocumento: string | null;
+  horasPromedioJornada?: number;
+  toleranciaAtrasoMinutos?: number;
+  modoCalculoHorasExtra?: 'HOROMETRO_O_RELOJ' | 'MAYOR_HOROMETRO_RELOJ' | 'SOLO_RELOJ';
   sucursalCentral?: {
     id: string;
     nombre: string;
@@ -34,6 +37,9 @@ export interface UpdateCompanyProfilePayload {
   licenciaMti?: string | null;
   notaPieDocumento?: string | null;
   actualizarSucursalCentral?: boolean;
+  horasPromedioJornada?: number;
+  toleranciaAtrasoMinutos?: number;
+  modoCalculoHorasExtra?: 'HOROMETRO_O_RELOJ' | 'MAYOR_HOROMETRO_RELOJ' | 'SOLO_RELOJ';
 }
 
 interface ApiResponse<T> {

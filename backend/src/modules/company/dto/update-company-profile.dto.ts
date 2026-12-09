@@ -1,10 +1,15 @@
 import {
   IsBoolean,
   IsEmail,
+  IsIn,
+  IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 import { LIMITS } from '../../../common/validation/dto-limits';
 
@@ -61,4 +66,20 @@ export class UpdateCompanyProfileDto {
   @IsOptional()
   @IsBoolean()
   actualizarSucursalCentral?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(24)
+  horasPromedioJornada?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(240)
+  toleranciaAtrasoMinutos?: number;
+
+  @IsOptional()
+  @IsIn(['HOROMETRO_O_RELOJ', 'MAYOR_HOROMETRO_RELOJ', 'SOLO_RELOJ'])
+  modoCalculoHorasExtra?: 'HOROMETRO_O_RELOJ' | 'MAYOR_HOROMETRO_RELOJ' | 'SOLO_RELOJ';
 }

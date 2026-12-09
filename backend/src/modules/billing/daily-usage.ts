@@ -13,6 +13,8 @@ type RentalItem = {
 };
 type Dispatch = {
   fechaDespacho: Date;
+  fechaEntregaObra?: Date | null;
+  estadoEntrega?: string | null;
   items: Array<{ equipoId: string; cantidad: number }>;
 };
 type Return = {
@@ -105,7 +107,11 @@ export function rentalCutUsage(
     let importe = 0;
     const events = new Map<number, number>();
     for (const dispatch of contract.despachos || []) {
-      const day = rentalCalendarDay(dispatch.fechaDespacho);
+      // Un despacho en tránsito aún no llegó a obra: el cobro inicia al confirmar entrega en sitio
+      if (dispatch.estadoEntrega === 'EN_TRANSITO' && !dispatch.fechaEntregaObra) {
+        continue;
+      }
+      const day = rentalCalendarDay(dispatch.fechaEntregaObra || dispatch.fechaDespacho);
       for (const detail of dispatch.items || []) {
         if (detail.equipoId === item.equipoId)
           events.set(day, (events.get(day) || 0) + detail.cantidad);

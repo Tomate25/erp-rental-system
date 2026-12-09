@@ -19,6 +19,9 @@ import {
   UpdateEstadoSolicitudDto,
   SeleccionarDestinoCreditoDto,
   SwapEquipmentDto,
+  ConfirmarEntregaObraDto,
+  FacturarSobretiempoRetornoDto,
+  ExonerarSobretiempoRetornoDto,
 } from '../dto/create-operations.dto';
 import { EstadoSolicitudOperativa } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -198,10 +201,31 @@ export class OperationsController {
     };
   }
 
+  @Patch('despachos/:id/confirmar-entrega')
+  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'LOGISTICA', 'SUPERVISOR', 'MANTENIMIENTO')
+  async confirmDeliveryOnSite(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConfirmarEntregaObraDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.operationsService.confirmDeliveryOnSite(
+      id,
+      dto,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: 'Entrega en obra confirmada. A partir de esta fecha y hora inicia el cobro de renta.',
+      data,
+    };
+  }
+
   // --- SUSTITUCIÓN DE EQUIPO POR AVERÍA (EQUIPMENT SWAP) ---
 
   @Get('contracts/:id/compatible-replacements')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'COMERCIAL')
+  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'COMERCIAL')
   async getCompatibleReplacements(
     @Param('id', ParseUUIDPipe) id: string,
     @Query('equipoId', ParseUUIDPipe) equipoId: string,
@@ -219,7 +243,7 @@ export class OperationsController {
   }
 
   @Post('swap-equipment')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES')
+  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO')
   async swapEquipment(
     @Body() dto: SwapEquipmentDto,
     @GetUser('empresaId') empresaId: string,
@@ -259,8 +283,66 @@ export class OperationsController {
     };
   }
 
+  @Get('retornos/sobretiempo')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD', 'COMERCIAL')
+  async findAllOvertimeReturns(@GetUser('empresaId') empresaId: string) {
+    return {
+      success: true,
+      data: await this.operationsService.findAllOvertimeReturns(empresaId),
+    };
+  }
+
+  @Post('retornos/:id/sobretiempo/facturar')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD')
+  async invoiceReturnOvertime(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FacturarSobretiempoRetornoDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    return {
+      success: true,
+      message: 'Sobretiempo / horas extra facturado exitosamente.',
+      data: await this.operationsService.invoiceReturnOvertime(
+        id,
+        dto,
+        empresaId,
+        usuarioId,
+      ),
+    };
+  }
+
+  @Post('retornos/:id/sobretiempo/exonerar')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD')
+  async waiveReturnOvertime(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ExonerarSobretiempoRetornoDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    return {
+      success: true,
+      message: 'Sobretiempo exonerado y registrado en bitácora.',
+      data: await this.operationsService.waiveReturnOvertime(
+        id,
+        dto,
+        empresaId,
+        usuarioId,
+      ),
+    };
+  }
+
+  @Get('retornos/liquidaciones')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD', 'COMERCIAL')
+  async findAllReturnSettlements(@GetUser('empresaId') empresaId: string) {
+    return {
+      success: true,
+      data: await this.operationsService.findAllReturnSettlements(empresaId),
+    };
+  }
+
   @Get('retornos/:id/liquidacion')
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'OPERACIONES', 'CONTABILIDAD')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL', 'OPERACIONES', 'CONTABILIDAD')
   async findReturnSettlement(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,
@@ -272,7 +354,7 @@ export class OperationsController {
   }
 
   @Post('retornos/:id/liquidacion/aprobar')
-  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD')
   async approveReturnSettlement(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,
@@ -290,7 +372,7 @@ export class OperationsController {
   }
 
   @Patch('retornos/:id/liquidacion/destino-credito')
-  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD')
   async selectReturnCreditDestination(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SeleccionarDestinoCreditoDto,
@@ -299,10 +381,13 @@ export class OperationsController {
   ) {
     return {
       success: true,
-      message: 'Destino del crédito seleccionado',
+      message:
+        dto.destinoCredito === 'SALDO_FAVOR'
+          ? 'Saldo a favor registrado mediante Nota de Crédito en CxC'
+          : 'Reembolso registrado contablemente en Caja / Banco',
       data: await this.operationsService.selectReturnCreditDestination(
         id,
-        dto.destinoCredito,
+        dto,
         empresaId,
         usuarioId,
       ),

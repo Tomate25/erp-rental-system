@@ -28,34 +28,34 @@ export default {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
       },
       colors: {
-        // Paleta Precision Enterprise (de la captura de pantalla)
+        // Paleta Corporativa BM Construcciones Nicaragua
         precision: {
-          // Primary: #1A73E8 (Azul Eléctrico Corporativo)
-          primary: '#1A73E8',
-          'primary-hover': '#1557B0',
-          'primary-light': '#E8F0FE',
-          'primary-dark': '#10458C',
+          // Primary: #1D2B4E (BM Navy Corporativo)
+          primary: '#1D2B4E',
+          'primary-hover': '#14203C',
+          'primary-light': '#EEF2F8',
+          'primary-dark': '#0F182E',
 
-          // Secondary: #37474F (Gris Pizarra / Slate Charcoal)
-          secondary: '#37474F',
-          'secondary-hover': '#263238',
-          'secondary-light': '#ECEFF1',
-          'secondary-dark': '#1C252A',
+          // Secondary: #4A5568 (BM Acero / Gris Industrial)
+          secondary: '#4A5568',
+          'secondary-hover': '#374151',
+          'secondary-light': '#F1F5F9',
+          'secondary-dark': '#1F2937',
 
-          // Tertiary: #C55500 (Naranja Terracota / Ámbar Industrial)
-          tertiary: '#C55500',
-          'tertiary-hover': '#A34400',
-          'tertiary-light': '#FDF2E9',
-          'tertiary-dark': '#823500',
+          // Tertiary: #FDC62B (BM Dorado Construcción)
+          tertiary: '#FDC62B',
+          'tertiary-hover': '#E5A800',
+          'tertiary-light': '#FFF8E1',
+          'tertiary-dark': '#9A6F00',
 
-          // Neutral: #747780 (Gris Neutro Precision)
-          neutral: '#747780',
+          // Neutral: #6E6E6E (Gris Neutro BM)
+          neutral: '#6E6E6E',
           'neutral-light': '#F4F6F9',
-          'neutral-border': '#E5E8EE',
-          'neutral-dark': '#1B1D22',
+          'neutral-border': '#DCE2EC',
+          'neutral-dark': '#1D2B4E',
 
           // Fondos del sistema
-          canvas: '#EFF3F8',
+          canvas: '#F4F6F9',
           card: '#FFFFFF',
         }
       },

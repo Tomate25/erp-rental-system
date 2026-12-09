@@ -10,7 +10,7 @@ const SIZE_CLASS: Record<SpinnerSize, string> = {
 };
 
 const TONE_CLASS: Record<SpinnerTone, string> = {
-  primary: 'border-[#1A73E8]',
+  primary: 'border-[#1D2B4E]',
   slate: 'border-[#37474F]',
   white: 'border-white',
 };

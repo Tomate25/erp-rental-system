@@ -16,7 +16,7 @@ describe('Spinner', () => {
   });
 
   it('tamaño y tono cambian las clases; el borde de 3px usa border-3', () => {
-    expect(renderToStaticMarkup(<Spinner />)).toContain('w-8 h-8 border-3 border-[#1A73E8]');
+    expect(renderToStaticMarkup(<Spinner />)).toContain('w-8 h-8 border-3 border-[#1D2B4E]');
     expect(renderToStaticMarkup(<Spinner size="sm" tone="white" />)).toContain('w-4 h-4 border-2 border-white');
     expect(renderToStaticMarkup(<Spinner size="lg" tone="slate" />)).toContain('w-10 h-10 border-4 border-[#37474F]');
   });

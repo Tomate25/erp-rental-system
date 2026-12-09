@@ -19,6 +19,7 @@ export const VALID_MODULE_IDS = [
   'sales',
   'payroll',
   'numbering',
+  'reports',
 ] as const;
 
 const VALID_MODULE_SET = new Set<string>(VALID_MODULE_IDS);

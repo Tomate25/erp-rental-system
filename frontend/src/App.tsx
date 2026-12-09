@@ -24,6 +24,7 @@ import {
 import { ModuleAccessProvider } from './shared/context/ModuleAccessContext';
 import { ReadOnlyModuleGuard } from './shared/components/ReadOnlyModuleGuard';
 import { clearCachedCompanyProfile } from './shared/services/company.api';
+import { ModuleLauncher, type LauncherFolderId } from './shared/components/ModuleLauncher';
 
 // Code Splitting por módulos con carga diferida (lazy loading con auto-recuperación ante despliegues)
 const ClientsPage = lazyWithRetry(() => import('./modules/clients/pages/ClientsPage').then((m) => ({ default: m.ClientsPage })));
@@ -70,7 +71,6 @@ import {
   Truck,
   Grid,
   ArrowLeft,
-  ChevronRight,
   Activity,
   Receipt,
   Calculator,
@@ -358,16 +358,26 @@ function App() {
     );
   }
 
-  // Módulos organizados del Sistema ERP:
+  // Módulos organizados del Sistema ERP (Paleta Oficial BM Construcciones + Carpetas):
   // Control de Acceso Basado en Roles (RBAC): Cada módulo restringe su visibilidad a los roles autorizados.
-  const apps = [
+  const apps: Array<{
+    id: string;
+    nombre: string;
+    descripcion: string;
+    icono: React.ComponentType<{ className?: string }>;
+    badgeColor: string;
+    cardHover: string;
+    folder: LauncherFolderId;
+    allowedRoles: string[];
+  }> = [
     {
       id: 'clients',
       nombre: 'Clientes',
       descripcion: 'Directorio de empresas, contactos y registro de arrendatarios',
       icono: Users,
-      badgeColor: 'bg-[#1A73E8] text-white shadow-md shadow-[#1A73E8]/20',
-      cardHover: 'hover:border-[#1A73E8]/40 hover:shadow-lg hover:shadow-[#1A73E8]/5',
+      badgeColor: 'bg-[#263968] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'comercial',
       allowedRoles: ['ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR', 'FACTURACION', 'OPERACIONES', 'CONTABILIDAD'],
     },
     {
@@ -375,8 +385,9 @@ function App() {
       nombre: 'Inventario y Maquinaria',
       descripcion: 'Control de maquinaria pesada, tarifas por hora/día, series y horómetros',
       icono: Layers,
-      badgeColor: 'bg-[#1A73E8] text-white shadow-md shadow-[#1A73E8]/20',
-      cardHover: 'hover:border-[#1A73E8]/40 hover:shadow-lg hover:shadow-[#1A73E8]/5',
+      badgeColor: 'bg-[#1D2B4E] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'inventario',
       allowedRoles: ['ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'LOGISTICA', 'SUPERVISOR', 'AUDITOR', 'FACTURACION', 'CONTABILIDAD'],
     },
     {
@@ -384,8 +395,9 @@ function App() {
       nombre: 'Proveedores',
       descripcion: 'Catálogo de proveedores de maquinaria externa, insumos y talleres',
       icono: Building2,
-      badgeColor: 'bg-amber-700 text-white shadow-md shadow-amber-700/20',
-      cardHover: 'hover:border-amber-700/40 hover:shadow-lg hover:shadow-amber-700/5',
+      badgeColor: 'bg-[#33466E] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'inventario',
       allowedRoles: ['ADMIN', 'GERENTE', 'INVENTARIO', 'MANTENIMIENTO', 'OPERACIONES', 'COMERCIAL', 'CONTABILIDAD'],
     },
     {
@@ -393,8 +405,9 @@ function App() {
       nombre: 'Compras y Maquinaria Externa',
       descripcion: 'Órdenes de compra de insumos para bodega y períodos de renta de maquinaria de proveedores',
       icono: ShoppingBag,
-      badgeColor: 'bg-amber-600 text-white shadow-md shadow-amber-600/20',
-      cardHover: 'hover:border-amber-600/40 hover:shadow-lg hover:shadow-amber-600/5',
+      badgeColor: 'bg-[#263968] text-[#FDC62B]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'inventario',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'INVENTARIO', 'COMERCIAL'],
     },
     {
@@ -402,8 +415,9 @@ function App() {
       nombre: 'Bodega de Insumos',
       descripcion: 'Existencias de lubricantes, filtros, consumibles y repuestos de taller',
       icono: Package,
-      badgeColor: 'bg-emerald-700 text-white shadow-md shadow-emerald-700/20',
-      cardHover: 'hover:border-emerald-700/40 hover:shadow-lg hover:shadow-emerald-700/5',
+      badgeColor: 'bg-[#4A5568] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'inventario',
       allowedRoles: ['ADMIN', 'GERENTE', 'INVENTARIO', 'MANTENIMIENTO', 'OPERACIONES', 'BODEGA', 'CONTABILIDAD'],
     },
     {
@@ -411,8 +425,9 @@ function App() {
       nombre: 'Promociones y Combos',
       descripcion: 'Paquetes de maquinaria y tarifas promocionales para ofrecer en cotizaciones',
       icono: Sparkles,
-      badgeColor: 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20',
-      cardHover: 'hover:border-emerald-500/40 hover:shadow-lg hover:shadow-emerald-500/5',
+      badgeColor: 'bg-[#D99B00] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'comercial',
       allowedRoles: ['ADMIN', 'GERENTE', 'COMERCIAL', 'OPERACIONES', 'FACTURACION'],
     },
     {
@@ -420,8 +435,9 @@ function App() {
       nombre: 'Disponibilidad y Reservas',
       descripcion: 'Calendario de ocupación y reservas de equipos en tiempo real',
       icono: Calendar,
-      badgeColor: 'bg-[#37474F] text-white shadow-md shadow-[#37474F]/20',
-      cardHover: 'hover:border-[#37474F]/40 hover:shadow-lg hover:shadow-[#37474F]/5',
+      badgeColor: 'bg-[#2C3E66] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'operaciones',
       allowedRoles: ['ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'LOGISTICA', 'SUPERVISOR'],
     },
     {
@@ -429,8 +445,9 @@ function App() {
       nombre: 'Cotizaciones',
       descripcion: 'Presupuestos de renta comercial y autorizaciones de precio',
       icono: FileText,
-      badgeColor: 'bg-[#C55500] text-white shadow-md shadow-[#C55500]/20',
-      cardHover: 'hover:border-[#C55500]/40 hover:shadow-lg hover:shadow-[#C55500]/5',
+      badgeColor: 'bg-[#FDC62B] text-[#1D2B4E]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'comercial',
       allowedRoles: ['ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR'],
     },
     {
@@ -438,8 +455,9 @@ function App() {
       nombre: 'Contratos',
       descripcion: 'Formalización de contrato de arrendamiento y plan de cortes',
       icono: FileText,
-      badgeColor: 'bg-[#37474F] text-white shadow-md shadow-[#37474F]/20',
-      cardHover: 'hover:border-[#37474F]/40 hover:shadow-lg hover:shadow-[#37474F]/5',
+      badgeColor: 'bg-[#1D2B4E] text-[#FDC62B]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'comercial',
       allowedRoles: ['ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR', 'FACTURACION', 'OPERACIONES'],
     },
     {
@@ -447,8 +465,9 @@ function App() {
       nombre: 'Operaciones (Despacho / Retorno)',
       descripcion: 'Despacho de equipos, inspección de salida, retornos y lecturas de horómetros',
       icono: Truck,
-      badgeColor: 'bg-[#C55500] text-white shadow-md shadow-[#C55500]/20',
-      cardHover: 'hover:border-[#C55500]/40 hover:shadow-lg hover:shadow-[#C55500]/5',
+      badgeColor: 'bg-[#FDC62B] text-[#1D2B4E]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'operaciones',
       allowedRoles: ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'LOGISTICA', 'BODEGA', 'SUPERVISOR'],
     },
     {
@@ -456,8 +475,9 @@ function App() {
       nombre: 'Facturación y Caja',
       descripcion: 'Emisión de facturas por cortes de contrato o cotizaciones y cobros',
       icono: Receipt,
-      badgeColor: 'bg-[#C55500] text-white shadow-md shadow-[#C55500]/20',
-      cardHover: 'hover:border-[#C55500]/40 hover:shadow-lg hover:shadow-[#C55500]/5',
+      badgeColor: 'bg-[#1D2B4E] text-[#FDC62B]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'finanzas',
       allowedRoles: ['ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD'],
     },
     {
@@ -465,8 +485,9 @@ function App() {
       nombre: 'Cuentas por Cobrar (CxC)',
       descripcion: 'Gestión de cartera, antigüedad de saldos, estado de cuenta, recibos con retenciones y acuerdos de pago',
       icono: CreditCard,
-      badgeColor: 'bg-teal-600 text-white shadow-md shadow-teal-600/20',
-      cardHover: 'hover:border-teal-600/40 hover:shadow-lg hover:shadow-teal-600/5',
+      badgeColor: 'bg-[#263968] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'finanzas',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION', 'COMERCIAL', 'VENDEDOR'],
     },
     {
@@ -474,8 +495,9 @@ function App() {
       nombre: 'Contabilidad & Finanzas',
       descripcion: 'Balance General, Estado de Resultados, Cuentas por Cobrar y Pagar',
       icono: Calculator,
-      badgeColor: 'bg-[#1B1D22] text-white shadow-md shadow-[#1B1D22]/20',
-      cardHover: 'hover:border-[#1B1D22]/40 hover:shadow-lg hover:shadow-[#1B1D22]/5',
+      badgeColor: 'bg-[#14203C] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'finanzas',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD'],
     },
     {
@@ -483,8 +505,9 @@ function App() {
       nombre: 'Taller y Mantenimiento',
       descripcion: 'Servicios preventivos, correctivos y registro de averías/repuestos',
       icono: Wrench,
-      badgeColor: 'bg-[#37474F] text-white shadow-md shadow-[#37474F]/20',
-      cardHover: 'hover:border-[#37474F]/40 hover:shadow-lg hover:shadow-[#37474F]/5',
+      badgeColor: 'bg-[#525B68] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'operaciones',
       allowedRoles: ['ADMIN', 'GERENTE', 'MANTENIMIENTO', 'OPERACIONES', 'BODEGA'],
     },
     {
@@ -492,8 +515,9 @@ function App() {
       nombre: 'Bitácora de Auditoría',
       descripcion: 'Trazabilidad de actividades, cambios de datos e inicios de sesión',
       icono: Activity,
-      badgeColor: 'bg-[#747780] text-white shadow-md shadow-[#747780]/20',
-      cardHover: 'hover:border-[#747780]/40 hover:shadow-lg hover:shadow-[#747780]/5',
+      badgeColor: 'bg-[#5A6270] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'administracion',
       allowedRoles: ['ADMIN', 'GERENTE', 'AUDITOR', 'CONTABILIDAD'],
     },
     {
@@ -501,8 +525,9 @@ function App() {
       nombre: 'Seguridad y Roles',
       descripcion: 'Gestión de usuarios, permisos y credenciales de acceso',
       icono: Shield,
-      badgeColor: 'bg-[#1B1D22] text-white shadow-md shadow-[#1B1D22]/20',
-      cardHover: 'hover:border-[#1B1D22]/40 hover:shadow-lg hover:shadow-[#1B1D22]/5',
+      badgeColor: 'bg-[#141F3A] text-[#FDC62B]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'administracion',
       allowedRoles: ['ADMIN'],
     },
     {
@@ -510,8 +535,9 @@ function App() {
       nombre: 'Comisiones de Ventas',
       descripcion: 'Configuración de escalas de comisión comercial y simulador de liquidación',
       icono: Award,
-      badgeColor: 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20',
-      cardHover: 'hover:border-emerald-600/40 hover:shadow-lg hover:shadow-emerald-600/5',
+      badgeColor: 'bg-[#B7791F] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'administracion',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD', 'RRHH'],
     },
     {
@@ -519,8 +545,9 @@ function App() {
       nombre: 'Supervisión y Ranking de Ventas',
       descripcion: 'Ranking de asesores comerciales, cotizaciones consolidadas y métricas de efectividad',
       icono: Trophy,
-      badgeColor: 'bg-amber-600 text-white shadow-md shadow-amber-600/20',
-      cardHover: 'hover:border-amber-500/40 hover:shadow-lg hover:shadow-amber-500/5',
+      badgeColor: 'bg-[#1D2B4E] text-[#FDC62B]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'comercial',
       allowedRoles: ['ADMIN', 'GERENTE'],
     },
     {
@@ -528,8 +555,9 @@ function App() {
       nombre: 'Nómina & Recursos Humanos',
       descripcion: 'Planilla quincenal de Nicaragua, cotizaciones INSS, retenciones IR Art. 23, horas extra y colillas de pago',
       icono: Banknote,
-      badgeColor: 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20',
-      cardHover: 'hover:border-indigo-600/40 hover:shadow-lg hover:shadow-indigo-600/5',
+      badgeColor: 'bg-[#3B4B6B] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'administracion',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD', 'RRHH'],
     },
     {
@@ -537,8 +565,9 @@ function App() {
       nombre: 'Series y Folios (Numeración)',
       descripcion: 'Configuración oficial de correlativos, rangos, series fiscales y folios de documentos',
       icono: Hash,
-      badgeColor: 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20',
-      cardHover: 'hover:border-indigo-600/40 hover:shadow-lg hover:shadow-indigo-600/5',
+      badgeColor: 'bg-[#263968] text-white',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'administracion',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD'],
     },
     {
@@ -546,8 +575,9 @@ function App() {
       nombre: 'Centro de Reportes y Anulaciones',
       descripcion: 'Informes de todos los módulos con Excel dinámico y centro de anulación de documentos con impacto en inventario y contabilidad',
       icono: BarChart3,
-      badgeColor: 'bg-slate-900 text-white shadow-md shadow-slate-900/20',
-      cardHover: 'hover:border-slate-900/40 hover:shadow-lg hover:shadow-slate-900/10',
+      badgeColor: 'bg-[#334155] text-[#FDC62B]',
+      cardHover: 'hover:border-[#1D2B4E]/45',
+      folder: 'finanzas',
       allowedRoles: ['ADMIN', 'GERENTE', 'CONTABILIDAD', 'AUDITOR', 'FACTURACION', 'OPERACIONES', 'COMERCIAL', 'RRHH'],
     }
   ];
@@ -596,52 +626,58 @@ function App() {
   // cambio es este overflow. clip recorta el desborde horizontal igual, sin tocar el scroll vertical. Al imprimir
   // no influye: las vistas de impresion ocultan <header> con su propio @media print.
   return (
-    <div className="min-h-screen bg-[#EFF3F8] text-[#1B1D22] flex flex-col font-sans relative overflow-x-clip">
+    <div className="min-h-screen bg-[#F4F6F9] text-[#1D2B4E] flex flex-col font-sans relative overflow-x-clip">
       <a
         href="#contenido-principal"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-white focus:text-[#1A73E8] focus:text-sm focus:font-bold focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-white focus:text-[#1D2B4E] focus:text-sm focus:font-bold focus:shadow-lg"
       >
         Saltar al contenido
       </a>
       
       {/* --- RENDER DEL MÓDULO ACTIVO --- */}
       {currentModule ? (
-        <div className="flex-1 flex flex-col min-w-0 z-10 bg-[#EFF3F8] animate-fadeIn">
+        <div className="flex-1 flex flex-col min-w-0 z-10 bg-[#F4F6F9] animate-fadeIn">
           
-          {/* Header del Módulo Precision - Limpio, Sin Pasos, Con Vista de Usuario Idéntica */}
-          <header className="h-16 border-b border-[#E5E8EE] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 shadow-sm z-20">
+          {/* Header del Módulo Precision - Identidad BM Construcciones */}
+          <header className="h-16 border-b border-[#E5E8EE] border-t-[3px] border-t-[#FDC62B] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 shadow-sm z-20">
             <div className="flex items-center gap-3 sm:gap-4">
               <button
                 type="button"
                 onClick={() => setCurrentModule(null)}
-                className="p-2 rounded-xl bg-[#F4F6F9] border border-[#E5E8EE] hover:bg-[#E8F0FE] text-[#37474F] hover:text-[#1A73E8] transition-all flex items-center gap-2 group font-semibold text-xs cursor-pointer shadow-xs"
+                className="p-2 rounded-xl bg-[#F4F6F9] border border-[#E5E8EE] hover:bg-[#1D2B4E] hover:text-white hover:border-[#1D2B4E] text-[#1D2B4E] transition-all flex items-center gap-2 group font-semibold text-xs cursor-pointer shadow-xs"
                 title="Regresar al panel de módulos"
                 aria-label="Regresar al panel de módulos"
               >
-                <Grid aria-hidden="true" className="w-4 h-4 text-[#1A73E8] transition-transform group-hover:rotate-90" />
+                <Grid aria-hidden="true" className="w-4 h-4 text-[#D99B00] group-hover:text-[#FDC62B] transition-transform group-hover:rotate-90" />
                 <span className="font-bold hidden sm:inline">Mis Módulos</span>
               </button>
 
               <div className="h-6 w-[1px] bg-[#E5E8EE]" />
-              
+
+              <img
+                src="/bm-logo.png"
+                alt="BM Construcciones"
+                className="h-7 w-auto object-contain hidden md:block select-none"
+              />
+
               <div className="flex items-center gap-2">
-                <h1 className="font-black text-sm text-[#1B1D22] tracking-tight truncate max-w-[45vw] sm:max-w-none">{currentApp?.nombre || currentModule}</h1>
+                <h1 className="font-black text-sm text-[#1D2B4E] tracking-tight truncate max-w-[45vw] sm:max-w-none">{currentApp?.nombre || currentModule}</h1>
               </div>
-              <div className="hidden sm:flex items-center gap-2 text-[#747780] text-xs">
-                <MapPin className="w-4 h-4 text-[#1A73E8]" />
-                <span className="font-semibold text-[#37474F]">Sucursal Managua</span>
+              <div className="hidden lg:flex items-center gap-1.5 text-[#6E6E6E] text-xs">
+                <MapPin className="w-3.5 h-3.5 text-[#D99B00]" />
+                <span className="font-semibold text-[#1D2B4E]/80">Managua, Nicaragua</span>
               </div>
             </div>
             
             {/* Perfil del usuario / Cerrar sesión (EXACTAMENTE IGUAL AL LAUNCHER) */}
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#F4F6F9] border border-[#E5E8EE] flex items-center justify-center text-[#1A73E8] font-bold shrink-0 shadow-xs">
+                <div className="w-9 h-9 rounded-xl bg-[#1D2B4E] text-[#FDC62B] flex items-center justify-center font-bold shrink-0 shadow-xs">
                   <User className="w-4 h-4" />
                 </div>
                 <div className="text-left hidden sm:block">
-                  <p className="text-xs font-extrabold text-[#1B1D22]">{user.nombre} {user.apellido}</p>
-                  <span className="text-[10px] font-extrabold text-[#C55500] tracking-wider block uppercase leading-none mt-0.5">
+                  <p className="text-xs font-extrabold text-[#1D2B4E]">{user.nombre} {user.apellido}</p>
+                  <span className="text-[10px] font-extrabold text-[#B7791F] tracking-wider block uppercase leading-none mt-0.5">
                     {userRoles.map(formatRoleBadge).join(' • ')}
                   </span>
                 </div>
@@ -650,7 +686,7 @@ function App() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="p-2 rounded-xl text-[#747780] hover:text-[#C55500] hover:bg-[#FDF2E9] transition-all cursor-pointer"
+                className="p-2 rounded-xl text-[#6E6E6E] hover:text-red-700 hover:bg-red-50 transition-all cursor-pointer"
                 title="Cerrar Sesión"
                 aria-label="Cerrar sesión"
               >
@@ -775,36 +811,41 @@ function App() {
         // --- APP LAUNCHER CENTRAL FILTRADO POR ROLES ---
         <div className="flex-1 flex flex-col min-w-0 z-10 animate-fadeIn">
           
-          {/* Header del Launcher */}
-          <header className="h-16 border-b border-[#E5E8EE] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 shadow-sm">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-[#1A73E8] flex items-center justify-center shadow-md shadow-[#1A73E8]/20">
-                <Grid className="w-4 h-4 text-white" />
-              </div>
-              <div>
-                <h1 className="font-black text-sm tracking-wide text-[#1B1D22]">BM CONSTRUCCIONES</h1>
-                <span className="text-[10px] text-[#747780] font-semibold tracking-wider block uppercase leading-none">Sistema de Gestión ERP</span>
+          {/* Header del Launcher con Logo Oficial BM Construcciones */}
+          <header className="h-16 border-b border-[#DCE2EC] border-t-[3px] border-t-[#FDC62B] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 shadow-xs">
+            <div className="flex items-center gap-3.5">
+              <img
+                src="/bm-logo.png"
+                alt="BM Construcciones Nicaragua"
+                className="h-10 w-auto object-contain select-none"
+              />
+              <div className="hidden sm:block h-6 w-[1px] bg-[#DCE2EC]" />
+              <div className="hidden sm:block">
+                <span className="text-xs font-extrabold tracking-wide text-[#1D2B4E] block">Portal ERP</span>
+                <span className="text-[10px] text-[#6E6E6E] font-medium tracking-wide block leading-none mt-0.5">
+                  Renta de Maquinaria y Construcción
+                </span>
               </div>
             </div>
 
             {/* Perfil del usuario / Cerrar sesión */}
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#F4F6F9] border border-[#E5E8EE] flex items-center justify-center text-[#1A73E8] font-bold shrink-0 shadow-xs">
+                <div className="w-9 h-9 rounded-xl bg-[#1D2B4E] text-[#FDC62B] flex items-center justify-center font-bold shrink-0">
                   <User className="w-4 h-4" />
                 </div>
                 <div className="text-left hidden sm:block">
-                  <p className="text-xs font-extrabold text-[#1B1D22]">{user.nombre} {user.apellido}</p>
-                  <span className="text-[10px] font-extrabold text-[#C55500] tracking-wider block uppercase leading-none mt-0.5">
+                  <p className="text-xs font-bold text-[#1D2B4E]">{user.nombre} {user.apellido}</p>
+                  <span className="text-[10px] font-bold text-[#9A6F00] tracking-wider block uppercase leading-none mt-0.5">
                     {userRoles.map(formatRoleBadge).join(' • ')}
                   </span>
                 </div>
               </div>
-              <div className="h-5 w-[1px] bg-[#E5E8EE]" />
+              <div className="h-5 w-[1px] bg-[#DCE2EC]" />
               <button
                 type="button"
                 onClick={handleLogout}
-                className="p-2 rounded-xl text-[#747780] hover:text-[#C55500] hover:bg-[#FDF2E9] transition-all cursor-pointer"
+                className="p-2 rounded-xl text-[#6E6E6E] hover:text-red-700 hover:bg-red-50 transition-all cursor-pointer"
                 title="Cerrar Sesión"
                 aria-label="Cerrar sesión"
               >
@@ -813,57 +854,14 @@ function App() {
             </div>
           </header>
 
-          {/* Launcher Grid Central Exclusivamente con Módulos Autorizados */}
-          <main id="contenido-principal" tabIndex={-1} className="flex-1 flex flex-col justify-center items-center px-4 py-10 max-w-7xl mx-auto w-full focus:outline-none">
-            <div className="text-center mb-8">
-              <span className="px-3.5 py-1 bg-[#E8F0FE] text-[#1A73E8] text-[11px] font-black rounded-full tracking-wider uppercase inline-block mb-3 border border-[#1A73E8]/20">
-                Rol: {userRoles.map(formatRoleBadge).join(' • ')}
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-black text-[#1B1D22] tracking-tight mb-1.5">
-                {isAdmin ? 'Panel General de Módulos ERP' : 'Mis Módulos de Gestión'}
-              </h2>
-              <p className="text-xs text-[#747780] font-medium max-w-lg mx-auto">
-                {isAdmin
-                  ? `Acceso administrativo total a los ${visibleApps.length} módulos del sistema ERP`
-                  : `Mostrando los ${visibleApps.length} módulos autorizados para tu perfil`}
-              </p>
-            </div>
-
-            {/* Grid de Tarjetas de Aplicación Filtradas */}
-            {visibleApps.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 w-full">
-                {visibleApps.map((app) => {
-                  const IconComponent = app.icono;
-                  return (
-                    <button
-                      key={app.id}
-                      type="button"
-                      onClick={() => setCurrentModule(app.id)}
-                      className={`flex flex-col items-start p-6 rounded-3xl border border-[#E5E8EE] bg-white shadow-sm transition-all duration-200 hover:-translate-y-1 group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1A73E8] ${app.cardHover}`}
-                    >
-                      {/* Icono de la App */}
-                      <div className={`p-3 rounded-2xl mb-4 shrink-0 transition-transform group-hover:scale-105 ${app.badgeColor}`}>
-                        <IconComponent className="w-5 h-5" />
-                      </div>
-
-                      {/* Detalles */}
-                      <div className="space-y-1 w-full text-left">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-extrabold text-[#1B1D22] text-sm tracking-tight group-hover:text-[#1A73E8] transition-colors">{app.nombre}</h3>
-                          <ChevronRight className="w-4 h-4 text-[#747780] opacity-0 -translate-x-2 transition-all group-hover:opacity-100 group-hover:translate-x-0" />
-                        </div>
-                        <p className="text-[11px] text-[#747780] leading-relaxed font-medium">{app.descripcion}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="bg-white border border-[#E5E8EE] rounded-3xl p-12 text-center max-w-md mx-auto shadow-xs">
-                <p className="text-xs text-[#747780] font-medium">No cuentas con módulos asignados para tu cuenta. Contacta al Administrador.</p>
-              </div>
-            )}
-          </main>
+          {/* Escritorio de Accesos Principales + Cajón de Carpetas */}
+          <ModuleLauncher
+            userId={user?.id || user?.email}
+            userName={user.nombre}
+            roleBadgeText={userRoles.map(formatRoleBadge).join(' • ')}
+            visibleApps={visibleApps}
+            onSelectModule={(id) => setCurrentModule(id)}
+          />
         </div>
       )}
 

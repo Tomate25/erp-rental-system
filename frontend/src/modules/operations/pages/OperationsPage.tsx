@@ -15,6 +15,7 @@ import { FilterTabs } from '../../../shared/components/FilterTabs';
 import { DispatchHistory, ReturnHistory } from '../components/OperationsLists';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { useModuleAccess } from '../../../shared/context/ModuleAccessContext';
 
 type OperationsTab = 'kanban' | 'despachos' | 'retornos';
 const readTab = (): OperationsTab => {
@@ -23,11 +24,17 @@ const readTab = (): OperationsTab => {
 };
 
 export const OperationsPage: React.FC = () => {
+  const { canWrite } = useModuleAccess();
   const currentUser = getStoredUser<any>();
   const userRoles: string[] = (currentUser?.roles || []).map((role: any) =>
     String(typeof role === 'string' ? role : role?.nombre || role?.rol?.nombre || '').toUpperCase(),
   );
-  const canSwapEquipment = userRoles.some((role) => ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO'].includes(role));
+  const canSwapEquipment =
+    canWrite &&
+    (Boolean(currentUser?.permisosModulosPersonalizados) ||
+      userRoles.some((role) =>
+        ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'LOGISTICA', 'BODEGA', 'SUPERVISOR'].includes(role),
+      ));
   const [activeTab, setActiveTab] = useState<OperationsTab>(readTab);
   const selectTab = (tab: OperationsTab) => {
     setActiveTab(tab);

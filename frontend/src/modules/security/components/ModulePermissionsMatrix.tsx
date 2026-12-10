@@ -17,6 +17,7 @@ interface ModulePermissionsMatrixProps {
   onChange: (next: UserModulePermissionsMap) => void;
   selectedRoleNames: string[];
   disabled?: boolean;
+  expanded?: boolean;
 }
 
 export const ModulePermissionsMatrix: React.FC<ModulePermissionsMatrixProps> = ({
@@ -26,6 +27,7 @@ export const ModulePermissionsMatrix: React.FC<ModulePermissionsMatrixProps> = (
   onChange,
   selectedRoleNames,
   disabled = false,
+  expanded = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -218,22 +220,29 @@ export const ModulePermissionsMatrix: React.FC<ModulePermissionsMatrixProps> = (
             />
           </div>
 
-          {/* Tabla estructurada de los 20 módulos */}
+          {/* Tabla estructurada de los módulos */}
           <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
-            <div className="max-h-[340px] overflow-y-auto divide-y divide-slate-100">
+            <div className={`${expanded ? '' : 'max-h-[340px] overflow-y-auto'} divide-y divide-slate-100`}>
               {filteredModulesByArea.map((group) => (
                 <div key={group.area}>
-                  <div className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200/80 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    {group.area}
+                  <div className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200/80 px-3.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-between">
+                    <span>{group.area}</span>
+                    <span className="tabular-nums text-slate-400">{group.modules.length} mód.</span>
                   </div>
-                  <div className="divide-y divide-slate-100">
+                  <div
+                    className={
+                      expanded
+                        ? 'grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:gap-px xl:bg-slate-200/70'
+                        : 'divide-y divide-slate-100'
+                    }
+                  >
                     {group.modules.map((mod) => {
                       const level: ModuleAccessLevel = effectiveMap[mod.id] || 'SIN_ACCESO';
 
                       return (
                         <div
                           key={mod.id}
-                          className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/60 transition-colors"
+                          className="bg-white px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/70 transition-colors"
                         >
                           <div className="min-w-0 pr-2">
                             <div className="flex items-center gap-2">
@@ -250,7 +259,7 @@ export const ModulePermissionsMatrix: React.FC<ModulePermissionsMatrixProps> = (
                                 {mod.nombre}
                               </span>
                             </div>
-                            <p className="text-[11px] text-slate-500 truncate pl-3.5 mt-0.5">
+                            <p className="text-[11px] text-slate-500 line-clamp-2 pl-3.5 mt-0.5">
                               {mod.descripcion}
                             </p>
                           </div>

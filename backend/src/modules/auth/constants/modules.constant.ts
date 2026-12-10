@@ -374,6 +374,20 @@ export function resolveModuleFromRoutePath(
     return 'sales';
   }
 
+  // Sub-rutas financieras de retornos gestionadas en Facturación y Caja (sobretiempo y liquidaciones anticipadas)
+  if (
+    cleaned.startsWith('operations/retornos/sobretiempo') ||
+    cleaned.startsWith('operations/retornos/liquidaciones') ||
+    /^operations\/retornos\/[^/]+\/sobretiempo\/(facturar|exonerar)$/.test(
+      cleaned,
+    ) ||
+    /^operations\/retornos\/[^/]+\/liquidacion\/(aprobar|destino-credito)$/.test(
+      cleaned,
+    )
+  ) {
+    return 'billing';
+  }
+
   // Cambio de contraseña propio está exento de control por módulo
   if (cleaned.startsWith('users/change-password')) {
     return null;
@@ -459,7 +473,7 @@ const AUXILIARY_READ_DEPENDENCIES: Partial<Record<ErpModuleId, ErpModuleId[]>> =
       'numbering',
     ],
     operations: ['clients', 'contracts', 'inventory', 'numbering'],
-    billing: ['clients', 'contracts', 'quotations', 'numbering'],
+    billing: ['clients', 'contracts', 'quotations', 'numbering', 'operations'],
     cxc: ['clients', 'billing', 'numbering'],
     accounting: ['clients', 'billing', 'cxc', 'purchases', 'providers'],
     maintenance: ['inventory', 'insumos', 'providers'],

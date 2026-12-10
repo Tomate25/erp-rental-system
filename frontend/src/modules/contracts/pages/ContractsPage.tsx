@@ -30,8 +30,21 @@ export const ContractsPage: React.FC = () => {
   const userRoles: string[] = (currentUser?.roles || []).map((r: any) =>
     String(typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '').toUpperCase()
   );
-  const isAdvisorOnly = userRoles.includes('COMERCIAL') && !userRoles.includes('ADMIN') && !userRoles.includes('GERENTE');
-  const canSwapEquipment = userRoles.some((r) => ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO'].includes(r));
+  const hasCompanyWideRole = userRoles.some((r) =>
+    ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'FACTURACION', 'CONTABILIDAD', 'LOGISTICA', 'BODEGA', 'SUPERVISOR', 'INVENTARIO', 'AUDITOR'].includes(r),
+  );
+  const hasCustomOpsAccess =
+    Boolean(currentUser?.permisosModulosPersonalizados) &&
+    Boolean(currentUser?.permisosModulos?.operations || currentUser?.permisosModulos?.billing || currentUser?.permisosModulos?.maintenance);
+  const isAdvisorOnly =
+    (userRoles.includes('COMERCIAL') || userRoles.includes('VENDEDOR')) &&
+    !hasCompanyWideRole &&
+    !hasCustomOpsAccess;
+  const canSwapEquipment =
+    (Boolean(currentUser?.permisosModulosPersonalizados) && currentUser?.permisosModulos?.operations === 'ESCRITURA') ||
+    userRoles.some((r) =>
+      ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'LOGISTICA', 'BODEGA', 'SUPERVISOR'].includes(r),
+    );
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedContractForDetail, setSelectedContractForDetail] = useState<Contract | null>(null);

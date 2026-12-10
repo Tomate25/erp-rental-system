@@ -160,7 +160,17 @@ export class ContractsController {
   }
 
   @Get(':id/cortes')
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'OPERACIONES', 'FACTURACION')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'COMERCIAL',
+    'OPERACIONES',
+    'FACTURACION',
+    'CONTABILIDAD',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
+  )
   async getCortes(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,
@@ -219,8 +229,12 @@ export class ContractsController {
     'COMERCIAL',
     'OPERACIONES',
     'FACTURACION',
+    'CONTABILIDAD',
     'INVENTARIO',
     'MANTENIMIENTO',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
   )
   async findAll(
     @GetUser('empresaId') empresaId: string,
@@ -228,6 +242,8 @@ export class ContractsController {
     user?: {
       id: string;
       roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
     },
     @Query('all') all?: string,
   ) {
@@ -248,8 +264,12 @@ export class ContractsController {
     'COMERCIAL',
     'OPERACIONES',
     'FACTURACION',
+    'CONTABILIDAD',
     'INVENTARIO',
     'MANTENIMIENTO',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
   )
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
@@ -258,6 +278,8 @@ export class ContractsController {
     user?: {
       id: string;
       roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
     },
   ) {
     const data =

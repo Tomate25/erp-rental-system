@@ -29,6 +29,40 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 
+const OPS_READ_ROLES = [
+  'ADMIN',
+  'GERENTE',
+  'COMERCIAL',
+  'OPERACIONES',
+  'MANTENIMIENTO',
+  'LOGISTICA',
+  'BODEGA',
+  'SUPERVISOR',
+  'FACTURACION',
+  'CONTABILIDAD',
+] as const;
+
+const OPS_EXEC_ROLES = [
+  'ADMIN',
+  'GERENTE',
+  'OPERACIONES',
+  'MANTENIMIENTO',
+  'LOGISTICA',
+  'BODEGA',
+  'SUPERVISOR',
+] as const;
+
+const OPS_SCHEDULE_ROLES = [
+  'ADMIN',
+  'GERENTE',
+  'OPERACIONES',
+  'COMERCIAL',
+  'MANTENIMIENTO',
+  'LOGISTICA',
+  'BODEGA',
+  'SUPERVISOR',
+] as const;
+
 @Controller('operations')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class OperationsController {
@@ -37,7 +71,7 @@ export class OperationsController {
   // --- SOLICITUDES DE DESPACHO ---
 
   @Post('solicitudes-despacho')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'COMERCIAL')
+  @Roles(...OPS_SCHEDULE_ROLES)
   async createSolicitudDespacho(
     @Body() dto: CreateSolicitudDespachoDto,
     @GetUser('empresaId') empresaId: string,
@@ -56,7 +90,7 @@ export class OperationsController {
   }
 
   @Get('solicitudes-despacho')
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'OPERACIONES', 'MANTENIMIENTO')
+  @Roles(...OPS_READ_ROLES)
   async findAllSolicitudesDespacho(
     @GetUser('empresaId') empresaId: string,
     @Query('estado') estado?: EstadoSolicitudOperativa,
@@ -72,7 +106,7 @@ export class OperationsController {
   }
 
   @Patch('solicitudes-despacho/:id/status')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES')
+  @Roles(...OPS_EXEC_ROLES)
   async updateEstadoSolicitudDespacho(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateEstadoSolicitudDto,
@@ -95,7 +129,7 @@ export class OperationsController {
   // --- SOLICITUDES DE RETORNO ---
 
   @Patch('solicitudes-despacho/:id/schedule')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'COMERCIAL')
+  @Roles(...OPS_SCHEDULE_ROLES)
   async scheduleSolicitudDespacho(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ScheduleSolicitudDespachoDto,
@@ -114,7 +148,7 @@ export class OperationsController {
   // --- SOLICITUDES DE RETORNO ---
 
   @Post('solicitudes-retorno')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'COMERCIAL')
+  @Roles(...OPS_SCHEDULE_ROLES)
   async createSolicitudRetorno(
     @Body() dto: CreateSolicitudRetornoDto,
     @GetUser('empresaId') empresaId: string,
@@ -133,7 +167,7 @@ export class OperationsController {
   }
 
   @Get('solicitudes-retorno')
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'OPERACIONES', 'MANTENIMIENTO')
+  @Roles(...OPS_READ_ROLES)
   async findAllSolicitudesRetorno(
     @GetUser('empresaId') empresaId: string,
     @Query('estado') estado?: EstadoSolicitudOperativa,
@@ -149,7 +183,7 @@ export class OperationsController {
   }
 
   @Patch('solicitudes-retorno/:id/status')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES')
+  @Roles(...OPS_EXEC_ROLES)
   async updateEstadoSolicitudRetorno(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateEstadoSolicitudDto,
@@ -172,7 +206,7 @@ export class OperationsController {
   // --- EJECUCIÓN: DESPACHOS ---
 
   @Post('despachos')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES')
+  @Roles(...OPS_EXEC_ROLES)
   async createDespacho(
     @Body() dto: CreateDespachoDto,
     @GetUser('empresaId') empresaId: string,
@@ -192,7 +226,7 @@ export class OperationsController {
   }
 
   @Get('despachos')
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'OPERACIONES', 'MANTENIMIENTO')
+  @Roles(...OPS_READ_ROLES)
   async findAllDespachos(@GetUser('empresaId') empresaId: string) {
     const data = await this.operationsService.findAllDespachos(empresaId);
     return {
@@ -202,7 +236,7 @@ export class OperationsController {
   }
 
   @Patch('despachos/:id/confirmar-entrega')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'LOGISTICA', 'SUPERVISOR', 'MANTENIMIENTO')
+  @Roles(...OPS_EXEC_ROLES)
   async confirmDeliveryOnSite(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ConfirmarEntregaObraDto,
@@ -225,7 +259,7 @@ export class OperationsController {
   // --- SUSTITUCIÓN DE EQUIPO POR AVERÍA (EQUIPMENT SWAP) ---
 
   @Get('contracts/:id/compatible-replacements')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'COMERCIAL')
+  @Roles(...OPS_SCHEDULE_ROLES)
   async getCompatibleReplacements(
     @Param('id', ParseUUIDPipe) id: string,
     @Query('equipoId', ParseUUIDPipe) equipoId: string,
@@ -243,7 +277,7 @@ export class OperationsController {
   }
 
   @Post('swap-equipment')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO')
+  @Roles(...OPS_EXEC_ROLES)
   async swapEquipment(
     @Body() dto: SwapEquipmentDto,
     @GetUser('empresaId') empresaId: string,
@@ -265,7 +299,7 @@ export class OperationsController {
   // --- EJECUCIÓN: RETORNOS ---
 
   @Post('retornos')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO')
+  @Roles(...OPS_EXEC_ROLES)
   async createRetorno(
     @Body() dto: CreateRetornoDto,
     @GetUser('empresaId') empresaId: string,
@@ -342,7 +376,7 @@ export class OperationsController {
   }
 
   @Get('retornos/:id/liquidacion')
-  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL', 'OPERACIONES', 'CONTABILIDAD')
+  @Roles(...OPS_READ_ROLES)
   async findReturnSettlement(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,
@@ -395,14 +429,7 @@ export class OperationsController {
   }
 
   @Get('retornos')
-  @Roles(
-    'ADMIN',
-    'GERENTE',
-    'COMERCIAL',
-    'OPERACIONES',
-    'MANTENIMIENTO',
-    'CONTABILIDAD',
-  )
+  @Roles(...OPS_READ_ROLES)
   async findAllRetornos(@GetUser('empresaId') empresaId: string) {
     const data = await this.operationsService.findAllRetornos(empresaId);
     return {

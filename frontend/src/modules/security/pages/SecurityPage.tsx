@@ -503,7 +503,7 @@ export const SecurityPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto w-full font-sans">
+    <div className="space-y-5 w-full font-sans">
       {/* Encabezado ejecutivo */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="flex items-center gap-3">
@@ -718,7 +718,7 @@ export const SecurityPage: React.FC = () => {
                               </div>
                               {activeModList.length > 0 && (
                                 <p
-                                  className="text-[10px] text-slate-500 max-w-[240px] truncate"
+                                  className="text-[10px] text-slate-500 max-w-[360px] xl:max-w-[540px] truncate"
                                   title={activeModList
                                     .map(
                                       (m) =>
@@ -727,13 +727,13 @@ export const SecurityPage: React.FC = () => {
                                     .join(', ')}
                                 >
                                   {activeModList
-                                    .slice(0, 2)
+                                    .slice(0, 3)
                                     .map(
                                       (m) =>
                                         `${m.nombre} (${effectivePerms[m.id] === 'LECTURA' ? 'Ver' : 'Esc.'})`,
                                     )
                                     .join(', ')}
-                                  {activeModList.length > 2 ? ` +${activeModList.length - 2}` : ''}
+                                  {activeModList.length > 3 ? ` +${activeModList.length - 3}` : ''}
                                 </p>
                               )}
                             </div>
@@ -816,9 +816,9 @@ export const SecurityPage: React.FC = () => {
 
       {/* --- PESTAÑA: ROLES DEL SISTEMA --- */}
       {activeTab === 'matrix' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full">
           {/* Lista de Roles */}
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+          <div className="lg:col-span-4 xl:col-span-3 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
               <h3 className="text-xs font-semibold text-slate-800">Roles</h3>
               <button
@@ -831,7 +831,7 @@ export const SecurityPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="divide-y divide-slate-100 max-h-[580px] overflow-y-auto">
+            <div className="divide-y divide-slate-100 max-h-[calc(100vh-240px)] overflow-y-auto">
               {roles.map((rol) => {
                 const isSelected = selectedRole?.id === rol.id;
                 const roleMods = getDefaultModulePermissionsForRoles([rol.nombre]);
@@ -885,7 +885,7 @@ export const SecurityPage: React.FC = () => {
           </div>
 
           {/* Detalle del rol seleccionado */}
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 flex flex-col min-w-0">
+          <div className="lg:col-span-8 xl:col-span-9 bg-white border border-slate-200 rounded-xl p-5 flex flex-col min-w-0">
             {selectedRole ? (
               <div className="space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
@@ -1026,11 +1026,11 @@ export const SecurityPage: React.FC = () => {
 
                       {/* Lista de usuarios actualmente con este rol */}
                       {assignedUsers.length > 0 ? (
-                        <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[240px] overflow-y-auto">
+                        <div className="border border-slate-200 rounded-lg grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:gap-px xl:bg-slate-200/70 max-h-[300px] overflow-y-auto">
                           {assignedUsers.map((u) => (
                             <div
                               key={u.id}
-                              className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70"
+                              className="bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70"
                             >
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
@@ -1152,14 +1152,14 @@ export const SecurityPage: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[260px] overflow-y-auto">
+                  <div className="border border-slate-200 rounded-lg grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:gap-px xl:bg-slate-200/70 max-h-[420px] overflow-y-auto">
                     {permissions.map((perm) => {
                       const isChecked = selectedPermIds.includes(perm.id);
                       const isReadOnly = Boolean(selectedRole.esSistema);
                       return (
                         <label
                           key={perm.id}
-                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 ${
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white ${
                             isReadOnly ? 'bg-slate-50/40 cursor-default' : 'hover:bg-slate-50/70 cursor-pointer'
                           }`}
                         >
@@ -1282,8 +1282,8 @@ export const SecurityPage: React.FC = () => {
 
       {/* --- MODAL: REGISTRAR NUEVO USUARIO --- */}
       {isUserModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px]">
-          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 lg:p-5 bg-slate-900/50 backdrop-blur-[2px]">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full h-[94vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
                 <UserPlus className="w-4 h-4 text-slate-700" />
@@ -1322,7 +1322,7 @@ export const SecurityPage: React.FC = () => {
                 )}
 
                 {/* Datos básicos */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                   <div className="space-y-1">
                     <label className="block text-[11px] font-semibold text-slate-700">Nombre</label>
                     <input
@@ -1381,7 +1381,7 @@ export const SecurityPage: React.FC = () => {
                     </label>
                     <span className="text-[11px] text-slate-500">Selecciona al menos uno</span>
                   </div>
-                  <div className="border border-slate-200 rounded-lg p-2 bg-slate-50/50 max-h-[156px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                  <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                     {roles.map((rol) => {
                       const isChecked = watchedCreateRoleIds.includes(rol.id);
                       const subtitle =
@@ -1416,7 +1416,7 @@ export const SecurityPage: React.FC = () => {
                   {errors.roles && <p className="text-[11px] text-red-600">{errors.roles.message}</p>}
                 </div>
 
-                {/* Matriz granular de los 20 módulos */}
+                {/* Matriz granular de los módulos */}
                 <div className="border-t border-slate-100 pt-4">
                   <ModulePermissionsMatrix
                     personalized={createPersonalized}
@@ -1425,6 +1425,7 @@ export const SecurityPage: React.FC = () => {
                     onChange={setCreateModulePerms}
                     selectedRoleNames={createSelectedRoleNames}
                     disabled={isSubmitLoading}
+                    expanded
                   />
                 </div>
               </div>
@@ -1505,8 +1506,8 @@ export const SecurityPage: React.FC = () => {
 
       {/* --- MODAL: CONFIGURAR ROLES Y MÓDULOS DE USUARIO --- */}
       {isEditRolesModalOpen && userToEditRoles && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px]">
-          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 lg:p-5 bg-slate-900/50 backdrop-blur-[2px]">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full h-[94vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
@@ -1575,7 +1576,7 @@ export const SecurityPage: React.FC = () => {
                     )}
                   </div>
                 </div>
-                <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/50 max-h-[240px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                   {roles.map((rol) => {
                     const isChecked = editingRoleIds.includes(rol.id);
                     const subtitle =
@@ -1609,7 +1610,7 @@ export const SecurityPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Matriz granular de los 20 módulos */}
+              {/* Matriz granular de los módulos */}
               <div className="border-t border-slate-100 pt-4">
                 <ModulePermissionsMatrix
                   personalized={editingPersonalized}
@@ -1618,6 +1619,7 @@ export const SecurityPage: React.FC = () => {
                   onChange={setEditingModulePerms}
                   selectedRoleNames={editSelectedRoleNames}
                   disabled={isSubmitLoading}
+                  expanded
                 />
               </div>
             </div>

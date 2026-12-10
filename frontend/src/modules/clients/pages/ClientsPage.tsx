@@ -26,12 +26,14 @@ export const ClientsPage: React.FC = () => {
     });
   }, [currentUser]);
 
-  const isAdminOrManager = userRoles.includes('ADMIN') || userRoles.includes('GERENTE');
+  const hasCompanyWideRole = userRoles.some((r) =>
+    ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'FACTURACION', 'CONTABILIDAD', 'LOGISTICA', 'BODEGA', 'SUPERVISOR', 'INVENTARIO', 'AUDITOR'].includes(r),
+  );
   const isAdvisor = userRoles.includes('COMERCIAL') || userRoles.includes('VENDEDOR');
 
-  // Si es asesor, iniciamos filtrando por su cartera personal para inmediatez visual
+  // Si es asesor comercial puro, iniciamos filtrando por su cartera personal para inmediatez visual
   const [filterScope, setFilterScope] = useState<'MY_CLIENTS' | 'ALL'>(() => {
-    return isAdvisor && !isAdminOrManager ? 'MY_CLIENTS' : 'ALL';
+    return isAdvisor && !hasCompanyWideRole ? 'MY_CLIENTS' : 'ALL';
   });
 
   // Control del formulario de creación/edición

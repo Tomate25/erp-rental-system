@@ -21,7 +21,15 @@ export class HorometrosController {
   constructor(private readonly horometrosService: HorometrosService) {}
 
   @Post()
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'OPERACIONES',
+    'MANTENIMIENTO',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
+  )
   async create(
     @Body() createDto: CreateLecturaHorometroDto,
     @GetUser('nombre') nombreUsuario: string,
@@ -42,7 +50,16 @@ export class HorometrosController {
   }
 
   @Get()
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'COMERCIAL')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'OPERACIONES',
+    'MANTENIMIENTO',
+    'COMERCIAL',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
+  )
   async findAll(
     @GetUser('empresaId') empresaId: string,
     @Query('equipoId') equipoId?: string,
@@ -55,7 +72,16 @@ export class HorometrosController {
   }
 
   @Get(':id')
-  @Roles('ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'COMERCIAL')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'OPERACIONES',
+    'MANTENIMIENTO',
+    'COMERCIAL',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
+  )
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,

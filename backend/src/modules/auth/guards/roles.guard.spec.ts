@@ -247,4 +247,36 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
       ),
     ).toThrow(ForbiddenException);
   });
+
+  it('permite a un usuario con permiso personalizado de billing gestionar liquidaciones y sobretiempo de retornos', () => {
+    const userBilling = {
+      roles: ['FACTURACION'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: {
+        billing: 'ESCRITURA',
+      },
+    };
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD'],
+          user: userBilling,
+          method: 'GET',
+          originalUrl: '/api/v1/operations/retornos/liquidaciones',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD'],
+          user: userBilling,
+          method: 'POST',
+          originalUrl: '/api/v1/operations/retornos/abc-123/sobretiempo/facturar',
+        }),
+      ),
+    ).toBe(true);
+  });
 });

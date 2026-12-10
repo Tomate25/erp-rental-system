@@ -1290,11 +1290,66 @@ export class ContractsService {
     });
   }
 
+  private isRestrictedComercialScope(user?: {
+    id?: string;
+    roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
+    permisosModulosPersonalizados?: boolean;
+    permisosModulos?: Record<string, string> | null;
+  }): boolean {
+    const roles = (user?.roles || [])
+      .map((r) =>
+        typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '',
+      )
+      .map((r) => r.trim().toUpperCase())
+      .filter(Boolean);
+
+    const companyWideRoles = new Set([
+      'ADMIN',
+      'GERENTE',
+      'OPERACIONES',
+      'MANTENIMIENTO',
+      'FACTURACION',
+      'CONTABILIDAD',
+      'LOGISTICA',
+      'BODEGA',
+      'SUPERVISOR',
+      'INVENTARIO',
+      'AUDITOR',
+    ]);
+
+    if (roles.some((r) => companyWideRoles.has(r))) {
+      return false;
+    }
+
+    if (user?.permisosModulosPersonalizados && user.permisosModulos) {
+      const companyWideModules = [
+        'operations',
+        'billing',
+        'maintenance',
+        'accounting',
+        'cxc',
+        'reports',
+        'audit',
+      ];
+      const hasCompanyWideModule = companyWideModules.some((mod) => {
+        const level = String(user.permisosModulos?.[mod] || '').toUpperCase();
+        return level === 'LECTURA' || level === 'ESCRITURA';
+      });
+      if (hasCompanyWideModule) {
+        return false;
+      }
+    }
+
+    return roles.includes('COMERCIAL') || roles.includes('VENDEDOR');
+  }
+
   async findAll(
     empresaId: string,
     user?: {
       id: string;
       roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
     },
     all?: boolean,
   ) {
@@ -1302,15 +1357,9 @@ export class ContractsService {
       sucursal: { empresaId },
     };
 
-    const roles = (user?.roles || []).map((r) =>
-      typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '',
-    );
-    const isComercialOnly =
-      roles.includes('COMERCIAL') &&
-      !roles.includes('ADMIN') &&
-      !roles.includes('GERENTE');
+    const isComercialOnly = this.isRestrictedComercialScope(user);
 
-    if (isComercialOnly && user?.id) {
+    if (all !== true && isComercialOnly && user?.id) {
       whereClause.AND = [
         {
           OR: [
@@ -1361,6 +1410,8 @@ export class ContractsService {
     user?: {
       id: string;
       roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
     },
   ) {
     const contrato = await this.prisma.contrato.findFirst({
@@ -1412,13 +1463,7 @@ export class ContractsService {
     }
 
     if (user?.id) {
-      const roles = (user.roles || []).map((r) =>
-        typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '',
-      );
-      const isComercialOnly =
-        roles.includes('COMERCIAL') &&
-        !roles.includes('ADMIN') &&
-        !roles.includes('GERENTE');
+      const isComercialOnly = this.isRestrictedComercialScope(user);
 
       if (isComercialOnly) {
         const isOwner =

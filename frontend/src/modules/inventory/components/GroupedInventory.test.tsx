@@ -596,4 +596,62 @@ describe('7. Exportación de Inventario Completo a Excel (.xlsx con tablas y fil
     );
     expect(html).toContain('Exportar Excel');
   });
+
+  it('buildGroupedDataFromEquipments agrupa nombres con punto final y toma la tarifa válida aunque una unidad esté en 0', () => {
+    const eqs: Equipment[] = [
+      {
+        id: 'eq-161',
+        empresaId: 'emp-1',
+        codigo: '02-161',
+        modelo: 'L76005',
+        descripcion: 'CORTADORA HUSQVARNA',
+        numeroSerie: '967796501',
+        estado: 'DISPONIBLE',
+        tipoControl: 'SERIALIZADO',
+        cantidadTotal: 1,
+        cantidadDisponible: 1,
+        horometro: 0,
+        precioRentaDia: 0,
+        categoriaId: 'cat-1',
+        marcaId: 'm-1',
+        sucursalId: 's-1',
+        categoria: { id: 'cat-1', nombre: 'CONCRETO Y ENCOFRADO' },
+        marca: { id: 'm-1', nombre: 'HUSQVARNA' },
+        createdAt: '2026-12-09T06:39:14Z',
+        updatedAt: '2026-12-09T06:39:14Z',
+      },
+      {
+        id: 'eq-124',
+        empresaId: 'emp-1',
+        codigo: '02-124',
+        modelo: 'FS-400-LV',
+        descripcion: 'CORTADORA HUSQVARNA.',
+        numeroSerie: '2024361000538',
+        estado: 'DISPONIBLE',
+        tipoControl: 'SERIALIZADO',
+        cantidadTotal: 1,
+        cantidadDisponible: 1,
+        horometro: 0,
+        precioRentaDia: 916,
+        precioDiaB: 778.6,
+        precioDiaC: 687,
+        precioRentaHora: 114.5,
+        categoriaId: 'cat-1',
+        marcaId: 'm-1',
+        sucursalId: 's-1',
+        categoria: { id: 'cat-1', nombre: 'CONCRETO Y ENCOFRADO' },
+        marca: { id: 'm-1', nombre: 'HUSQVARNA' },
+        createdAt: '2026-10-10T00:00:00Z',
+        updatedAt: '2026-10-10T00:00:00Z',
+      },
+    ];
+
+    const grouped = buildGroupedDataFromEquipments(eqs);
+    expect(grouped.products).toHaveLength(1);
+    expect(grouped.products[0].total).toBe(2);
+    expect(grouped.products[0].precioDiaA).toBe(916);
+    expect(grouped.products[0].precioDiaB).toBe(778.6);
+    expect(grouped.products[0].precioDiaC).toBe(687);
+    expect(grouped.products[0].equipoIds).toEqual(['eq-161', 'eq-124']);
+  });
 });

@@ -25,6 +25,145 @@ import { resolveOrigenEquipo } from '../utils/origen-equipo';
 export class InventoryService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private normalizeEquipmentGroupName(value?: string | null): string {
+    return String(value || '')
+      .trim()
+      .replace(/[.\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toUpperCase();
+  }
+
+  private async resolveInheritedPricing(
+    tx: Prisma.TransactionClient,
+    params: {
+      empresaId: string;
+      categoriaId: string;
+      productoId?: string;
+      descripcion?: string;
+      modelo?: string;
+      precioRentaDia?: number;
+      precioDiaB?: number;
+      precioDiaC?: number;
+      precioRentaHora?: number;
+      precioHoraB?: number;
+      precioHoraC?: number;
+    },
+  ) {
+    const rawDia = Number(params.precioRentaDia || 0);
+    const rawHora = Number(params.precioRentaHora || 0);
+
+    // Si ya se proporcionó una tarifa válida, respetar los valores explícitos
+    if (rawDia > 0 || rawHora > 0) {
+      return {
+        precioRentaDia: params.precioRentaDia ?? 0,
+        precioDiaB: params.precioDiaB,
+        precioDiaC: params.precioDiaC,
+        precioRentaHora: params.precioRentaHora,
+        precioHoraB: params.precioHoraB,
+        precioHoraC: params.precioHoraC,
+      };
+    }
+
+    type TariffSource = {
+      precioRentaDia?: Prisma.Decimal | number | null;
+      precioDiaB?: Prisma.Decimal | number | null;
+      precioDiaC?: Prisma.Decimal | number | null;
+      precioRentaHora?: Prisma.Decimal | number | null;
+      precioHoraB?: Prisma.Decimal | number | null;
+      precioHoraC?: Prisma.Decimal | number | null;
+    };
+
+    let source: TariffSource | null = null;
+
+    // 1. Prioridad: producto comercial vinculado
+    if (params.productoId && tx.producto?.findFirst) {
+      const prod = await tx.producto.findFirst({
+        where: { id: params.productoId, empresaId: params.empresaId },
+        select: {
+          precioRentaDia: true,
+          precioDiaB: true,
+          precioDiaC: true,
+          precioRentaHora: true,
+          precioHoraB: true,
+          precioHoraC: true,
+        },
+      });
+      if (
+        prod &&
+        (Number(prod.precioRentaDia || 0) > 0 ||
+          Number(prod.precioRentaHora || 0) > 0)
+      ) {
+        source = prod;
+      }
+    }
+
+    // 2. Unidades hermanas del mismo producto o misma categoría + descripción normalizada
+    if (!source && tx.equipo?.findMany) {
+      const targetKey = this.normalizeEquipmentGroupName(
+        params.descripcion || params.modelo,
+      );
+      if (params.productoId || targetKey) {
+        const candidates = await tx.equipo.findMany({
+          where: {
+            empresaId: params.empresaId,
+            ...(params.productoId
+              ? { productoId: params.productoId }
+              : { categoriaId: params.categoriaId }),
+            OR: [
+              { precioRentaDia: { gt: 0 } },
+              { precioRentaHora: { gt: 0 } },
+            ],
+          },
+          select: {
+            descripcion: true,
+            modelo: true,
+            precioRentaDia: true,
+            precioDiaB: true,
+            precioDiaC: true,
+            precioRentaHora: true,
+            precioHoraB: true,
+            precioHoraC: true,
+          },
+          orderBy: { updatedAt: 'desc' },
+        });
+
+        if (Array.isArray(candidates) && candidates.length > 0) {
+          source = params.productoId
+            ? candidates[0]
+            : candidates.find(
+                (c) =>
+                  this.normalizeEquipmentGroupName(c.descripcion || c.modelo) ===
+                  targetKey,
+              ) || null;
+        }
+      }
+    }
+
+    if (!source) {
+      return {
+        precioRentaDia: params.precioRentaDia ?? 0,
+        precioDiaB: params.precioDiaB,
+        precioDiaC: params.precioDiaC,
+        precioRentaHora: params.precioRentaHora,
+        precioHoraB: params.precioHoraB,
+        precioHoraC: params.precioHoraC,
+      };
+    }
+
+    const toOptNum = (v?: Prisma.Decimal | number | null) =>
+      v !== undefined && v !== null ? Number(v) : undefined;
+
+    return {
+      precioRentaDia: Number(source.precioRentaDia ?? params.precioRentaDia ?? 0),
+      precioDiaB: params.precioDiaB ?? toOptNum(source.precioDiaB),
+      precioDiaC: params.precioDiaC ?? toOptNum(source.precioDiaC),
+      precioRentaHora:
+        params.precioRentaHora ?? toOptNum(source.precioRentaHora),
+      precioHoraB: params.precioHoraB ?? toOptNum(source.precioHoraB),
+      precioHoraC: params.precioHoraC ?? toOptNum(source.precioHoraC),
+    };
+  }
+
   async create(
     createEquipmentDto: CreateEquipmentDto,
     empresaId: string,
@@ -94,32 +233,46 @@ export class InventoryService {
     const origen = resolveOrigenEquipo(createEquipmentDto);
 
     return this.prisma.$transaction(async (tx) => {
+      const resolvedPricing = await this.resolveInheritedPricing(tx, {
+        empresaId,
+        categoriaId,
+        productoId: createEquipmentDto.productoId,
+        descripcion: createEquipmentDto.descripcion,
+        modelo: createEquipmentDto.modelo,
+        precioRentaDia: createEquipmentDto.precioRentaDia,
+        precioDiaB: createEquipmentDto.precioDiaB,
+        precioDiaC: createEquipmentDto.precioDiaC,
+        precioRentaHora: createEquipmentDto.precioRentaHora,
+        precioHoraB: createEquipmentDto.precioHoraB,
+        precioHoraC: createEquipmentDto.precioHoraC,
+      });
+
       const equipo = await tx.equipo.create({
         data: {
           codigo: codigo || null,
           modelo: createEquipmentDto.modelo,
           numeroSerie: numeroSerie ? numeroSerie.trim() : null,
-          precioRentaDia: createEquipmentDto.precioRentaDia,
+          precioRentaDia: resolvedPricing.precioRentaDia,
           precioDiaB:
-            createEquipmentDto.precioDiaB !== undefined
-              ? createEquipmentDto.precioDiaB
-              : (createEquipmentDto.precioRentaDia ? Math.round(Number(createEquipmentDto.precioRentaDia) * 0.85 * 100) / 100 : null),
+            resolvedPricing.precioDiaB !== undefined
+              ? resolvedPricing.precioDiaB
+              : (resolvedPricing.precioRentaDia ? Math.round(Number(resolvedPricing.precioRentaDia) * 0.85 * 100) / 100 : null),
           precioDiaC:
-            createEquipmentDto.precioDiaC !== undefined
-              ? createEquipmentDto.precioDiaC
-              : (createEquipmentDto.precioRentaDia ? Math.round(Number(createEquipmentDto.precioRentaDia) * 0.75 * 100) / 100 : null),
+            resolvedPricing.precioDiaC !== undefined
+              ? resolvedPricing.precioDiaC
+              : (resolvedPricing.precioRentaDia ? Math.round(Number(resolvedPricing.precioRentaDia) * 0.75 * 100) / 100 : null),
           precioRentaHora:
-            createEquipmentDto.precioRentaHora !== undefined
-              ? createEquipmentDto.precioRentaHora
+            resolvedPricing.precioRentaHora !== undefined
+              ? resolvedPricing.precioRentaHora
               : null,
           precioHoraB:
-            createEquipmentDto.precioHoraB !== undefined
-              ? createEquipmentDto.precioHoraB
-              : (createEquipmentDto.precioRentaHora ? Math.round(Number(createEquipmentDto.precioRentaHora) * 0.85 * 100) / 100 : null),
+            resolvedPricing.precioHoraB !== undefined
+              ? resolvedPricing.precioHoraB
+              : (resolvedPricing.precioRentaHora ? Math.round(Number(resolvedPricing.precioRentaHora) * 0.85 * 100) / 100 : null),
           precioHoraC:
-            createEquipmentDto.precioHoraC !== undefined
-              ? createEquipmentDto.precioHoraC
-              : (createEquipmentDto.precioRentaHora ? Math.round(Number(createEquipmentDto.precioRentaHora) * 0.75 * 100) / 100 : null),
+            resolvedPricing.precioHoraC !== undefined
+              ? resolvedPricing.precioHoraC
+              : (resolvedPricing.precioRentaHora ? Math.round(Number(resolvedPricing.precioRentaHora) * 0.75 * 100) / 100 : null),
           minimoHoras:
             createEquipmentDto.minimoHoras !== undefined
               ? createEquipmentDto.minimoHoras

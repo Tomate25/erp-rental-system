@@ -74,12 +74,18 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
         ? 'POR_CANTIDAD'
         : 'SERIALIZADO';
 
+    const normalizedDesc = (eq.descripcion || eq.modelo || '')
+      .trim()
+      .replace(/[.\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toUpperCase();
     const groupKey =
       eq.productoId ||
       eq.producto?.id ||
-      `${eq.categoria?.nombre || 'General'}-${(eq.descripcion || eq.modelo).trim().toUpperCase()}`;
+      `${(eq.categoria?.nombre || 'General').trim()}-${normalizedDesc}`;
 
-    const nombre = eq.producto?.nombre || eq.descripcion || eq.modelo || 'Equipo sin nombre';
+    const rawNombre = eq.producto?.nombre || eq.descripcion || eq.modelo || 'Equipo sin nombre';
+    const nombre = rawNombre.trim().replace(/[.\s]+$/g, '') || rawNombre;
     const familia = eq.categoria?.nombre || (isAmarilla ? 'Maquinaria Amarilla' : 'Equipo General');
     const marca = eq.marca?.nombre || 'N/D';
 
@@ -243,7 +249,12 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
 
     const { ocupacionTotalPorcentaje, rentadoPorcentaje } = calculateOccupancy(groupCounts);
 
-    const firstEq = grp.equipos[0];
+    const firstEq =
+      grp.equipos.find(
+        (e) =>
+          Number(e.precioRentaDia ?? e.producto?.precioRentaDia ?? 0) > 0 ||
+          Number(e.precioRentaHora ?? e.producto?.precioRentaHora ?? 0) > 0,
+      ) || grp.equipos[0];
     const precioDiaA = Number(firstEq?.precioRentaDia ?? firstEq?.producto?.precioRentaDia ?? 0);
     const precioDiaB = firstEq?.precioDiaB !== undefined && firstEq?.precioDiaB !== null ? Number(firstEq.precioDiaB) : (firstEq?.producto?.precioDiaB !== undefined && firstEq?.producto?.precioDiaB !== null ? Number(firstEq.producto.precioDiaB) : null);
     const precioDiaC = firstEq?.precioDiaC !== undefined && firstEq?.precioDiaC !== null ? Number(firstEq.precioDiaC) : (firstEq?.producto?.precioDiaC !== undefined && firstEq?.producto?.precioDiaC !== null ? Number(firstEq.producto.precioDiaC) : null);

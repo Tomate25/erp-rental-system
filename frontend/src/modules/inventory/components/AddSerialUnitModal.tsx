@@ -22,7 +22,11 @@ export interface AddSerialUnitPayload {
   sucursalId: string;
   estado: 'DISPONIBLE' | 'EN_REPARACION' | 'RESERVADO';
   precioRentaDia: number;
+  precioDiaB?: number;
+  precioDiaC?: number;
   precioRentaHora?: number;
+  precioHoraB?: number;
+  precioHoraC?: number;
   origen: OrigenEquipoWrite;
 }
 
@@ -51,8 +55,10 @@ export const AddSerialUnitModal: React.FC<AddSerialUnitModalProps> = ({
   const [modelo, setModelo] = useState(product.nombre);
   const [estado, setEstado] = useState<'DISPONIBLE' | 'EN_REPARACION' | 'RESERVADO'>('DISPONIBLE');
   const [sucursalId, setSucursalId] = useState(sucursales[0]?.id || '');
-  const [precioDia, setPrecioDia] = useState<number>(100);
-  const [precioHora, setPrecioHora] = useState<number | undefined>(undefined);
+  const [precioDia, setPrecioDia] = useState<number>(product.precioDiaA ?? 0);
+  const [precioHora, setPrecioHora] = useState<number | undefined>(
+    product.precioHoraA !== null && product.precioHoraA !== undefined ? product.precioHoraA : undefined,
+  );
   const [origen, setOrigen] = useState<OrigenEquipoFormState>(emptyOrigenEquipoForm);
   const [origenErrors, setOrigenErrors] = useState(validateOrigenEquipoForm(emptyOrigenEquipoForm()));
 
@@ -61,7 +67,7 @@ export const AddSerialUnitModal: React.FC<AddSerialUnitModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Inicializar sugerencias al abrir modal
+  // Inicializar sugerencias al abrir modal (heredando tarifas oficiales del grupo)
   useEffect(() => {
     if (isOpen) {
       const suggested = suggestNextEquipmentCode(existingCodes, '01');
@@ -69,6 +75,10 @@ export const AddSerialUnitModal: React.FC<AddSerialUnitModalProps> = ({
       setNumeroSerie('');
       setModelo(product.nombre);
       setEstado('DISPONIBLE');
+      setPrecioDia(product.precioDiaA ?? 0);
+      setPrecioHora(
+        product.precioHoraA !== null && product.precioHoraA !== undefined ? product.precioHoraA : undefined,
+      );
       setSerialError(null);
       setCodeError(null);
       setSubmitError(null);
@@ -128,6 +138,13 @@ export const AddSerialUnitModal: React.FC<AddSerialUnitModalProps> = ({
     setIsSubmitting(true);
     setSubmitError(null);
     try {
+      const sameDiaBase = Number(precioDia) === Number(product.precioDiaA ?? 0);
+      const sameHoraBase =
+        precioHora !== undefined &&
+        product.precioHoraA !== null &&
+        product.precioHoraA !== undefined &&
+        Number(precioHora) === Number(product.precioHoraA);
+
       await onSubmit({
         productoId: product.productoId,
         codigo: codigo.trim(),
@@ -136,7 +153,16 @@ export const AddSerialUnitModal: React.FC<AddSerialUnitModalProps> = ({
         sucursalId,
         estado,
         precioRentaDia: Number(precioDia),
-        precioRentaHora: product.tarifa === 'HORA' ? Number(precioHora || 50) : undefined,
+        precioDiaB: sameDiaBase && product.precioDiaB != null ? Number(product.precioDiaB) : undefined,
+        precioDiaC: sameDiaBase && product.precioDiaC != null ? Number(product.precioDiaC) : undefined,
+        precioRentaHora:
+          precioHora !== undefined && Number(precioHora) > 0
+            ? Number(precioHora)
+            : product.precioHoraA != null && Number(product.precioHoraA) > 0
+              ? Number(product.precioHoraA)
+              : undefined,
+        precioHoraB: sameHoraBase && product.precioHoraB != null ? Number(product.precioHoraB) : undefined,
+        precioHoraC: sameHoraBase && product.precioHoraC != null ? Number(product.precioHoraC) : undefined,
         origen: toOrigenEquipoWrite(origen),
       });
       onClose();
@@ -299,13 +325,13 @@ export const AddSerialUnitModal: React.FC<AddSerialUnitModalProps> = ({
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Tarifa ({product.tarifa === 'HORA' ? 'USD/hora' : 'USD/día'})
+                Tarifa ({product.tarifa === 'HORA' ? 'C$/hora' : 'C$/día'})
               </label>
               <input
                 type="number"
                 min="0"
                 step="0.01"
-                value={product.tarifa === 'HORA' ? (precioHora || 50) : precioDia}
+                value={product.tarifa === 'HORA' ? (precioHora ?? 0) : precioDia}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value) || 0;
                   if (product.tarifa === 'HORA') setPrecioHora(val);

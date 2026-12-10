@@ -429,15 +429,31 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
   // ACCIONES: AGREGAR UNIDAD SERIALIZADA DENTRO DEL GRUPO
   // ==============================================================
   const handleAddSerialUnitSubmit = async (payload: AddSerialUnitPayload) => {
+    const matchedCategory = selectedProductForSerial
+      ? categories.find(
+          (c) => c.nombre.trim().toUpperCase() === selectedProductForSerial.familia.trim().toUpperCase(),
+        )
+      : undefined;
+    const matchedBrand = selectedProductForSerial
+      ? brands.find(
+          (b) => b.nombre.trim().toUpperCase() === selectedProductForSerial.marca.trim().toUpperCase(),
+        )
+      : undefined;
+
     await createEquipment({
         codigo: payload.codigo,
         modelo: payload.modelo || selectedProductForSerial?.nombre || '',
+        descripcion: selectedProductForSerial?.nombre || payload.modelo || undefined,
         numeroSerie: payload.numeroSerie || undefined,
-        categoriaId: payload.categoriaId || categories[0]?.id || 'cat-gen',
-        marcaId: payload.marcaId || brands[0]?.id || 'marca-gen',
+        categoriaId: payload.categoriaId || matchedCategory?.id || categories[0]?.id || 'cat-gen',
+        marcaId: payload.marcaId || matchedBrand?.id || brands[0]?.id || 'marca-gen',
         sucursalId: payload.sucursalId || sucursales[0]?.id || 'suc-1',
         precioRentaDia: payload.precioRentaDia,
+        precioDiaB: payload.precioDiaB,
+        precioDiaC: payload.precioDiaC,
         precioRentaHora: payload.precioRentaHora,
+        precioHoraB: payload.precioHoraB,
+        precioHoraC: payload.precioHoraC,
         cantidadTotal: 1,
         cantidadDisponible: payload.estado === 'DISPONIBLE' ? 1 : 0,
         horometro: 0,

@@ -17,9 +17,69 @@ const crypto = require('crypto');
 const { Pool } = require('pg');
 const XLSX = require('xlsx');
 
+const DEFAULT_EXCEL_CANDIDATES = [
+  path.resolve('C:/Users/abdia/Downloads/INVENTARIO NOV 2026 (1).xls'),
+  path.resolve('C:/Users/abdia/Downloads/INVENTARIO NOV 2026.xls'),
+];
 const EXCEL_PATH =
   process.argv[2] ||
-  path.resolve('C:/Users/abdia/Downloads/INVENTARIO NOV 2026.xls');
+  DEFAULT_EXCEL_CANDIDATES.find((p) => fs.existsSync(p)) ||
+  DEFAULT_EXCEL_CANDIDATES[0];
+
+const PRICE_LIST_PATH =
+  process.env.PRICE_LIST_PATH ||
+  path.resolve('C:/Users/abdia/Downloads/hola.xlsx');
+
+function loadReferencePrices(priceListPath) {
+  const byCode = new Map();
+  if (!priceListPath || !fs.existsSync(priceListPath)) return byCode;
+  try {
+    const wb = XLSX.readFile(priceListPath);
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {
+      header: 1,
+      defval: '',
+    });
+    for (let i = 1; i < rows.length; i++) {
+      const code = cleanText(rows[i][0]);
+      const price = Number(rows[i][2]);
+      if (code && Number.isFinite(price) && price > 0 && price < 15000) {
+        byCode.set(code, price);
+      }
+    }
+  } catch {
+    // Si no se puede leer la lista de precios auxiliar, continuar solo con herencia de BD
+  }
+  return byCode;
+}
+
+function normalizeDescForPricing(val) {
+  return cleanText(val)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\bMESCLADORA\b/g, 'MEZCLADORA')
+    .replace(/\bALUMUNIO\b/g, 'ALUMINIO');
+}
+
+function buildTieredRates(precioDia) {
+  const diaA = Number(precioDia || 0);
+  if (diaA <= 0) {
+    return {
+      diaA: 0,
+      diaB: null,
+      diaC: null,
+      horaA: null,
+      horaB: null,
+      horaC: null,
+    };
+  }
+  const diaB = Math.round(diaA * 0.85 * 100) / 100;
+  const diaC = Math.round(diaA * 0.75 * 100) / 100;
+  const horaA = Math.round((diaA / 8) * 10000) / 10000;
+  const horaB = Math.round(horaA * 0.85 * 100) / 100;
+  const horaC = Math.round(horaA * 0.75 * 100) / 100;
+  return { diaA, diaB, diaC, horaA, horaB, horaC };
+}
 
 const TARGET_EMPRESA_ID =
   process.env.TARGET_EMPRESA_ID || 'fedb4b05-e281-4956-9367-5a0530976e60';
@@ -198,6 +258,25 @@ async function main() {
       marcaMap.set(m.nombre.toUpperCase().trim(), m.id);
     }
 
+    // Tarifas de referencia (hola.xlsx + hermanos con precio > 0 en BD)
+    const refPricesByCode = loadReferencePrices(PRICE_LIST_PATH);
+    const pricedSiblingsRes = await client.query(
+      `SELECT categoria_id, descripcion, modelo, precio_renta_dia
+       FROM equipos
+       WHERE empresa_id = $1 AND precio_renta_dia > 0`,
+      [TARGET_EMPRESA_ID],
+    );
+    const siblingByCatDesc = new Map();
+    const siblingByCatModel = new Map();
+    for (const s of pricedSiblingsRes.rows) {
+      const nDesc = normalizeDescForPricing(s.descripcion || s.modelo);
+      if (nDesc) siblingByCatDesc.set(`${s.categoria_id}::${nDesc}`, Number(s.precio_renta_dia));
+      const nMod = normalizeDescForPricing(s.modelo);
+      if (nMod && nMod.length >= 4 && !['S/M', 'N/D', 'STANDAR', 'NUEVO'].includes(nMod)) {
+        siblingByCatModel.set(`${s.categoria_id}::${nMod}`, Number(s.precio_renta_dia));
+      }
+    }
+
     await client.query('BEGIN');
 
     // Garantizar categorías para todos los prefijos 01..08
@@ -311,12 +390,22 @@ async function main() {
         const tipoControl =
           r.cantidad > 1 || !numeroSerie ? 'POR_CANTIDAD' : 'SERIALIZADO';
         const modalidadRenta = isLineaAmarilla ? 'SOLO_HORA' : 'SOLO_DIA';
+        const nDesc = normalizeDescForPricing(r.descripcion || r.modelo);
+        const nMod = normalizeDescForPricing(r.modelo);
+        const inheritedDia =
+          refPricesByCode.get(r.codigo) ||
+          siblingByCatDesc.get(`${categoriaId}::${nDesc}`) ||
+          siblingByCatModel.get(`${categoriaId}::${nMod}`) ||
+          0;
+        const rates = buildTieredRates(inheritedDia);
 
         await client.query(
           `INSERT INTO equipos (
              id, empresa_id, sucursal_id, categoria_id, marca_id,
              codigo, modelo, numero_serie, descripcion,
-             precio_renta_dia, precio_renta_hora, modalidad_renta,
+             precio_renta_dia, precio_dia_b, precio_dia_c,
+             precio_renta_hora, precio_hora_b, precio_hora_c,
+             modalidad_renta,
              tipo_control, estado, cantidad_total, cantidad_disponible,
              horometro, horometro_ultimo_servicio, intervalo_servicio_horas,
              origen_equipo, disponible_para_renta,
@@ -324,8 +413,10 @@ async function main() {
            ) VALUES (
              $1, $2, $3, $4, $5,
              $6, $7, $8, $9,
-             0, NULL, $10,
-             $11, 'DISPONIBLE', $12, $12,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16,
+             $17, 'DISPONIBLE', $18, $18,
              0.0, 0.0, 250.0,
              'PROPIO', true,
              NOW(), NOW()
@@ -340,6 +431,12 @@ async function main() {
             r.modelo || 'S/M',
             numeroSerie,
             r.descripcion,
+            rates.diaA,
+            rates.diaB,
+            rates.diaC,
+            rates.horaA,
+            rates.horaB,
+            rates.horaC,
             modalidadRenta,
             tipoControl,
             r.cantidad,

@@ -2061,80 +2061,99 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                         )}
                       </td>
                       <td className="p-2.5 align-top">
-                        <div className="relative flex items-center h-9">
-                          <input 
-                            type="number" 
-                            step="any"
-                            readOnly={!isFormEditable || !!item.equipoId}
-                            value={item.precioUnitario === 0 || (item.precioUnitario as any) === '0' ? '' : item.precioUnitario ?? ''}
-                            onChange={(e) => updateItem(index, 'precioUnitario', e.target.value)}
-                            placeholder="0.00"
-                            className={`w-full h-full px-2.5 py-1.5 border rounded-xl text-xs text-right font-mono font-extrabold outline-none transition-all ${
-                              item.equipoId 
-                                ? 'bg-[#F4F6F9] border-[#E5E8EE] text-[#1B1D22] cursor-not-allowed pr-6' 
-                                : 'bg-[#F8FAFC] border-[#E5E8EE] text-[#1B1D22] focus:bg-white focus:border-[#1A73E8]'
-                            }`}
-                          />
-                          {item.equipoId && (
-                            <Lock className="w-3 h-3 text-[#747780] absolute right-2 pointer-events-none" />
-                          )}
-                        </div>
-                        <div className="flex items-center justify-between gap-1 mt-1.5 text-[9px]">
-                          <div className="flex items-center gap-1">
-                            {/* Símbolo de Precio: A, B o C */}
-                            {item.nivelPrecio === 'PRECIO_C' ? (
-                              <span 
-                                className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 border border-amber-300"
-                                title="Precio C (Especial - requiere autorización)"
-                              >
-                                C
-                              </span>
-                            ) : item.nivelPrecio === 'PRECIO_B' ? (
-                              <span 
-                                className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                title="Precio B"
-                              >
-                                B
-                              </span>
-                            ) : (
-                              <span 
-                                className="px-1.5 py-0.5 rounded text-[9px] font-black bg-blue-100 text-blue-800 border border-blue-300"
-                                title="Precio A"
-                              >
-                                A
-                              </span>
-                            )}
+                        {(() => {
+                          const hasCatalogTariff =
+                            !item.equipoId ||
+                            Number(item.equipo?.precioRentaDia || 0) > 0 ||
+                            Number(item.equipo?.precioRentaHora || 0) > 0;
+                          const isTariffLocked = Boolean(item.equipoId) && hasCatalogTariff;
 
-                            {/* Control para activar o remover Precio C */}
-                            {item.equipoId && (
-                              item.nivelPrecio === 'PRECIO_C' ? (
-                                <button
-                                  type="button"
-                                  disabled={!isFormEditable}
-                                  onClick={() => removeSpecialTierC(index)}
-                                  title="Volver a tarifa automática"
-                                  className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  Quitar C
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={!isFormEditable}
-                                  onClick={() => changeItemNivelPrecio(index, 'PRECIO_C')}
-                                  title="Seleccionar Precio C (requiere autorización)"
-                                  className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-700 hover:bg-amber-100 hover:text-amber-800 border border-slate-200 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  Precio C
-                                </button>
-                              )
-                            )}
-                          </div>
+                          return (
+                            <>
+                              <div className="relative flex items-center h-9">
+                                <input 
+                                  type="number" 
+                                  step="any"
+                                  readOnly={!isFormEditable || isTariffLocked}
+                                  value={item.precioUnitario === 0 || (item.precioUnitario as any) === '0' ? '' : item.precioUnitario ?? ''}
+                                  onChange={(e) => updateItem(index, 'precioUnitario', e.target.value)}
+                                  placeholder="0.00"
+                                  className={`w-full h-full px-2.5 py-1.5 border rounded-xl text-xs text-right font-mono font-extrabold outline-none transition-all ${
+                                    isTariffLocked
+                                      ? 'bg-[#F4F6F9] border-[#E5E8EE] text-[#1B1D22] cursor-not-allowed pr-6'
+                                      : !hasCatalogTariff
+                                        ? 'bg-amber-50/70 border-amber-300 text-[#1B1D22] focus:bg-white focus:border-amber-500'
+                                        : 'bg-[#F8FAFC] border-[#E5E8EE] text-[#1B1D22] focus:bg-white focus:border-[#1A73E8]'
+                                  }`}
+                                />
+                                {isTariffLocked && (
+                                  <Lock className="w-3 h-3 text-[#747780] absolute right-2 pointer-events-none" />
+                                )}
+                              </div>
+                              {!hasCatalogTariff && (
+                                <div className="mt-1 text-[9px] font-bold text-amber-700 leading-tight">
+                                  Sin tarifa en catálogo (editable)
+                                </div>
+                              )}
+                              <div className="flex items-center justify-between gap-1 mt-1.5 text-[9px]">
+                                <div className="flex items-center gap-1">
+                                  {/* Símbolo de Precio: A, B o C */}
+                                  {item.nivelPrecio === 'PRECIO_C' ? (
+                                    <span 
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 border border-amber-300"
+                                      title="Precio C (Especial - requiere autorización)"
+                                    >
+                                      C
+                                    </span>
+                                  ) : item.nivelPrecio === 'PRECIO_B' ? (
+                                    <span 
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                      title="Precio B"
+                                    >
+                                      B
+                                    </span>
+                                  ) : (
+                                    <span 
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-black bg-blue-100 text-blue-800 border border-blue-300"
+                                      title="Precio A"
+                                    >
+                                      A
+                                    </span>
+                                  )}
 
-                          <span className="text-[#747780] font-bold font-mono">
-                            {(item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA') ? 'C$/hr' : 'C$/día'}
-                          </span>
-                        </div>
+                                  {/* Control para activar o remover Precio C */}
+                                  {isTariffLocked && (
+                                    item.nivelPrecio === 'PRECIO_C' ? (
+                                      <button
+                                        type="button"
+                                        disabled={!isFormEditable}
+                                        onClick={() => removeSpecialTierC(index)}
+                                        title="Volver a tarifa automática"
+                                        className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        Quitar C
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={!isFormEditable}
+                                        onClick={() => changeItemNivelPrecio(index, 'PRECIO_C')}
+                                        title="Seleccionar Precio C (requiere autorización)"
+                                        className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-700 hover:bg-amber-100 hover:text-amber-800 border border-slate-200 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        Precio C
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+
+                                <span className="text-[#747780] font-bold font-mono">
+                                  {(item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA') ? 'C$/hr' : 'C$/día'}
+                                </span>
+                              </div>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="p-2.5 align-top">
                         <div className="flex items-center gap-1 justify-end h-9">

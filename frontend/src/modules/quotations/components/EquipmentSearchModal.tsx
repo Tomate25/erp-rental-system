@@ -516,7 +516,11 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                     </div>
 
                     <div className="text-right shrink-0 flex flex-col items-end justify-center">
-                      {isYellow ? (
+                      {pDia <= 0 && pHora <= 0 ? (
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
+                          Sin tarifa en catálogo (C$ 0.00)
+                        </div>
+                      ) : isYellow ? (
                         <>
                           <div className="text-xs sm:text-sm font-black text-amber-900 font-mono">
                             {formatCurrency(pHora)} <span className="text-[10px] text-amber-700 font-medium">/ hr</span>
@@ -536,9 +540,6 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                             <span className="font-bold text-slate-700">A:</span> {formatCurrency(pDia)} · <span className="font-bold text-emerald-700">B:</span> {formatCurrency(Number(e.precioDiaB) || Math.round(pDia * 0.85))} · <span className="font-bold text-amber-700">C:</span> {formatCurrency(Number(e.precioDiaC) || Math.round(pDia * 0.75))}
                           </div>
                         </>
-                      )}
-                      {pDia <= 0 && pHora <= 0 && (
-                        <div className="text-xs text-slate-400 font-medium">Sin tarifa base</div>
                       )}
 
                       {/* Botones de Acción y Selector de Stock */}

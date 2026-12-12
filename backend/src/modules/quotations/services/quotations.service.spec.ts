@@ -913,6 +913,51 @@ describe('QuotationsService', () => {
       );
     });
 
+    it('permite tarifa manual en cotizaciones internas solo cuando el equipo de catálogo tiene tarifa 0', async () => {
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-sin-tarifa',
+        descripcion: 'Accesorio sin tarifa',
+        precioRentaDia: 0,
+        precioRentaHora: null,
+      });
+
+      await service.create(
+        {
+          clienteId: 'cliente-1',
+          items: [
+            {
+              equipoId: 'eq-sin-tarifa',
+              descripcion: 'Accesorio sin tarifa',
+              cantidad: 1,
+              dias: 2,
+              precioUnitario: 450,
+              subtotal: 900,
+            },
+          ],
+        },
+        'empresa-1',
+      );
+
+      expect(prisma.cotizacion.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 900,
+            iva: 135,
+            total: 1035,
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 450,
+                  subtotal: 900,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
     it('ignora subtotal, IVA y total manipulados al actualizar una cotización', async () => {
       const existing = {
         id: 'cot-1',

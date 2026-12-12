@@ -597,8 +597,16 @@ export class QuotationsService {
             `El equipo ${item.equipoId} no tiene una tarifa oficial para ${isHourly ? 'hora' : 'día'}.`,
           );
         }
+        const officialNum = Number(officialRate);
+        const resolvedUnitRate =
+          !isPublic &&
+          officialNum <= 0 &&
+          'precioUnitario' in item &&
+          Number(item.precioUnitario) > 0
+            ? Number(item.precioUnitario)
+            : officialNum;
         precioUnitario = assertNonNegative(
-          Number(officialRate),
+          resolvedUnitRate,
           'tarifa oficial del equipo',
         );
       } else if (item.productoId) {

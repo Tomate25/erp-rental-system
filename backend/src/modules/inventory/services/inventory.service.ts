@@ -27,10 +27,94 @@ export class InventoryService {
 
   private normalizeEquipmentGroupName(value?: string | null): string {
     return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
       .trim()
       .replace(/[.\s]+$/g, '')
       .replace(/\s+/g, ' ')
-      .toUpperCase();
+      .toUpperCase()
+      .replace(/\bMESCLADORA\b/g, 'MEZCLADORA')
+      .replace(/\bALUMUNIO\b/g, 'ALUMINIO');
+  }
+
+  private normalizeSpecificModel(value?: string | null): string | null {
+    const clean = this.normalizeEquipmentGroupName(value);
+    if (!clean || clean.length < 4) return null;
+    const genericModels = new Set([
+      'S/M',
+      'N/D',
+      'STANDAR',
+      'ESTANDAR',
+      'STANDARD',
+      'NUEVO',
+      'GALVANIZADO',
+      'PLEGABLE',
+      'ALUMINIO',
+      'DE CARGA',
+      'PLATO',
+      'RETRACTIL',
+      'CIRCULAR',
+    ]);
+    if (genericModels.has(clean)) return null;
+    if (/^\d+(\.\d+)?\s*(PIES|MTS|CM|LBS|KGS|"|X\d+)/.test(clean)) return null;
+    return clean;
+  }
+
+  private extractEquipmentPricingFamily(
+    normalizedDesc: string,
+  ): string | null {
+    if (!normalizedDesc) return null;
+    if (
+      normalizedDesc.includes('COMPRESOR') &&
+      !normalizedDesc.includes('PINTAR') &&
+      !normalizedDesc.includes('DISTRIBUIDOR')
+    ) {
+      return 'COMPRESOR_INDUSTRIAL';
+    }
+    if (
+      normalizedDesc.includes('VIBRADOR') &&
+      normalizedDesc.includes('COMBUSTION')
+    ) {
+      return 'VIBRADOR_COMBUSTION';
+    }
+    if (
+      normalizedDesc.includes('VIBRADOR') &&
+      normalizedDesc.includes('ELECTRICO')
+    ) {
+      return 'VIBRADOR_ELECTRICO';
+    }
+    if (
+      normalizedDesc.includes('MEZCLADORA') &&
+      /\b2\s*SACO/.test(normalizedDesc)
+    ) {
+      return 'MEZCLADORA_2_SACOS';
+    }
+    if (
+      normalizedDesc.includes('MEZCLADORA') &&
+      /\b1\s*SACO/.test(normalizedDesc)
+    ) {
+      return 'MEZCLADORA_1_SACO';
+    }
+    if (normalizedDesc.includes('ROTOMARTILLO')) {
+      return 'ROTOMARTILLO';
+    }
+    if (
+      normalizedDesc.includes('SACA NUCLEO') ||
+      normalizedDesc.includes('SACANUCLEO')
+    ) {
+      return 'SACA_NUCLEO';
+    }
+    if (
+      normalizedDesc.includes('RODO') &&
+      normalizedDesc.includes('EMPUJE') &&
+      normalizedDesc.includes('3/4')
+    ) {
+      return 'RODO_EMPUJE_3_4';
+    }
+    if (normalizedDesc.includes('BATEA') && normalizedDesc.includes('CONCRETO')) {
+      return 'BATEA_CONCRETO';
+    }
+    return null;
   }
 
   private async resolveInheritedPricing(
@@ -54,11 +138,17 @@ export class InventoryService {
 
     // Si ya se proporcionó una tarifa válida, respetar los valores explícitos
     if (rawDia > 0 || rawHora > 0) {
+      const derivedHora =
+        params.precioRentaHora !== undefined
+          ? params.precioRentaHora
+          : rawDia > 0
+            ? Math.round((rawDia / 8) * 10000) / 10000
+            : undefined;
       return {
         precioRentaDia: params.precioRentaDia ?? 0,
         precioDiaB: params.precioDiaB,
         precioDiaC: params.precioDiaC,
-        precioRentaHora: params.precioRentaHora,
+        precioRentaHora: derivedHora,
         precioHoraB: params.precioHoraB,
         precioHoraC: params.precioHoraC,
       };
@@ -97,12 +187,15 @@ export class InventoryService {
       }
     }
 
-    // 2. Unidades hermanas del mismo producto o misma categoría + descripción normalizada
+    // 2. Unidades hermanas del mismo producto o misma categoría (descripción exacta -> modelo específico -> familia unívoca)
     if (!source && tx.equipo?.findMany) {
       const targetKey = this.normalizeEquipmentGroupName(
         params.descripcion || params.modelo,
       );
-      if (params.productoId || targetKey) {
+      const targetModel = this.normalizeSpecificModel(params.modelo);
+      const targetFamily = this.extractEquipmentPricingFamily(targetKey);
+
+      if (params.productoId || targetKey || targetModel) {
         const candidates = await tx.equipo.findMany({
           where: {
             empresaId: params.empresaId,
@@ -128,13 +221,41 @@ export class InventoryService {
         });
 
         if (Array.isArray(candidates) && candidates.length > 0) {
-          source = params.productoId
-            ? candidates[0]
-            : candidates.find(
+          if (params.productoId) {
+            source = candidates[0];
+          } else {
+            // 2a. Coincidencia exacta de descripción normalizada
+            source =
+              candidates.find(
                 (c) =>
                   this.normalizeEquipmentGroupName(c.descripcion || c.modelo) ===
                   targetKey,
               ) || null;
+
+            // 2b. Coincidencia exacta de modelo específico en la misma categoría
+            if (!source && targetModel) {
+              source =
+                candidates.find(
+                  (c) => this.normalizeSpecificModel(c.modelo) === targetModel,
+                ) || null;
+            }
+
+            // 2c. Coincidencia de familia canónica si la tarifa en la familia es unívoca
+            if (!source && targetFamily) {
+              const familyMatches = candidates.filter(
+                (c) =>
+                  this.extractEquipmentPricingFamily(
+                    this.normalizeEquipmentGroupName(c.descripcion || c.modelo),
+                  ) === targetFamily,
+              );
+              const distinctDailyRates = new Set(
+                familyMatches.map((m) => Number(m.precioRentaDia || 0)),
+              );
+              if (familyMatches.length > 0 && distinctDailyRates.size === 1) {
+                source = familyMatches[0];
+              }
+            }
+          }
         }
       }
     }
@@ -153,12 +274,21 @@ export class InventoryService {
     const toOptNum = (v?: Prisma.Decimal | number | null) =>
       v !== undefined && v !== null ? Number(v) : undefined;
 
+    const inheritedDia = Number(
+      source.precioRentaDia ?? params.precioRentaDia ?? 0,
+    );
+    const inheritedHora =
+      params.precioRentaHora ??
+      toOptNum(source.precioRentaHora) ??
+      (inheritedDia > 0
+        ? Math.round((inheritedDia / 8) * 10000) / 10000
+        : undefined);
+
     return {
-      precioRentaDia: Number(source.precioRentaDia ?? params.precioRentaDia ?? 0),
+      precioRentaDia: inheritedDia,
       precioDiaB: params.precioDiaB ?? toOptNum(source.precioDiaB),
       precioDiaC: params.precioDiaC ?? toOptNum(source.precioDiaC),
-      precioRentaHora:
-        params.precioRentaHora ?? toOptNum(source.precioRentaHora),
+      precioRentaHora: inheritedHora,
       precioHoraB: params.precioHoraB ?? toOptNum(source.precioHoraB),
       precioHoraC: params.precioHoraC ?? toOptNum(source.precioHoraC),
     };

@@ -18,6 +18,14 @@ export interface PromocionItem {
     codigo?: string | null;
     modelo?: string | null;
     precioRentaDia: number | string;
+    precioRentaHora?: number | string | null;
+    precioDiaB?: number | string | null;
+    precioDiaC?: number | string | null;
+    precioHoraB?: number | string | null;
+    precioHoraC?: number | string | null;
+    modalidadRenta?: 'SOLO_DIA' | 'SOLO_HORA' | 'DIA_Y_HORA';
+    estado?: string;
+    cantidadDisponible?: number;
     categoria?: {
       nombre: string;
     } | null;

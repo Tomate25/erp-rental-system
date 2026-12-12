@@ -9,19 +9,37 @@ import { RetornoForm } from '../components/RetornoForm';
 import { ActaEntregaPrintView } from '../components/ActaEntregaPrintView';
 import { ActaRecepcionPrintView } from '../components/ActaRecepcionPrintView';
 import { OperationsBoard } from '../components/OperationsBoard';
+import { InTransitDispatchesSection } from '../components/InTransitDispatchesSection';
 import { SwapEquipmentModal } from '../components/SwapEquipmentModal';
-import { Truck, RotateCcw, LayoutDashboard, CheckCircle2, X } from 'lucide-react';
+import { Truck, RotateCcw, LayoutDashboard, CheckCircle2, X, Clock, ArrowRight, AlertCircle, Package } from 'lucide-react';
 import { FilterTabs } from '../../../shared/components/FilterTabs';
 import { DispatchHistory, ReturnHistory } from '../components/OperationsLists';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 import { useModuleAccess } from '../../../shared/context/ModuleAccessContext';
 
-type OperationsTab = 'kanban' | 'despachos' | 'retornos';
+type OperationsTab = 'kanban' | 'transito' | 'despachos' | 'retornos';
 const readTab = (): OperationsTab => {
   const value = new URLSearchParams(window.location.search).get('vista');
-  return value === 'despachos' || value === 'retornos' ? value : 'kanban';
+  return value === 'transito' || value === 'despachos' || value === 'retornos' ? value : 'kanban';
 };
+
+const getCurrentLocalDateTimeInput = () => {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
+
+const formatDispatchDateTime = (value?: string | null) =>
+  value
+    ? new Date(value).toLocaleString('es-NI', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      })
+    : '—';
 
 export const OperationsPage: React.FC = () => {
   const { canWrite } = useModuleAccess();
@@ -65,14 +83,37 @@ export const OperationsPage: React.FC = () => {
   const [deliveryReceivedBy, setDeliveryReceivedBy] = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
   const [deliveryHorometros, setDeliveryHorometros] = useState<Record<string, string>>({});
+  const [deliveryValidationError, setDeliveryValidationError] = useState<string | null>(null);
   const [isSavingDelivery, setIsSavingDelivery] = useState(false);
 
+  const inTransitDispatches = useMemo(
+    () => despachos.filter((d) => d.estadoEntrega === 'EN_TRANSITO' && !d.fechaEntregaObra),
+    [despachos],
+  );
+
+  useEffect(() => {
+    if (!confirmingDelivery) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSavingDelivery) {
+        setConfirmingDelivery(null);
+        setDeliveryValidationError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmingDelivery, isSavingDelivery]);
+
+  const closeConfirmDeliveryModal = () => {
+    if (isSavingDelivery) return;
+    setConfirmingDelivery(null);
+    setDeliveryValidationError(null);
+  };
+
   const openConfirmDeliveryModal = (despacho: any) => {
-    const now = new Date();
-    const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    setDeliveryDateTime(localIso);
+    setDeliveryDateTime(getCurrentLocalDateTimeInput());
     setDeliveryReceivedBy(despacho.actaEntregaData?.recibidoPor || despacho.contrato?.cliente?.nombre || '');
     setDeliveryNotes('');
+    setDeliveryValidationError(null);
     const horos: Record<string, string> = {};
     for (const it of despacho.items || []) {
       if (it.equipo?.tieneHorometro || Number(it.horometroInicial) > 0) {
@@ -86,6 +127,31 @@ export const OperationsPage: React.FC = () => {
   const handleConfirmDeliverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmingDelivery) return;
+
+    const selectedDate = deliveryDateTime ? new Date(deliveryDateTime) : new Date();
+    if (Number.isNaN(selectedDate.getTime())) {
+      setDeliveryValidationError('Ingresa una fecha y hora de entrega válida.');
+      return;
+    }
+
+    let finalDeliveryIso = selectedDate.toISOString();
+    if (confirmingDelivery.fechaDespacho) {
+      const dispatchMs = new Date(confirmingDelivery.fechaDespacho).getTime();
+      const selectedMs = selectedDate.getTime();
+      if (!Number.isNaN(dispatchMs)) {
+        if (Math.floor(selectedMs / 60000) < Math.floor(dispatchMs / 60000)) {
+          setDeliveryValidationError(
+            `La fecha y hora de entrega en obra no puede ser anterior a la salida de patio (${formatDispatchDateTime(confirmingDelivery.fechaDespacho)}).`,
+          );
+          return;
+        }
+        if (selectedMs < dispatchMs) {
+          finalDeliveryIso = new Date(dispatchMs).toISOString();
+        }
+      }
+    }
+
+    setDeliveryValidationError(null);
     setIsSavingDelivery(true);
     setError(null);
     try {
@@ -93,12 +159,13 @@ export const OperationsPage: React.FC = () => {
         .filter(([, val]) => val !== '' && !Number.isNaN(Number(val)))
         .map(([equipoId, val]) => ({ equipoId, horometroEntrega: Number(val) }));
       await confirmarEntregaEnObra(confirmingDelivery.id, {
-        fechaEntregaObra: deliveryDateTime ? new Date(deliveryDateTime).toISOString() : new Date().toISOString(),
+        fechaEntregaObra: finalDeliveryIso,
         recibidoPor: deliveryReceivedBy.trim() || undefined,
         observaciones: deliveryNotes.trim() || undefined,
         horometrosEntrega: horometrosEntrega.length > 0 ? horometrosEntrega : undefined,
       });
       setConfirmingDelivery(null);
+      setDeliveryValidationError(null);
       await loadData();
     } catch (err: any) {
       setError(err?.response?.data?.message || 'No se pudo confirmar la entrega en obra.');
@@ -349,19 +416,25 @@ export const OperationsPage: React.FC = () => {
     <div className="space-y-4 animate-fadeIn font-sans w-full">
       
       {/* Header del Módulo Operativo */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-precision-neutral-border pb-3">
-        <div className="flex items-center gap-3.5">
-          <div className="p-3 rounded-2xl bg-precision-primary text-white shadow-md shadow-precision-primary/20">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#DCE2EC] pb-3">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-[#1D2B4E] text-[#FDC62B] shadow-2xs">
             <Truck className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-xl font-black text-precision-neutral-dark tracking-tight">Operaciones, Despachos y Retornos</h2>
+            <h2 className="text-lg sm:text-xl font-bold text-[#1D2B4E] tracking-tight">
+              Operaciones, Despachos y Retornos
+            </h2>
+            <p className="text-xs text-[#686B76]">
+              Control operativo de patio, seguimiento en ruta y actas de entrega/recepción
+            </p>
           </div>
         </div>
       </div>
 
       <FilterTabs<OperationsTab> label="Vistas de operaciones" value={activeTab} onChange={selectTab} options={[
         { value: 'kanban', label: 'Control', icon: LayoutDashboard },
+        { value: 'transito', label: 'En tránsito', count: inTransitDispatches.length, icon: Clock },
         { value: 'despachos', label: 'Despachos', count: despachos.length, icon: Truck },
         { value: 'retornos', label: 'Retornos', count: retornos.length, icon: RotateCcw },
       ]} />
@@ -375,52 +448,28 @@ export const OperationsPage: React.FC = () => {
           {/* TAB 0: TABLERO KANBAN DE AGENDA OPERATIVA DE PATIO */}
           {activeTab === 'kanban' && (
             <div className="space-y-4">
-              {(() => {
-                const inTransitDispatches = despachos.filter(
-                  (d) => d.estadoEntrega === 'EN_TRANSITO' && !d.fechaEntregaObra,
-                );
-                if (inTransitDispatches.length === 0) return null;
-                return (
-                  <div className="rounded-2xl border border-[#FDC62B] bg-[#FFFDF5] p-4 shadow-xs space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#1D2B4E]">
-                          Equipos en tránsito a obra ({inTransitDispatches.length}) — Cobro pausado hasta confirmar llegada
-                        </h3>
-                        <p className="text-[11px] text-[#6E6E6E]">
-                          Confirma la hora exacta de entrega en obra para activar el reloj de cobro y control de horas.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                      {inTransitDispatches.map((d) => (
-                        <div
-                          key={d.id}
-                          className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-[#DCE2EC]"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-[#1D2B4E] truncate">
-                              {d.contrato?.codigo || 'Contrato'} · {d.contrato?.cliente?.nombre || 'Cliente'}
-                            </p>
-                            <p className="text-[11px] text-[#6E6E6E] truncate">
-                              Acta {d.codigo || '—'} · Salida patio:{' '}
-                              {d.fechaDespacho ? new Date(d.fechaDespacho).toLocaleString('es-NI', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openConfirmDeliveryModal(d)}
-                            className="btn-precision-primary text-xs py-1.5 px-3 shrink-0 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#FDC62B]" />
-                            Confirmar en obra
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+              {inTransitDispatches.length > 0 && (
+                <div className="rounded-xl border border-[#FDC62B] bg-[#FFFDF5] px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0 text-xs">
+                    <span aria-hidden="true" className="w-2 h-2 rounded-full bg-[#FDC62B] shrink-0" />
+                    <p className="text-[#1D2B4E] font-semibold truncate">
+                      <span className="tabular-nums">{inTransitDispatches.length}</span>{' '}
+                      {inTransitDispatches.length === 1 ? 'despacho' : 'despachos'} en tránsito a obra{' '}
+                      <span className="font-normal text-[#686B76]">
+                        — Cobro pausado hasta confirmar llegada
+                      </span>
+                    </p>
                   </div>
-                );
-              })()}
+                  <button
+                    type="button"
+                    onClick={() => selectTab('transito')}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D2B4E] hover:bg-[#14203C] text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+                  >
+                    Ir a En tránsito
+                    <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 text-[#FDC62B]" />
+                  </button>
+                </div>
+              )}
 
               <OperationsBoard
                 contracts={contracts}
@@ -435,6 +484,15 @@ export const OperationsPage: React.FC = () => {
                 onSwapEquipment={canSwapEquipment ? (contract) => void openSwapByContractId(contract.id) : undefined}
               />
             </div>
+          )}
+
+          {activeTab === 'transito' && (
+            <InTransitDispatchesSection
+              dispatches={inTransitDispatches}
+              canWrite={canWrite}
+              onConfirmDelivery={openConfirmDeliveryModal}
+              onPrintActa={(d) => setSelectedForActaEntrega({ despacho: d, contrato: d.contrato })}
+            />
           )}
 
 
@@ -452,55 +510,122 @@ export const OperationsPage: React.FC = () => {
 
       {confirmingDelivery && (
         <div
-          className="fixed inset-0 z-50 bg-[#0F182E]/50 flex items-center justify-center p-4 animate-fadeIn"
-          onClick={() => setConfirmingDelivery(null)}
+          className="fixed inset-0 z-50 bg-[#0F182E]/50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+          onClick={closeConfirmDeliveryModal}
         >
           <div
-            className="bg-white rounded-2xl border border-[#DCE2EC] shadow-2xl max-w-md w-full overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delivery-modal-title"
+            className="bg-white rounded-t-2xl sm:rounded-2xl border border-[#DCE2EC] shadow-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-[#1D2B4E] text-white border-b-2 border-[#FDC62B] flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#FDC62B]" />
+            <div className="sticky top-0 z-10 px-5 py-4 bg-[#1D2B4E] text-white border-b-2 border-[#FDC62B] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 id="confirm-delivery-modal-title" className="text-sm font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#FDC62B] shrink-0" />
                   Confirmar Entrega en Obra
                 </h3>
-                <p className="text-[11px] text-slate-300">
+                <p className="text-[11px] text-slate-300 truncate">
                   {confirmingDelivery.codigo} · {confirmingDelivery.contrato?.codigo} ({confirmingDelivery.contrato?.cliente?.nombre})
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setConfirmingDelivery(null)}
-                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                onClick={closeConfirmDeliveryModal}
+                disabled={isSavingDelivery}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
                 aria-label="Cerrar"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleConfirmDeliverySubmit} className="p-5 space-y-4 text-xs">
-              <p className="text-[#6E6E6E] leading-relaxed">
-                A partir de la <strong>fecha y hora exacta de entrega en obra</strong> comenzará a correr el cobro de renta y el cálculo de horas.
+              {/* Resumen compacto de salida de patio y equipos que activan cobro */}
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#DCE2EC] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-[#686B76] inline-flex items-center gap-1.5">
+                    <Clock aria-hidden="true" className="w-3.5 h-3.5 text-[#1D2B4E]" />
+                    Salida de patio
+                  </span>
+                  <span className="font-mono font-semibold text-[#1D2B4E] tabular-nums">
+                    {formatDispatchDateTime(confirmingDelivery.fechaDespacho)}
+                  </span>
+                </div>
+
+                {(confirmingDelivery.items || []).length > 0 && (
+                  <div className="pt-2 border-t border-[#E5E8EE] space-y-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] inline-flex items-center gap-1.5">
+                      <Package aria-hidden="true" className="w-3.5 h-3.5 text-[#1D2B4E]" />
+                      Equipos que activarán cobro ({(confirmingDelivery.items || []).length})
+                    </span>
+                    <ul className="space-y-1">
+                      {(confirmingDelivery.items || []).map((it: any, index: number) => (
+                        <li key={it.id || index} className="flex items-baseline gap-1.5 text-[11px] text-[#1D2B4E]">
+                          <span className="font-mono font-semibold tabular-nums text-[#686B76] shrink-0">
+                            {Number(it.cantidad) || 1}x
+                          </span>
+                          <span className="truncate">
+                            {formatEquipmentFullName(it.equipo, { includeCode: true, fallback: 'Equipo' })}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[#686B76] leading-relaxed">
+                A partir de la <strong className="text-[#1D2B4E]">fecha y hora exacta de entrega en obra</strong> comenzará a correr el cobro de renta y el cálculo de horas.
               </p>
 
+              {deliveryValidationError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700"
+                >
+                  <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{deliveryValidationError}</span>
+                </div>
+              )}
+
               <div>
-                <label className="block text-[11px] font-bold text-[#1D2B4E] mb-1">
-                  Fecha y hora de llegada / entrega en obra *
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label htmlFor="delivery-datetime-input" className="block text-[11px] font-semibold text-[#1D2B4E]">
+                    Fecha y hora de llegada / entrega en obra *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeliveryDateTime(getCurrentLocalDateTimeInput());
+                      setDeliveryValidationError(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF2F8] hover:bg-[#DCE2EC] text-[11px] font-semibold text-[#1D2B4E] transition-colors cursor-pointer"
+                  >
+                    <Clock aria-hidden="true" className="w-3 h-3" />
+                    Usar ahora
+                  </button>
+                </div>
                 <input
+                  id="delivery-datetime-input"
                   type="datetime-local"
                   required
+                  aria-invalid={Boolean(deliveryValidationError)}
                   value={deliveryDateTime}
-                  onChange={(e) => setDeliveryDateTime(e.target.value)}
-                  className="precision-input text-xs font-mono"
+                  onChange={(e) => {
+                    setDeliveryDateTime(e.target.value);
+                    if (deliveryValidationError) setDeliveryValidationError(null);
+                  }}
+                  className="precision-input text-xs font-mono tabular-nums"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#1D2B4E] mb-1">
+                <label htmlFor="delivery-received-by-input" className="block text-[11px] font-semibold text-[#1D2B4E] mb-1">
                   Recibido en obra por *
                 </label>
                 <input
+                  id="delivery-received-by-input"
                   type="text"
                   required
                   value={deliveryReceivedBy}
@@ -512,14 +637,14 @@ export const OperationsPage: React.FC = () => {
 
               {Object.keys(deliveryHorometros).length > 0 && (
                 <div className="space-y-2 p-3 rounded-xl bg-[#F8FAFC] border border-[#DCE2EC]">
-                  <span className="text-[11px] font-bold text-[#1D2B4E] block">
+                  <span className="text-[11px] font-semibold text-[#1D2B4E] block">
                     Horómetro de inicio en obra (confirmar lectura)
                   </span>
                   {(confirmingDelivery.items || [])
                     .filter((it: any) => deliveryHorometros[it.equipoId] !== undefined)
                     .map((it: any) => (
                       <div key={it.equipoId} className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-[#37474F] truncate flex-1">
+                        <span className="text-[11px] text-[#686B76] truncate flex-1">
                           {formatEquipmentFullName(it.equipo, { includeCode: true })}
                         </span>
                         <input
@@ -533,7 +658,7 @@ export const OperationsPage: React.FC = () => {
                               [it.equipoId]: e.target.value,
                             }))
                           }
-                          className="precision-input w-28 py-1 text-xs font-mono text-right"
+                          className="precision-input w-28 py-1 text-xs font-mono text-right tabular-nums"
                         />
                       </div>
                     ))}
@@ -541,10 +666,11 @@ export const OperationsPage: React.FC = () => {
               )}
 
               <div>
-                <label className="block text-[11px] font-bold text-[#1D2B4E] mb-1">
+                <label htmlFor="delivery-notes-input" className="block text-[11px] font-semibold text-[#1D2B4E] mb-1">
                   Observaciones de entrega (opcional)
                 </label>
                 <textarea
+                  id="delivery-notes-input"
                   rows={2}
                   value={deliveryNotes}
                   onChange={(e) => setDeliveryNotes(e.target.value)}
@@ -553,10 +679,11 @@ export const OperationsPage: React.FC = () => {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#E5E9F0]">
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#E5E8EE]">
                 <button
                   type="button"
-                  onClick={() => setConfirmingDelivery(null)}
+                  onClick={closeConfirmDeliveryModal}
+                  disabled={isSavingDelivery}
                   className="btn-precision-outline text-xs py-2 px-4 cursor-pointer"
                 >
                   Cancelar

@@ -19,6 +19,7 @@ import {
   X,
   Eye,
   FileText,
+  Pencil,
 } from 'lucide-react';
 import {
   getResumenCompras,
@@ -42,6 +43,7 @@ import type {
 } from '../types/purchases.types';
 import { CompraInsumoModal } from '../components/CompraInsumoModal';
 import { SubarriendoModal } from '../components/SubarriendoModal';
+import { EditMaquinariaExternaModal } from '../components/EditMaquinariaExternaModal';
 import { PagoCompraModal } from '../components/PagoCompraModal';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import { readTabFromUrl, syncTabToUrl } from '../../../shared/utils/module-navigation';
@@ -108,6 +110,10 @@ export const PurchasesPage: React.FC = () => {
   const [isSubModalOpen, setIsSubModalOpen] = useState(false);
   const [selectedEquipoForSub, setSelectedEquipoForSub] =
     useState<EquipoExternoInventario | null>(null);
+  const [editingEquipoExterno, setEditingEquipoExterno] = useState<{
+    equipo: EquipoExternoInventario;
+    subarriendo?: SubarriendoProveedor | null;
+  } | null>(null);
 
   const [pagoTarget, setPagoTarget] = useState<{
     type: 'COMPRA' | 'SUBARRIENDO';
@@ -797,7 +803,20 @@ export const PurchasesPage: React.FC = () => {
                         </div>
                       )}
 
-                      <div className="flex justify-end pt-1">
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingEquipoExterno({
+                              equipo: eq,
+                              subarriendo: periodoActivo ?? null,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-[#FFFDF5] text-[#1D2B4E] border border-[#DCE2EC] hover:border-[#D99B00] transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#D99B00]" />
+                          <span>Editar</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -960,6 +979,26 @@ export const PurchasesPage: React.FC = () => {
                             </td>
                             <td className="py-3 px-4 text-right">
                               <div className="flex justify-end items-center gap-1.5">
+                                {(() => {
+                                  const eqMatch = equiposExternos.find((e) => e.id === sub.equipoId);
+                                  if (!eqMatch) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingEquipoExterno({
+                                          equipo: eqMatch,
+                                          subarriendo: sub.estado === 'ACTIVO' ? sub : null,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-[#FFFDF5] text-[#1D2B4E] border border-[#DCE2EC] hover:border-[#D99B00] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                                      title="Editar código, datos de la máquina y período"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5 text-[#D99B00]" />
+                                      <span>Editar</span>
+                                    </button>
+                                  );
+                                })()}
                                 {saldo > 0 && sub.estado !== 'CANCELADO' && (
                                   <button
                                     type="button"
@@ -1108,8 +1147,27 @@ export const PurchasesPage: React.FC = () => {
                           </div>
                         </div>
 
-                        {(saldo > 0 || sub.estado === 'ACTIVO') && (
+                        {(saldo > 0 || sub.estado === 'ACTIVO' || equiposExternos.some((e) => e.id === sub.equipoId)) && (
                           <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {(() => {
+                              const eqMatch = equiposExternos.find((e) => e.id === sub.equipoId);
+                              if (!eqMatch) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingEquipoExterno({
+                                      equipo: eqMatch,
+                                      subarriendo: sub.estado === 'ACTIVO' ? sub : null,
+                                    })
+                                  }
+                                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-[#FFFDF5] text-[#1D2B4E] border border-[#DCE2EC] hover:border-[#D99B00] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-[#D99B00]" />
+                                  <span>Editar</span>
+                                </button>
+                              );
+                            })()}
                             {saldo > 0 && sub.estado !== 'CANCELADO' && (
                               <button
                                 type="button"
@@ -2012,6 +2070,18 @@ export const PurchasesPage: React.FC = () => {
         equipos={equiposInventario}
         providers={providers}
         initialEquipo={selectedEquipoForSub}
+      />
+
+      <EditMaquinariaExternaModal
+        isOpen={Boolean(editingEquipoExterno)}
+        onClose={() => setEditingEquipoExterno(null)}
+        onSuccess={() => {
+          showToast('Maquinaria externa actualizada y sincronizada con Inventario y Contabilidad.');
+          void loadAll();
+        }}
+        equipo={editingEquipoExterno?.equipo ?? null}
+        subarriendo={editingEquipoExterno?.subarriendo ?? null}
+        providers={providers}
       />
 
       {pagoTarget && (

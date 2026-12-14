@@ -527,4 +527,94 @@ describe('PurchasesService', () => {
       expect.objectContaining({ cuentaCodigo: '510106', debe: 0, haber: 2000 }),
     ]);
   });
+
+  it('permite editar código, datos de maquinaria externa y su período activo sincronizando asiento contable', async () => {
+    const { prisma, service } = setup();
+    prisma.asientoContable.update = jest.fn().mockResolvedValue({});
+    prisma.asientoLinea = { updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
+    prisma.equipo.findFirst
+      .mockResolvedValueOnce({
+        id: 'eq-ext-1',
+        empresaId,
+        codigo: null,
+        modelo: 'GENERADOR DEPCO 56 KVH',
+        origenEquipo: OrigenEquipo.PROVEEDOR,
+        proveedorId: 'prov-1',
+        proveedorNombre: 'RENTA FACIL',
+        precioProveedor: 2733.66,
+        precioRentaDia: 2733.66,
+        precioRentaHora: 341.71,
+        proveedor: { id: 'prov-1', nombre: 'RENTA FACIL' },
+      })
+      .mockResolvedValueOnce(null); // sin código duplicado
+
+    prisma.equipo.update.mockResolvedValue({
+      id: 'eq-ext-1',
+      codigo: '03-44',
+      modelo: 'GENERADOR DEPCO 56 KVA',
+      proveedorNombre: 'RENTA FACIL',
+    });
+
+    prisma.subarriendoProveedor.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      codigo: 'SUB-2026-00001',
+      equipoId: 'eq-ext-1',
+      empresaId,
+      proveedorId: 'prov-1',
+      proveedorNombre: 'RENTA FACIL',
+      modalidad: ModalidadSubarriendoProveedor.POR_DIA,
+      tarifaProveedor: 2733.66,
+      cantidadUnidades: 1,
+      fechaInicio: new Date('2026-12-14T00:00:00.000Z'),
+      fechaFinEstimada: new Date('2026-12-21T00:00:00.000Z'),
+      montoEstimado: 21869.28,
+      montoPagado: 0,
+      asientoId: 'as-1',
+    });
+    prisma.subarriendoProveedor.update.mockResolvedValue({ id: 'sub-1' });
+
+    const res = await service.updateEquipoExterno(
+      'eq-ext-1',
+      {
+        codigo: '03-44',
+        modelo: 'GENERADOR DEPCO 56 KVA',
+        precioProveedor: 2733.66,
+        precioRentaDia: 3500,
+        subarriendoId: 'sub-1',
+        fechaInicio: '2026-12-14',
+        fechaFinEstimada: '2026-12-21',
+      },
+      empresaId,
+      usuarioId,
+    );
+
+    expect(res.codigo).toBe('03-44');
+    expect(prisma.equipo.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'eq-ext-1' },
+        data: expect.objectContaining({
+          codigo: '03-44',
+          modelo: 'GENERADOR DEPCO 56 KVA',
+          descripcion: 'GENERADOR DEPCO 56 KVA',
+          precioRentaDia: 3500,
+        }),
+      }),
+    );
+    expect(prisma.subarriendoProveedor.update).toHaveBeenCalled();
+    expect(prisma.asientoContable.update).toHaveBeenCalled();
+  });
+
+  it('rechaza editar desde Compras un equipo de flota PROPIA', async () => {
+    const { prisma, service } = setup();
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-propio',
+      empresaId,
+      origenEquipo: OrigenEquipo.PROPIO,
+      proveedorId: null,
+    });
+
+    await expect(
+      service.updateEquipoExterno('eq-propio', { codigo: '03-99' }, empresaId, usuarioId),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

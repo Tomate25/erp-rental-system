@@ -21,6 +21,7 @@ import { GetUser } from '../../auth/decorators/get-user.decorator';
 import { PurchasesService } from '../services/purchases.service';
 import { CreateCompraInsumoDto } from '../dto/create-compra-insumo.dto';
 import { CreateSubarriendoDto } from '../dto/create-subarriendo.dto';
+import { UpdateEquipoExternoDto } from '../dto/update-equipo-externo.dto';
 import { DevolverSubarriendoDto } from '../dto/devolver-subarriendo.dto';
 import { RegistrarPagoCompraDto } from '../dto/registrar-pago-compra.dto';
 
@@ -177,6 +178,27 @@ export class PurchasesController {
       search,
     });
     return { success: true, data };
+  }
+
+  @Patch('maquinaria-externa/:id')
+  @Roles(...ROLES_GESTION)
+  async updateEquipoExterno(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateEquipoExternoDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.purchasesService.updateEquipoExterno(
+      id,
+      dto,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: 'Maquinaria externa actualizada con éxito',
+      data,
+    };
   }
 
   @Post('subarriendos')

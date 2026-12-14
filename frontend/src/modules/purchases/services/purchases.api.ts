@@ -8,6 +8,7 @@ import type {
   RegistrarPagoCompraPayload,
   ResumenCompras,
   SubarriendoProveedor,
+  UpdateEquipoExternoPayload,
 } from '../types/purchases.types';
 
 export async function getResumenCompras(): Promise<ResumenCompras> {
@@ -67,6 +68,14 @@ export async function getMaquinariaExterna(params?: {
       subarriendos: [],
     }
   );
+}
+
+export async function updateEquipoExterno(
+  id: string,
+  payload: UpdateEquipoExternoPayload,
+): Promise<EquipoExternoInventario> {
+  const { data } = await api.patch(`/purchases/maquinaria-externa/${id}`, payload);
+  return data.data;
 }
 
 export async function createSubarriendo(

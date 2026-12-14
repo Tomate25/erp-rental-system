@@ -21,6 +21,7 @@ import {
 import { nextSequenceValue } from '../../../common/utils/numbering.util';
 import { CreateCompraInsumoDto } from '../dto/create-compra-insumo.dto';
 import { CreateSubarriendoDto } from '../dto/create-subarriendo.dto';
+import { UpdateEquipoExternoDto } from '../dto/update-equipo-externo.dto';
 import { DevolverSubarriendoDto } from '../dto/devolver-subarriendo.dto';
 import { RegistrarPagoCompraDto } from '../dto/registrar-pago-compra.dto';
 
@@ -936,11 +937,289 @@ export class PurchasesService {
       };
     });
 
-    return {
-      equiposExternos,
-      equiposInventario,
-      subarriendos,
-    };
+      return {
+        equiposExternos,
+        equiposInventario,
+        subarriendos,
+      };
+    }
+
+  async updateEquipoExterno(
+    equipoId: string,
+    dto: UpdateEquipoExternoDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    const equipo = await this.prisma.equipo.findFirst({
+      where: { id: equipoId, empresaId },
+      include: {
+        proveedor: { select: { id: true, nombre: true } },
+      },
+    });
+    if (!equipo) {
+      throw new NotFoundException('La maquinaria externa especificada no existe en esta empresa.');
+    }
+    if (equipo.origenEquipo !== OrigenEquipo.PROVEEDOR && !equipo.proveedorId) {
+      throw new BadRequestException(
+        'Solo se puede editar desde Compras maquinaria clasificada como de proveedor.',
+      );
+    }
+
+    const modeloClean = dto.modelo !== undefined ? dto.modelo.trim() : undefined;
+    if (modeloClean !== undefined && !modeloClean) {
+      throw new BadRequestException('El nombre/modelo de la maquinaria no puede estar vacío.');
+    }
+
+    const codigoClean =
+      dto.codigo !== undefined ? (dto.codigo.trim() || null) : undefined;
+    if (codigoClean && codigoClean !== equipo.codigo) {
+      const dup = await this.prisma.equipo.findFirst({
+        where: { empresaId, codigo: codigoClean, id: { not: equipo.id } },
+        select: { id: true, modelo: true },
+      });
+      if (dup) {
+        throw new BadRequestException(
+          `El código "${codigoClean}" ya está asignado a otro equipo (${dup.modelo}).`,
+        );
+      }
+    }
+
+    let proveedorId = equipo.proveedorId;
+    let proveedorNombre = equipo.proveedorNombre || equipo.proveedor?.nombre || null;
+    if (dto.proveedorId) {
+      const prov = await this.prisma.proveedor.findFirst({
+        where: { id: dto.proveedorId, empresaId },
+      });
+      if (!prov) {
+        throw new NotFoundException('El proveedor seleccionado no existe en la empresa.');
+      }
+      proveedorId = prov.id;
+      proveedorNombre = prov.nombre;
+    } else if (dto.proveedorNombre !== undefined && dto.proveedorNombre.trim()) {
+      proveedorNombre = dto.proveedorNombre.trim();
+    }
+
+    if (dto.sucursalId) {
+      const suc = await this.prisma.sucursal.findFirst({
+        where: { id: dto.sucursalId, empresaId },
+      });
+      if (!suc) {
+        throw new NotFoundException('La sucursal seleccionada no existe en la empresa.');
+      }
+    }
+    if (dto.categoriaId) {
+      const cat = await this.prisma.categoria.findFirst({ where: { id: dto.categoriaId } });
+      if (!cat) {
+        throw new NotFoundException('La categoría seleccionada no existe.');
+      }
+    }
+    if (dto.marcaId) {
+      const mar = await this.prisma.marca.findFirst({ where: { id: dto.marcaId } });
+      if (!mar) {
+        throw new NotFoundException('La marca seleccionada no existe.');
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updateEquipoData: Prisma.EquipoUpdateInput = {};
+
+      if (modeloClean !== undefined) {
+        updateEquipoData.modelo = modeloClean;
+        updateEquipoData.descripcion = modeloClean;
+      }
+      if (codigoClean !== undefined) {
+        updateEquipoData.codigo = codigoClean;
+      }
+      if (dto.numeroSerie !== undefined) {
+        updateEquipoData.numeroSerie = dto.numeroSerie.trim() || null;
+      }
+      if (dto.categoriaId) {
+        updateEquipoData.categoria = { connect: { id: dto.categoriaId } };
+      }
+      if (dto.marcaId) {
+        updateEquipoData.marca = { connect: { id: dto.marcaId } };
+      }
+      if (dto.sucursalId) {
+        updateEquipoData.sucursal = { connect: { id: dto.sucursalId } };
+      }
+      if (proveedorId) {
+        updateEquipoData.proveedor = { connect: { id: proveedorId } };
+      }
+      if (proveedorNombre !== null) {
+        updateEquipoData.proveedorNombre = proveedorNombre;
+      }
+      if (dto.precioProveedor !== undefined) {
+        updateEquipoData.precioProveedor = round2Accounting(Number(dto.precioProveedor));
+      }
+      if (dto.precioRentaDia !== undefined) {
+        const dia = round2Accounting(Number(dto.precioRentaDia));
+        updateEquipoData.precioRentaDia = dia;
+        updateEquipoData.precioDiaB = dia > 0 ? round2Accounting(dia * 0.85) : null;
+        updateEquipoData.precioDiaC = dia > 0 ? round2Accounting(dia * 0.75) : null;
+        if (dto.precioRentaHora === undefined && dia > 0 && !Number(equipo.precioRentaHora || 0)) {
+          const hora = round2Accounting(dia / 8);
+          updateEquipoData.precioRentaHora = hora;
+          updateEquipoData.precioHoraB = round2Accounting(hora * 0.85);
+          updateEquipoData.precioHoraC = round2Accounting(hora * 0.75);
+        }
+      }
+      if (dto.precioRentaHora !== undefined) {
+        const hora = round2Accounting(Number(dto.precioRentaHora));
+        updateEquipoData.precioRentaHora = hora;
+        updateEquipoData.precioHoraB = hora > 0 ? round2Accounting(hora * 0.85) : null;
+        updateEquipoData.precioHoraC = hora > 0 ? round2Accounting(hora * 0.75) : null;
+      }
+      if (dto.disponibleParaRenta !== undefined) {
+        updateEquipoData.disponibleParaRenta = dto.disponibleParaRenta;
+      }
+
+      const updatedEquipo = await tx.equipo.update({
+        where: { id: equipo.id },
+        data: updateEquipoData,
+        include: {
+          categoria: { select: { id: true, nombre: true } },
+          marca: { select: { id: true, nombre: true } },
+          sucursal: { select: { id: true, nombre: true } },
+          proveedor: { select: { id: true, nombre: true, telefono: true } },
+          subarriendos: {
+            where: { estado: EstadoSubarriendoProveedor.ACTIVO },
+            orderBy: { fechaFinEstimada: 'asc' },
+          },
+        },
+      });
+
+      // Si se solicita actualizar también el período activo de subarriendo
+      if (dto.subarriendoId) {
+        const sub = await tx.subarriendoProveedor.findFirst({
+          where: { id: dto.subarriendoId, equipoId: equipo.id, empresaId },
+        });
+        if (!sub) {
+          throw new NotFoundException('El período de subarriendo seleccionado no pertenece a este equipo.');
+        }
+
+        const fechaInicio = dto.fechaInicio ? new Date(dto.fechaInicio) : new Date(sub.fechaInicio);
+        const fechaFinEstimada = dto.fechaFinEstimada
+          ? new Date(dto.fechaFinEstimada)
+          : new Date(sub.fechaFinEstimada);
+        if (Number.isNaN(fechaInicio.getTime()) || Number.isNaN(fechaFinEstimada.getTime())) {
+          throw new BadRequestException('Las fechas del período no son válidas.');
+        }
+        if (fechaFinEstimada < fechaInicio) {
+          throw new BadRequestException(
+            'La fecha fin estimada no puede ser anterior a la fecha de inicio.',
+          );
+        }
+
+        const modalidad = dto.modalidad || sub.modalidad;
+        const tarifaProveedor =
+          dto.precioProveedor !== undefined
+            ? round2Accounting(Number(dto.precioProveedor))
+            : Number(sub.tarifaProveedor);
+        const cantidadUnidades =
+          dto.cantidadUnidades !== undefined
+            ? Math.max(1, Number(dto.cantidadUnidades))
+            : sub.cantidadUnidades;
+
+        let duracionEstimada = dto.duracionEstimadaValor;
+        if (!duracionEstimada || duracionEstimada <= 0) {
+          const msDiff = Math.max(0, fechaFinEstimada.getTime() - fechaInicio.getTime());
+          const dias = Math.max(1, Math.ceil(msDiff / (1000 * 60 * 60 * 24)) + 1);
+          if (modalidad === ModalidadSubarriendoProveedor.MONTO_FIJO) {
+            duracionEstimada = 1;
+          } else if (modalidad === ModalidadSubarriendoProveedor.POR_MES) {
+            duracionEstimada = Math.max(1, Math.round((dias / 30) * 100) / 100);
+          } else if (modalidad === ModalidadSubarriendoProveedor.POR_HORA) {
+            duracionEstimada = dias * 8;
+          } else {
+            duracionEstimada = dias;
+          }
+        }
+
+        const montoEstimado =
+          modalidad === ModalidadSubarriendoProveedor.MONTO_FIJO
+            ? round2Accounting(tarifaProveedor * cantidadUnidades)
+            : round2Accounting(tarifaProveedor * duracionEstimada * cantidadUnidades);
+
+        const pagado = round2Accounting(Number(sub.montoPagado || 0));
+        if (montoEstimado + 0.01 < pagado) {
+          throw new BadRequestException(
+            `El nuevo monto estimado (C$ ${montoEstimado.toFixed(2)}) no puede ser menor a lo ya pagado (C$ ${pagado.toFixed(2)}).`,
+          );
+        }
+
+        const nuevoEstadoPago = this.resolverEstadoPago(pagado, montoEstimado);
+
+        await tx.subarriendoProveedor.update({
+          where: { id: sub.id },
+          data: {
+            ...(dto.sucursalId ? { sucursalId: dto.sucursalId } : {}),
+            ...(proveedorId ? { proveedorId } : {}),
+            ...(proveedorNombre ? { proveedorNombre } : {}),
+            modalidad,
+            tarifaProveedor,
+            cantidadUnidades,
+            fechaInicio,
+            fechaFinEstimada,
+            duracionEstimadaValor: duracionEstimada,
+            montoEstimado,
+            estadoPago: nuevoEstadoPago,
+            ...(dto.referenciaDocumento !== undefined
+              ? { referenciaDocumento: dto.referenciaDocumento.trim() || null }
+              : {}),
+            ...(dto.observaciones !== undefined
+              ? { observaciones: dto.observaciones.trim() || null }
+              : {}),
+          },
+        });
+
+        // Sincronizar asiento contable asociado si existe y aún no hay pagos registrados
+        if (sub.asientoId && pagado === 0 && (tx as any).asientoContable?.update) {
+          const nuevoConcepto = `Subarriendo maquinaria externa ${sub.codigo} (${proveedorNombre || sub.proveedorNombre}) - ${updatedEquipo.modelo || 'Maquinaria'}`;
+          await (tx as any).asientoContable.update({
+            where: { id: sub.asientoId },
+            data: {
+              fecha: fechaInicio,
+              concepto: nuevoConcepto,
+              totalDebe: montoEstimado,
+              totalHaber: montoEstimado,
+            },
+          });
+          if ((tx as any).asientoLinea?.updateMany) {
+            await (tx as any).asientoLinea.updateMany({
+              where: {
+                asientoId: sub.asientoId,
+                cuentaCodigo: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.codigo,
+              },
+              data: { debe: montoEstimado, haber: 0, conceptoLinea: nuevoConcepto },
+            });
+            await (tx as any).asientoLinea.updateMany({
+              where: {
+                asientoId: sub.asientoId,
+                cuentaCodigo: BM_CUENTAS.PROVEEDORES_OTROS.codigo,
+              },
+              data: { debe: 0, haber: montoEstimado },
+            });
+          }
+        }
+      }
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'EQUIPO_EXTERNO_ACTUALIZADO',
+        entidadTipo: 'EQUIPO',
+        entidadId: equipo.id,
+        detalles: {
+          codigoAnterior: equipo.codigo,
+          codigoNuevo: updatedEquipo.codigo,
+          modeloNuevo: updatedEquipo.modelo,
+          proveedorNombre: updatedEquipo.proveedorNombre,
+          subarriendoId: dto.subarriendoId || null,
+        },
+      });
+
+      return updatedEquipo;
+    });
   }
 
   async createSubarriendo(

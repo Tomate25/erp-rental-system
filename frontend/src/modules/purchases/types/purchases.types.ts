@@ -114,6 +114,11 @@ export interface EquipoExternoInventario {
   proveedorId?: string | null;
   proveedorNombre?: string | null;
   precioProveedor?: number | null;
+  precioRentaDia?: number | null;
+  precioRentaHora?: number | null;
+  categoriaId?: string | null;
+  marcaId?: string | null;
+  sucursalId?: string | null;
   disponibleParaRenta: boolean;
   categoria?: { id: string; nombre: string } | null;
   marca?: { id: string; nombre: string } | null;
@@ -172,6 +177,29 @@ export interface CreateSubarriendoPayload {
   cantidadUnidades?: number;
   fechaInicio: string;
   fechaFinEstimada: string;
+  duracionEstimadaValor?: number;
+  referenciaDocumento?: string;
+  observaciones?: string;
+}
+
+export interface UpdateEquipoExternoPayload {
+  modelo?: string;
+  codigo?: string;
+  numeroSerie?: string;
+  categoriaId?: string;
+  marcaId?: string;
+  sucursalId?: string;
+  proveedorId?: string;
+  proveedorNombre?: string;
+  precioProveedor?: number;
+  precioRentaDia?: number;
+  precioRentaHora?: number;
+  disponibleParaRenta?: boolean;
+  subarriendoId?: string;
+  modalidad?: ModalidadSubarriendoProveedor;
+  cantidadUnidades?: number;
+  fechaInicio?: string;
+  fechaFinEstimada?: string;
   duracionEstimadaValor?: number;
   referenciaDocumento?: string;
   observaciones?: string;

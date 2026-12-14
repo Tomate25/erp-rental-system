@@ -27,6 +27,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
+import { resolveUserModuleAccess } from '../../../shared/constants/modules';
 
 interface PendingCatalogDeletion {
   type: 'category' | 'brand';
@@ -69,14 +70,26 @@ export const InventoryPage: React.FC = () => {
 
   const user = useMemo(() => getStoredUser<any>() || {}, []);
 
-  const isAdmin = useMemo(() => {
+  const userRoles = useMemo(() => {
     const rawRoles = user?.roles || user?.rol || user?.role || [];
     const rolesArray = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
-    return rolesArray.some((r: any) => {
+    return rolesArray.map((r: any) => {
       const val = typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '';
-      return String(val).toUpperCase() === 'ADMIN';
+      return String(val).toUpperCase();
     });
   }, [user]);
+
+  const isAdmin = useMemo(() => userRoles.includes('ADMIN'), [userRoles]);
+
+  const canCreateBrand = useMemo(() => {
+    if (isAdmin) return true;
+    const hasInventoryWrite = resolveUserModuleAccess(user, 'inventory') === 'ESCRITURA';
+    if (!hasInventoryWrite) return false;
+    if (user?.permisosModulosPersonalizados) return true;
+    return userRoles.some((r) =>
+      ['GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'INVENTARIO'].includes(r),
+    );
+  }, [isAdmin, user, userRoles]);
 
   const sucursales = useMemo(
     () => [
@@ -487,10 +500,10 @@ export const InventoryPage: React.FC = () => {
           {/* --- TAB: MARCAS --- */}
           {activeTab === 'brands' && (
             <div
-              className={`grid grid-cols-1 ${isAdmin ? 'lg:grid-cols-3' : 'lg:grid-cols-1'} gap-4 animate-fadeIn`}
+              className={`grid grid-cols-1 ${canCreateBrand ? 'lg:grid-cols-3' : 'lg:grid-cols-1'} gap-4 animate-fadeIn`}
             >
-              {/* Formulario rápido Marcas (Solo Administrador) */}
-              {isAdmin && (
+              {/* Formulario rápido Marcas */}
+              {canCreateBrand && (
                 <div className="lg:col-span-1 bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden self-start">
                   <div className="flex items-center gap-2 px-4 py-3 bg-[#F8FAFC] border-b border-[#E5E8EE]">
                     <Building2 className="w-4 h-4 text-[#1D2B4E]" aria-hidden="true" />
@@ -531,7 +544,7 @@ export const InventoryPage: React.FC = () => {
 
               {/* Lista Marcas */}
               <div
-                className={`${isAdmin ? 'lg:col-span-2' : 'lg:col-span-1'} bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden`}
+                className={`${canCreateBrand ? 'lg:col-span-2' : 'lg:col-span-1'} bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden`}
               >
                 <div className="flex items-center justify-between px-4 py-3 bg-[#F8FAFC] border-b border-[#E5E8EE]">
                   <h3 className="text-xs font-semibold text-[#686B76] uppercase tracking-wider">
@@ -541,7 +554,7 @@ export const InventoryPage: React.FC = () => {
                     <span className="text-[11px] font-mono font-semibold text-[#1D2B4E] bg-[#EEF2F8] border border-[#DCE2EC] px-2 py-0.5 rounded-md tabular-nums">
                       {brands.length}
                     </span>
-                    {!isAdmin && (
+                    {!canCreateBrand && (
                       <span className="text-[11px] font-semibold text-[#686B76] bg-white border border-[#DCE2EC] px-2 py-0.5 rounded-md">
                         Modo Consulta
                       </span>

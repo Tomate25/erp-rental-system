@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { EstadoEquipo } from '@prisma/client';
+import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
 import { InventoryController } from './inventory.controller';
 import { InventoryService } from '../services/inventory.service';
 
@@ -64,5 +65,21 @@ describe('InventoryController', () => {
     ).resolves.toMatchObject({ success: true });
 
     expect(inventoryService.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('permite registrar marcas a roles de flota/operaciones pero mantiene eliminación exclusiva de ADMIN', () => {
+    const createRoles = Reflect.getMetadata(
+      ROLES_KEY,
+      InventoryController.prototype.createBrand,
+    );
+    const deleteRoles = Reflect.getMetadata(
+      ROLES_KEY,
+      InventoryController.prototype.removeBrand,
+    );
+
+    expect(createRoles).toEqual(
+      expect.arrayContaining(['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'INVENTARIO']),
+    );
+    expect(deleteRoles).toEqual(['ADMIN']);
   });
 });

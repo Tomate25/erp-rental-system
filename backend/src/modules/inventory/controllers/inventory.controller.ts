@@ -38,6 +38,15 @@ const INVENTORY_READ_ROLES = [
   'CONTABILIDAD',
 ];
 
+const BRAND_CREATE_ROLES = [
+  'ADMIN',
+  'GERENTE',
+  'OPERACIONES',
+  'MANTENIMIENTO',
+  'BODEGA',
+  'INVENTARIO',
+];
+
 @Controller('inventory')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class InventoryController {
@@ -228,7 +237,7 @@ export class InventoryController {
   }
 
   @Post('brands')
-  @Roles('ADMIN')
+  @Roles(...BRAND_CREATE_ROLES)
   async createBrand(@Body('nombre') nombre: string) {
     const data = await this.inventoryService.createBrand(nombre);
     return {

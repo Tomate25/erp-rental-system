@@ -960,6 +960,12 @@ export class BillingService {
     ) {
       return { totalPagado: 0, saldoPendiente: 0 };
     }
+    if (
+      factura.estado === EstadoFactura.PAGADA ||
+      factura.estadoCxc === EstadoCxcFactura.PAGADA
+    ) {
+      return { totalPagado: total, saldoPendiente: 0 };
+    }
 
     const pagadoDirecto = roundMoney(
       (factura.pagos || []).reduce(

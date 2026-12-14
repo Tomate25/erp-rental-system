@@ -449,4 +449,103 @@ describe('OperationsService early return settlement', () => {
       service.selectReturnCreditDestination('dev-2', 'SALDO_FAVOR', empresaId),
     ).rejects.toThrow(/ya fue procesado/i);
   });
+
+  it('selectReturnCreditDestination con SALDO_FAVOR aplica automáticamente la Nota de Crédito contra facturas pendientes del contrato', async () => {
+    const approved = {
+      id: 'liq-4',
+      contratoId: 'ctr-4',
+      devolucionCierreId: 'dev-4',
+      estado: EstadoLiquidacionRetorno.APROBADA,
+      creditoCliente: 727.95,
+      diasAnticipados: 1,
+      destinoCredito: null,
+      detalle: {},
+      contrato: {
+        id: 'ctr-4',
+        codigo: 'CTR-2026-0004',
+        cotizacionId: 'cot-7',
+        sucursalId: 'suc-1',
+        clienteId: 'cli-4',
+        cliente: { nombre: 'Mirna Murillo Montes' },
+      },
+    };
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      liquidacionRetorno: {
+        findFirst: jest.fn().mockResolvedValue(approved),
+        update: jest.fn(async ({ data }) => ({ ...approved, ...data })),
+      },
+      factura: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'fac-10053',
+            folio: '10053',
+            condicionPago: 'CREDITO',
+            estado: 'PENDIENTE',
+            estadoCxc: 'PENDIENTE',
+            total: 727.95,
+            saldoPendiente: 727.95,
+            pagos: [],
+            reciboAplicaciones: [],
+          },
+        ]),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      notaDebito: {
+        create: jest.fn(async ({ data }) => ({ id: 'nc-4', ...data })),
+      },
+      asientoContable: {
+        create: jest.fn(async ({ data }) => ({ id: 'as-4', ...data })),
+      },
+      auditoria: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const numberingMock: any = {
+      next: jest
+        .fn()
+        .mockResolvedValueOnce('NC-000001')
+        .mockResolvedValueOnce('AS-2026-00001'),
+    };
+    const prisma: any = {
+      $transaction: (callback: (client: any) => unknown) => callback(tx),
+    };
+    const service = new OperationsService(prisma, numberingMock);
+
+    const result: any = await service.selectReturnCreditDestination(
+      'dev-4',
+      { destinoCredito: 'SALDO_FAVOR', observaciones: 'Día de más' },
+      empresaId,
+      'user-1',
+    );
+
+    // La factura pendiente del contrato debe quedar saldada (PAGADA / saldo 0)
+    expect(tx.factura.update).toHaveBeenCalledWith({
+      where: { id: 'fac-10053' },
+      data: {
+        saldoPendiente: 0,
+        estadoCxc: 'PAGADA',
+        estado: 'PAGADA',
+      },
+    });
+    // La Nota de Crédito queda vinculada a la factura y ya consumida (saldoPendiente: 0, estado: PAGADA)
+    expect(tx.notaDebito.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          numeroNota: 'NC-000001',
+          total: 727.95,
+          saldoPendiente: 0,
+          estado: 'PAGADA',
+          facturaReferenciaId: 'fac-10053',
+        }),
+      }),
+    );
+    expect(result.detalle.resolucionCredito.facturasAplicadas).toEqual([
+      {
+        facturaId: 'fac-10053',
+        folio: '10053',
+        montoAplicado: 727.95,
+        nuevoSaldo: 0,
+      },
+    ]);
+    expect(result.detalle.resolucionCredito.saldoFavorDisponible).toBe(0);
+  });
 });

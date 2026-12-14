@@ -1662,6 +1662,109 @@ export class OperationsService {
         tx.notaDebito?.create &&
         tx.asientoContable?.create
       ) {
+        const cotizacionIdContrato = (liquidacion.contrato as any)?.cotizacionId;
+        let creditoRestante = Math.round(creditoCliente * 100) / 100;
+        const facturasAplicadas: Array<{
+          facturaId: string;
+          folio: string;
+          montoAplicado: number;
+          nuevoSaldo: number;
+        }> = [];
+
+        // Si el contrato tiene facturas pendientes de cobro (ej. factura a crédito
+        // emitida antes del retorno anticipado), aplicar la Nota de Crédito primero
+        // contra esas facturas para evitar que queden abiertas "Por Cobrar".
+        if (tx.factura?.findMany && tx.factura?.update && liquidacion.contratoId) {
+          const facturasAbiertas = await tx.factura.findMany({
+            where: {
+              OR: [
+                { contratoId: liquidacion.contratoId },
+                ...(cotizacionIdContrato
+                  ? [{ cotizacionId: cotizacionIdContrato }]
+                  : []),
+              ],
+              estado: { notIn: ['CANCELADA', 'PAGADA'] },
+              estadoCxc: { notIn: ['ANULADA', 'PAGADA'] },
+              tipoFactura: { in: ['ESTANDAR', 'ANTICIPO'] },
+            },
+            include: {
+              pagos: { select: { monto: true } },
+              reciboAplicaciones: {
+                select: {
+                  montoCapitalAplicado: true,
+                  reciboCaja: { select: { estado: true } },
+                },
+              },
+            },
+            orderBy: { fechaEmision: 'asc' },
+          });
+
+          for (const fac of facturasAbiertas) {
+            if (creditoRestante <= 0.009) break;
+            const totalFac = Math.round(Number(fac.total || 0) * 100) / 100;
+            const pagadoDirecto = (fac.pagos || []).reduce(
+              (acc, p) => acc + Number(p.monto || 0),
+              0,
+            );
+            const pagadoRecibos = (fac.reciboAplicaciones || [])
+              .filter((r) => !r.reciboCaja || r.reciboCaja.estado !== 'ANULADO')
+              .reduce((acc, r) => acc + Number(r.montoCapitalAplicado || 0), 0);
+            const cobrado = Math.round((pagadoDirecto + pagadoRecibos) * 100) / 100;
+
+            let saldoAbierto = Math.max(
+              0,
+              Math.round((totalFac - cobrado) * 100) / 100,
+            );
+            if (
+              fac.condicionPago === 'CREDITO' &&
+              fac.saldoPendiente !== undefined &&
+              fac.saldoPendiente !== null
+            ) {
+              saldoAbierto = Math.min(
+                saldoAbierto,
+                Math.max(0, Math.round(Number(fac.saldoPendiente) * 100) / 100),
+              );
+            }
+            if (saldoAbierto <= 0.009) continue;
+
+            const montoAplicado =
+              Math.round(Math.min(creditoRestante, saldoAbierto) * 100) / 100;
+            const nuevoSaldo = Math.max(
+              0,
+              Math.round((saldoAbierto - montoAplicado) * 100) / 100,
+            );
+            const quedaSaldada = nuevoSaldo <= 0.01;
+
+            await tx.factura.update({
+              where: { id: fac.id },
+              data: {
+                saldoPendiente: quedaSaldada ? 0 : nuevoSaldo,
+                estadoCxc: quedaSaldada ? 'PAGADA' : 'PARCIAL',
+                ...(quedaSaldada ? { estado: 'PAGADA' } : {}),
+              },
+            });
+
+            facturasAplicadas.push({
+              facturaId: fac.id,
+              folio: fac.folio,
+              montoAplicado,
+              nuevoSaldo: quedaSaldada ? 0 : nuevoSaldo,
+            });
+            creditoRestante = Math.max(
+              0,
+              Math.round((creditoRestante - montoAplicado) * 100) / 100,
+            );
+          }
+        }
+
+        const saldoNotaPendiente = creditoRestante <= 0.01 ? 0 : creditoRestante;
+        const estadoNota =
+          saldoNotaPendiente <= 0.01
+            ? EstadoNotaCxc.PAGADA
+            : EstadoNotaCxc.PENDIENTE;
+        const facturaReferenciaId =
+          facturasAplicadas.length === 1 ? facturasAplicadas[0].facturaId : null;
+
         const numeroNota = await this.numberingService.next(tx, {
           empresaId,
           sucursalId,
@@ -1684,12 +1787,13 @@ export class OperationsService {
             subtotal: subtotalBase,
             iva: ivaBase,
             total: creditoCliente,
-            saldoPendiente: creditoCliente,
+            saldoPendiente: saldoNotaPendiente,
             condicionPago: 'CREDITO',
-            estado: EstadoNotaCxc.PENDIENTE,
+            estado: estadoNota,
             origen: OrigenNotaCxc.DEVOLUCION_EQUIPO,
             concepto: `Saldo a favor por retorno anticipado de contrato ${codigoContrato} (${liquidacion.diasAnticipados} días no utilizados). ${payload.observaciones || ''}`.trim(),
             devolucionId: retornoId,
+            ...(facturaReferenciaId ? { facturaReferenciaId } : {}),
           },
         });
 
@@ -1751,6 +1855,10 @@ export class OperationsService {
         resolucionCredito.notaCreditoId = notaCredito.id;
         resolucionCredito.numeroNotaCredito = numeroNota;
         resolucionCredito.numeroAsiento = numeroAsiento;
+        if (facturasAplicadas.length > 0) {
+          resolucionCredito.facturasAplicadas = facturasAplicadas;
+          resolucionCredito.saldoFavorDisponible = saldoNotaPendiente;
+        }
       } else if (
         destinoCredito === 'REEMBOLSO' &&
         sucursalId &&

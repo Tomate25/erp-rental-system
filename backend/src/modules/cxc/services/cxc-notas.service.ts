@@ -22,7 +22,7 @@ export class CxcNotasService {
     const cliente = await this.prisma.cliente.findUnique({
       where: { id: dto.clienteId },
     });
-    if (!cliente) {
+    if (!cliente || ((cliente as any).empresaId && (cliente as any).empresaId !== empresaId)) {
       throw new NotFoundException(`Cliente con ID ${dto.clienteId} no encontrado`);
     }
 
@@ -30,6 +30,9 @@ export class CxcNotasService {
     const iva = Number(dto.iva || 0);
     const total = Number(dto.total);
 
+    if (subtotal <= 0 || total <= 0) {
+      throw new BadRequestException('El subtotal y el total de la nota deben ser mayores a cero');
+    }
     if (Math.abs(subtotal + iva - total) > 0.05) {
       throw new BadRequestException('El total de la nota no coincide con la suma de subtotal + IVA');
     }
@@ -38,8 +41,10 @@ export class CxcNotasService {
 
     const condicionPago = dto.condicionPago || 'CREDITO';
     const esContado = condicionPago === 'CONTADO';
-    const saldoPendiente = esContado ? 0 : total;
-    const estado = esContado ? EstadoNotaCxc.PAGADA : EstadoNotaCxc.PENDIENTE;
+    const esCreditoNota = tipoNota === TipoNotaCxc.CREDITO;
+    // Las Notas de Crédito aplican de inmediato contra cartera (no quedan como saldo por cobrar)
+    const saldoPendiente = esContado || esCreditoNota ? 0 : total;
+    const estado = esContado || esCreditoNota ? EstadoNotaCxc.PAGADA : EstadoNotaCxc.PENDIENTE;
 
     const fechaVence = dto.fechaVence ? new Date(dto.fechaVence) : new Date();
 
@@ -113,20 +118,31 @@ export class CxcNotasService {
         },
       });
 
-      // Si es Nota de Crédito con factura de referencia, aplicar reducción de saldo
+      // Si es Nota de Crédito con factura de referencia, validar y aplicar reducción de saldo
       if (tipoNota === TipoNotaCxc.CREDITO && dto.facturaReferenciaId) {
         const fac = await tx.factura.findUnique({ where: { id: dto.facturaReferenciaId } });
-        if (fac) {
-          const saldoPrevio = Number(fac.saldoPendiente);
-          const nuevoSaldo = Math.max(0, saldoPrevio - total);
-          await tx.factura.update({
-            where: { id: fac.id },
-            data: {
-              saldoPendiente: nuevoSaldo,
-              estadoCxc: nuevoSaldo <= 0 ? 'PAGADA' : 'PARCIAL',
-            },
-          });
+        if (
+          !fac ||
+          ((fac as any).empresaId && (fac as any).empresaId !== empresaId) ||
+          ((fac as any).clienteId && (fac as any).clienteId !== dto.clienteId)
+        ) {
+          throw new NotFoundException('La factura de referencia no existe o no pertenece al cliente.');
         }
+        const saldoPrevio = Number(fac.saldoPendiente);
+        if (total > saldoPrevio + 0.01) {
+          throw new BadRequestException(
+            `El monto de la Nota de Crédito (C$ ${total.toFixed(2)}) excede el saldo pendiente de la factura ${fac.folio} (C$ ${saldoPrevio.toFixed(2)}).`,
+          );
+        }
+        const nuevoSaldo = Math.max(0, Math.round((saldoPrevio - total) * 100) / 100);
+        await tx.factura.update({
+          where: { id: fac.id },
+          data: {
+            saldoPendiente: nuevoSaldo,
+            estadoCxc: nuevoSaldo <= 0.01 ? 'PAGADA' : 'PARCIAL',
+            ...(nuevoSaldo <= 0.01 ? { estado: 'PAGADA' } : {}),
+          },
+        });
       }
 
       // Generar Asiento Contable Automático
@@ -317,7 +333,11 @@ export class CxcNotasService {
     const nota = await this.prisma.notaDebito.findFirst({
       where: { id, empresaId },
       include: {
-        reciboAplicaciones: true,
+        reciboAplicaciones: {
+          include: {
+            reciboCaja: { select: { estado: true } },
+          },
+        },
         arregloDocumentos: {
           include: {
             arreglo: true,
@@ -333,7 +353,10 @@ export class CxcNotasService {
     if (nota.estado === EstadoNotaCxc.ANULADA) {
       throw new BadRequestException('La nota ya se encuentra anulada');
     }
-    if (nota.reciboAplicaciones.length > 0) {
+    const recibosActivos = (nota.reciboAplicaciones || []).filter(
+      (r: any) => !r.reciboCaja || r.reciboCaja.estado !== 'ANULADO',
+    );
+    if (recibosActivos.length > 0) {
       throw new BadRequestException('No se puede anular una nota que tiene abonos o pagos aplicados mediante Recibos de Caja');
     }
     const arreglosActivos = nota.arregloDocumentos.filter((a) => a.arreglo.estado !== 'ANULADO');
@@ -356,12 +379,16 @@ export class CxcNotasService {
       if (nota.tipoNota === TipoNotaCxc.CREDITO && nota.facturaReferenciaId) {
         const fac = await tx.factura.findUnique({ where: { id: nota.facturaReferenciaId } });
         if (fac) {
-          const nuevoSaldo = Number(fac.saldoPendiente) + Number(nota.total);
+          const nuevoSaldo = Math.min(
+            Number(fac.total),
+            Math.round((Number(fac.saldoPendiente) + Number(nota.total)) * 100) / 100,
+          );
           await tx.factura.update({
             where: { id: fac.id },
             data: {
               saldoPendiente: nuevoSaldo,
-              estadoCxc: nuevoSaldo >= Number(fac.total) ? 'PENDIENTE' : 'PARCIAL',
+              estadoCxc: nuevoSaldo >= Number(fac.total) - 0.01 ? 'PENDIENTE' : 'PARCIAL',
+              estado: 'PENDIENTE',
             },
           });
         }
@@ -417,14 +444,24 @@ export class CxcNotasService {
           });
         }
 
-        lineas.push({
-          cuentaCodigo: config.cuentaMayorClientes || '110301',
-          cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
-          debe: 0,
-          haber: total,
-          conceptoLinea: `Reversión ND ${nota.numeroNota} – ${nota.cliente.nombre}`,
-          clienteId: nota.cliente.id,
-        });
+        if (nota.condicionPago === 'CONTADO') {
+          lineas.push({
+            cuentaCodigo: '110101',
+            cuentaNombre: 'CAJA GENERAL',
+            debe: 0,
+            haber: total,
+            conceptoLinea: `Reversión cobro contado ND ${nota.numeroNota} – ${nota.cliente.nombre}`,
+          });
+        } else {
+          lineas.push({
+            cuentaCodigo: config.cuentaMayorClientes || '110301',
+            cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
+            debe: 0,
+            haber: total,
+            conceptoLinea: `Reversión ND ${nota.numeroNota} – ${nota.cliente.nombre}`,
+            clienteId: nota.cliente.id,
+          });
+        }
       } else {
         // Reversión NC
         lineas.push({
@@ -461,7 +498,7 @@ export class CxcNotasService {
           sucursalId: nota.sucursalId,
           numeroAsiento,
           fecha: new Date(),
-          tipoAsiento: 'DIARIO',
+          tipoAsiento: 'CXC_REVERSION',
           origenModulo: 'CXC',
           documentoReferencia: nota.numeroNota,
           concepto: `Anulación de Nota ${nota.numeroNota}: ${motivo}`,

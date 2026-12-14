@@ -450,4 +450,82 @@ describe('InsumosService', () => {
       expect(res.nombres).toContain('LUBRICANTES');
     });
   });
+
+  describe('integridad de kardex y existencias', () => {
+    it('ajustarStock delega en el kardex y no cambia el costo en una SALIDA', async () => {
+      prisma.insumo.findFirst.mockResolvedValue({
+        id: 'ins-1', empresaId, nombre: 'Grasa', codigo: 'G-1', categoria: 'LUBRICANTES',
+        stockActual: 10, costoUnitario: 100, unidadMedida: 'UNIDAD',
+      });
+      prisma.insumo.update.mockResolvedValue({ id: 'ins-1', stockActual: 7 });
+      prisma.insumoMovimiento.create.mockResolvedValue({ id: 'mov-1' });
+
+      await service.ajustarStock(
+        'ins-1',
+        { cantidad: 3, tipoAjuste: 'SALIDA', motivo: 'Uso en taller', costoUnitario: 999 },
+        empresaId,
+        usuarioId,
+      );
+
+      expect(prisma.insumo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { stockActual: 7 } }),
+      );
+      expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ tipo: 'SALIDA', stockAnterior: 10, stockNuevo: 7 }),
+        }),
+      );
+    });
+
+    it('un AJUSTE se valoriza por la diferencia de stock y no por el conteo total', async () => {
+      prisma.insumo.findFirst.mockResolvedValue({
+        id: 'ins-1', empresaId, nombre: 'Grasa', codigo: 'G-1', categoria: 'LUBRICANTES',
+        stockActual: 10, costoUnitario: 50, unidadMedida: 'UNIDAD',
+      });
+      prisma.insumo.update.mockResolvedValue({ id: 'ins-1', stockActual: 8 });
+      prisma.insumoMovimiento.create.mockResolvedValue({ id: 'mov-2' });
+
+      await service.ajustarStock(
+        'ins-1',
+        { cantidad: 8, tipoAjuste: 'AJUSTE_DIRECTO', motivo: 'Conteo físico' },
+        empresaId,
+        usuarioId,
+      );
+
+      expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ tipo: 'AJUSTE', costoTotal: 100 }),
+        }),
+      );
+    });
+
+    it('update con stockActual distinto registra un AJUSTE en el kardex', async () => {
+      prisma.insumo.findFirst.mockResolvedValue({
+        id: 'ins-1', empresaId, nombre: 'Grasa', codigo: 'G-1', categoria: 'LUBRICANTES',
+        stockActual: 4, costoUnitario: 10, unidadMedida: 'UNIDAD',
+      });
+      prisma.insumo.update.mockResolvedValue({ id: 'ins-1', stockActual: 9 });
+      prisma.insumoMovimiento.create.mockResolvedValue({ id: 'mov-3' });
+
+      await service.update('ins-1', { stockActual: 9, stockMinimo: 2 } as any, empresaId, usuarioId);
+
+      expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ tipo: 'AJUSTE', stockNuevo: 9 }) }),
+      );
+      const updateCalls = prisma.insumo.update.mock.calls.map((c: any[]) => c[0].data);
+      expect(updateCalls[updateCalls.length - 1]).not.toHaveProperty('stockActual');
+    });
+
+    it('remove desactiva en vez de borrar un insumo con movimientos de kardex', async () => {
+      prisma.insumo.findFirst.mockResolvedValue({ id: 'ins-1', empresaId, nombre: 'Grasa' });
+      prisma.consumoInsumo.count.mockResolvedValue(0);
+      prisma.insumoMovimiento.count.mockResolvedValue(4);
+      prisma.insumo.update.mockResolvedValue({ id: 'ins-1', activo: false });
+
+      const res = await service.remove('ins-1', empresaId, usuarioId);
+
+      expect(res.eliminado).toBe(false);
+      expect(prisma.insumo.delete).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -497,4 +497,58 @@ describe('MaintenanceService', () => {
       },
     });
   });
+
+  it('no vuelve a descontar stock si la orden ya estaba COMPLETADO (evita doble descuento)', async () => {
+    prisma.mantenimiento.findFirst.mockResolvedValue({
+      id: mantenimientoId,
+      equipoId,
+      estado: EstadoMantenimiento.COMPLETADO,
+      equipo: { id: equipoId, tipoControl: TipoControlEquipo.SERIALIZADO, estado: EstadoEquipo.DISPONIBLE },
+    });
+    prisma.mantenimiento.update.mockResolvedValue({
+      id: mantenimientoId,
+      equipoId,
+      estado: EstadoMantenimiento.COMPLETADO,
+    });
+
+    await service.update(
+      mantenimientoId,
+      {
+        estado: EstadoMantenimiento.COMPLETADO,
+        gastos: [
+          {
+            tipo: 'REPUESTO',
+            descripcion: 'Aceite',
+            monto: 500,
+            insumoId: 'insumo-1',
+            cantidad: 2,
+          },
+        ],
+      },
+      empresaId,
+    );
+
+    expect(prisma.consumoInsumo.create).not.toHaveBeenCalled();
+    expect(prisma.insumo.update).not.toHaveBeenCalled();
+  });
+
+  it('libera el equipo al eliminar una orden en estado EN_PROCESO', async () => {
+    prisma.mantenimiento.findFirst.mockResolvedValue({
+      id: mantenimientoId,
+      equipoId,
+      estado: EstadoMantenimiento.EN_PROCESO,
+      detalleDevolucionId: null,
+      equipo: { id: equipoId, tipoControl: TipoControlEquipo.SERIALIZADO, estado: EstadoEquipo.EN_MANTENIMIENTO },
+    });
+    prisma.detalleContrato.findFirst.mockResolvedValue(null);
+    prisma.mantenimiento.delete.mockResolvedValue({ id: mantenimientoId });
+
+    await service.remove(mantenimientoId, empresaId);
+
+    expect(prisma.equipo.update).toHaveBeenCalledWith({
+      where: { id: equipoId },
+      data: { estado: EstadoEquipo.DISPONIBLE },
+    });
+    expect(prisma.mantenimiento.delete).toHaveBeenCalledWith({ where: { id: mantenimientoId } });
+  });
 });

@@ -9,7 +9,17 @@ import {
   type OrigenEquipoWrite,
 } from '../utils/origen-equipo-form';
 import { OrigenEquipoFields, OrigenProveedorNota } from './OrigenEquipoFields';
-import { X, Calendar, User, FileText, Wrench, Clock, ShieldCheck } from 'lucide-react';
+import {
+  X,
+  Calendar,
+  User,
+  FileText,
+  Wrench,
+  Clock,
+  ShieldCheck,
+  AlertCircle,
+  CheckCircle2,
+} from 'lucide-react';
 
 interface UnitDetailDrawerProps {
   unit: UnitDetail | null;
@@ -19,6 +29,52 @@ interface UnitDetailDrawerProps {
   canEdit?: boolean;
   onSaveOrigen?: (payload: OrigenEquipoWrite) => Promise<void>;
 }
+
+const formatCordobas = (amount: number): string => {
+  const val = Number.isNaN(Number(amount)) ? 0 : Number(amount);
+  return `C$ ${val.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const getStatusBadgeStyle = (estado: string): { badge: string; dot: string; label: string } => {
+  switch (estado) {
+    case 'DISPONIBLE':
+      return {
+        badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dot: 'bg-emerald-600',
+        label: 'Disponible',
+      };
+    case 'ALQUILADO':
+      return {
+        badge: 'bg-[#EEF2F8] text-[#1D2B4E] border-[#DCE2EC]',
+        dot: 'bg-[#1D2B4E]',
+        label: 'Alquilado',
+      };
+    case 'RESERVADO':
+      return {
+        badge: 'bg-amber-50 text-amber-700 border-amber-200',
+        dot: 'bg-amber-500',
+        label: 'Reservado',
+      };
+    case 'EN_REPARACION':
+      return {
+        badge: 'bg-amber-50 text-amber-700 border-amber-200',
+        dot: 'bg-amber-600',
+        label: 'En reparación',
+      };
+    case 'BAJA':
+      return {
+        badge: 'bg-red-50 text-red-700 border-red-200',
+        dot: 'bg-red-600',
+        label: 'Baja',
+      };
+    default:
+      return {
+        badge: 'bg-[#F4F6F9] text-[#686B76] border-[#DCE2EC]',
+        dot: 'bg-[#686B76]',
+        label: estado,
+      };
+  }
+};
 
 export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
   unit,
@@ -32,17 +88,20 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
   const [origenErrors, setOrigenErrors] = useState(validateOrigenEquipoForm(origenEquipoFormFromUnit({})));
   const [isSavingOrigen, setIsSavingOrigen] = useState(false);
   const [origenSaveError, setOrigenSaveError] = useState<string | null>(null);
+  const [origenSaveSuccess, setOrigenSaveSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     const next = origenEquipoFormFromUnit(unit ?? {});
     setOrigen(next);
     setOrigenErrors({});
     setOrigenSaveError(null);
+    setOrigenSaveSuccess(null);
   }, [unit]);
-  // Manejo de tecla Escape
+
+  // Manejo de tecla Escape y bloqueo de scroll del body
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape' && isOpen && !isSavingOrigen) {
         onClose();
       }
     };
@@ -54,65 +113,51 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = '';
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, isSavingOrigen, onClose]);
 
   if (!isOpen) return null;
 
-  const getStatusBadge = (estado: string) => {
-    switch (estado) {
-      case 'DISPONIBLE':
-        return 'bg-emerald-50 text-emerald-800 border-emerald-200';
-      case 'ALQUILADO':
-        return 'bg-blue-50 text-blue-800 border-blue-200';
-      case 'RESERVADO':
-        return 'bg-amber-50 text-amber-900 border-amber-200';
-      case 'EN_REPARACION':
-        return 'bg-rose-50 text-rose-800 border-rose-200';
-      case 'BAJA':
-        return 'bg-slate-100 text-slate-700 border-slate-300';
-      default:
-        return 'bg-slate-100 text-slate-700 border-slate-200';
-    }
-  };
+  const statusInfo = unit ? getStatusBadgeStyle(unit.estado) : null;
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-hidden"
+      className="fixed inset-0 z-50 overflow-hidden font-sans"
       role="dialog"
       aria-modal="true"
       aria-labelledby="drawer-title"
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity duration-300"
-        onClick={onClose}
+        className="fixed inset-0 bg-[#1D2B4E]/50 backdrop-blur-xs transition-opacity duration-200"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !isSavingOrigen) onClose();
+        }}
         aria-hidden="true"
       />
 
-      {/* Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-white shadow-2xl border-l border-slate-200 flex flex-col justify-between transform transition-transform duration-300 ease-in-out">
-          {/* Header */}
-          <div className="p-5 border-b border-slate-200 flex items-start justify-between bg-slate-50">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-slate-200 text-slate-800">
+      {/* Drawer Panel: full-width en móvil, max-w-md en escritorio */}
+      <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10 pointer-events-none">
+        <div className="pointer-events-auto w-screen sm:max-w-md bg-white shadow-2xl border-l border-[#DCE2EC] flex flex-col justify-between">
+          {/* Header BM Navy + Borde Gold */}
+          <div className="px-4 sm:px-5 py-4 bg-[#1D2B4E] border-b-2 border-[#FDC62B] flex items-start justify-between gap-3 text-white">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                <span className="px-2 py-0.5 rounded bg-white/15 border border-white/20 text-[11px] font-mono font-semibold text-white">
                   {unit?.codigo || '---'}
                 </span>
-                {unit && (
+                {statusInfo && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getStatusBadge(
-                      unit.estado
-                    )}`}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border ${statusInfo.badge}`}
                   >
-                    {unit.estado}
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusInfo.dot}`} />
+                    {statusInfo.label}
                   </span>
                 )}
               </div>
-              <h2 id="drawer-title" className="text-base font-black text-slate-900">
+              <h2 id="drawer-title" className="text-base font-bold text-white leading-snug truncate">
                 {unit?.productoNombre || 'Detalle de Unidad'}
               </h2>
-              <p className="text-xs text-slate-500 font-medium">
+              <p className="text-xs text-white/75 truncate mt-0.5">
                 {unit?.marca} {unit?.modelo ? `· Mod. ${unit.modelo}` : ''}
               </p>
             </div>
@@ -120,7 +165,8 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
+              disabled={isSavingOrigen}
+              className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDC62B]"
               aria-label="Cerrar detalle"
             >
               <X className="w-5 h-5" />
@@ -128,76 +174,116 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
           </div>
 
           {/* Body */}
-          <div className="p-5 overflow-y-auto space-y-6 flex-1 text-slate-800 text-xs">
+          <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1 bg-[#F4F6F9] text-[#1D2B4E] text-xs">
             {isLoading ? (
-              <div className="py-12 text-center text-slate-400 animate-pulse">
+              <div className="bg-white border border-[#DCE2EC] rounded-xl p-10 text-center text-[#686B76] animate-pulse">
                 Cargando historial y ficha técnica...
               </div>
             ) : !unit ? (
-              <div className="py-12 text-center text-slate-400">
+              <div className="bg-white border border-[#DCE2EC] rounded-xl p-10 text-center text-[#686B76]">
                 No se encontró información de la unidad.
               </div>
             ) : (
               <>
                 {/* 1. Datos Técnicos Básicos */}
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                <section className="bg-white p-4 rounded-xl border border-[#DCE2EC] shadow-2xs space-y-3">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] block pb-2 border-b border-[#E5E8EE]">
                     Ficha Técnica de la Unidad
                   </span>
-                  <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
-                      <span className="text-slate-500 block">Número de Serie:</span>
-                      <span className="font-mono font-semibold text-slate-900">
+                      <span className="text-[11px] text-[#686B76] block">Número de Serie</span>
+                      <span className="font-mono font-semibold text-[#1D2B4E] break-all">
                         {unit.serie || 'Sin Serie (Lote)'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Tipo de Control:</span>
-                      <span className="font-semibold text-slate-900">
+                      <span className="text-[11px] text-[#686B76] block">Tipo de Control</span>
+                      <span className="font-semibold text-[#1D2B4E]">
                         {unit.tipoControl === 'SERIALIZADO' ? 'Serializado (1 u.)' : 'Por Cantidad'}
                       </span>
                     </div>
-                    <div className="col-span-2">
-                      <span className="text-slate-500 block">Origen:</span>
+                    {unit.horometro !== null && unit.horometro !== undefined && (
+                      <div className="sm:col-span-2 bg-[#F8FAFC] border border-[#E5E8EE] rounded-lg px-3 py-2 flex items-center justify-between">
+                        <span className="text-[11px] font-medium text-[#686B76]">Horómetro Actual</span>
+                        <span className="font-mono tabular-nums font-bold text-amber-700">
+                          {Number(unit.horometro).toLocaleString('es-NI')} hrs
+                        </span>
+                      </div>
+                    )}
+                    <div className="sm:col-span-2 pt-1 border-t border-[#E5E8EE]">
+                      <span className="text-[11px] text-[#686B76] block mb-1">Origen</span>
                       {unit.origenEquipo === 'PROVEEDOR' ? (
                         <OrigenProveedorNota
                           origenEquipo={unit.origenEquipo}
                           proveedorNombre={unit.proveedorNombre}
                           precioProveedor={unit.precioProveedor}
                           disponibleParaRenta={unit.disponibleParaRenta}
-                          className="block text-xs leading-tight text-slate-700"
+                          className="flex flex-col gap-1 text-xs leading-tight text-[#1D2B4E]"
                         />
                       ) : (
-                        <span className="font-semibold text-slate-900">Propio (flota BM)</span>
+                        <span className="font-semibold text-[#1D2B4E]">Propio (flota BM)</span>
                       )}
                       {unit.origenEquipo !== 'PROVEEDOR' && unit.disponibleParaRenta === false && (
-                        <span className="block font-bold text-slate-600">No disponible para rentar</span>
+                        <span className="block text-[11px] font-semibold text-red-700 mt-1">
+                          No disponible para rentar
+                        </span>
                       )}
                     </div>
-                    {unit.horometro !== null && unit.horometro !== undefined && (
-                      <div>
-                        <span className="text-slate-500 block">Horómetro Actual:</span>
-                        <span className="font-mono font-bold text-amber-800">
-                          {unit.horometro} hrs
-                        </span>
-                      </div>
-                    )}
                   </div>
-                </div>
+                </section>
 
+                {/* Edición de Origen (si tiene permisos) */}
                 {canEdit && onSaveOrigen && (
-                  <div className="space-y-2">
+                  <section className="space-y-2.5">
                     <OrigenEquipoFields
                       value={origen}
                       onChange={(next) => {
                         setOrigen(next);
+                        setOrigenSaveSuccess(null);
                         setOrigenErrors((prev) =>
                           origenEquipoFormHasErrors(prev) ? validateOrigenEquipoForm(next) : {},
                         );
                       }}
                       errors={origenErrors}
                     />
-                    {origenSaveError && <p className="text-[11px] text-rose-600">{origenSaveError}</p>}
+
+                    {origenSaveError && (
+                      <div
+                        role="alert"
+                        className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-px text-red-600" />
+                        <span className="flex-1 font-medium">{origenSaveError}</span>
+                        <button
+                          type="button"
+                          onClick={() => setOrigenSaveError(null)}
+                          aria-label="Cerrar error"
+                          className="text-red-600 hover:text-red-800"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {origenSaveSuccess && (
+                      <div
+                        role="status"
+                        className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-start gap-2"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-px text-emerald-600" />
+                        <span className="flex-1 font-medium">{origenSaveSuccess}</span>
+                        <button
+                          type="button"
+                          onClick={() => setOrigenSaveSuccess(null)}
+                          aria-label="Cerrar aviso"
+                          className="text-emerald-600 hover:text-emerald-800"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       disabled={isSavingOrigen}
@@ -207,8 +293,10 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
                         if (origenEquipoFormHasErrors(errores)) return;
                         setIsSavingOrigen(true);
                         setOrigenSaveError(null);
+                        setOrigenSaveSuccess(null);
                         try {
                           await onSaveOrigen(toOrigenEquipoWrite(origen));
+                          setOrigenSaveSuccess('Origen actualizado correctamente.');
                         } catch (err: unknown) {
                           const message =
                             err && typeof err === 'object' && 'response' in err
@@ -221,34 +309,34 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
                           setIsSavingOrigen(false);
                         }
                       }}
-                      className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl"
+                      className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-[#1D2B4E] hover:bg-[#14203C] disabled:opacity-50 rounded-lg transition-colors"
                     >
                       {isSavingOrigen ? 'Guardando...' : 'Guardar origen'}
                     </button>
-                  </div>
+                  </section>
                 )}
 
                 {/* 2. Asignación Actual / Cliente */}
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-2">
+                <section className="space-y-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] block">
                     Asignación y Ubicación Actual
                   </span>
 
                   {unit.clienteActual ? (
-                    <div className="bg-blue-50/50 border border-blue-200 rounded-xl p-4 space-y-3">
+                    <div className="bg-white border border-[#DCE2EC] rounded-xl p-4 shadow-2xs space-y-3">
                       <div className="flex items-start gap-3">
-                        <div className="p-2 rounded-lg bg-blue-100 text-blue-700">
+                        <div className="p-2 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] shrink-0">
                           <User className="w-4 h-4" />
                         </div>
-                        <div>
-                          <span className="text-[10px] text-blue-600 font-bold uppercase block">
+                        <div className="min-w-0">
+                          <span className="text-[10px] text-[#686B76] font-semibold uppercase tracking-wider block">
                             Arrendatario / Cliente
                           </span>
-                          <span className="text-sm font-bold text-slate-900 block">
+                          <span className="text-sm font-semibold text-[#1D2B4E] block truncate">
                             {unit.clienteActual.nombre}
                           </span>
                           {unit.clienteActual.telefono && (
-                            <span className="text-slate-500 text-[11px]">
+                            <span className="text-[#686B76] text-[11px] font-mono tabular-nums">
                               Tel: {unit.clienteActual.telefono}
                             </span>
                           )}
@@ -256,28 +344,29 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
                       </div>
 
                       {unit.contratoActual && (
-                        <div className="border-t border-blue-200/60 pt-3 grid grid-cols-2 gap-2 text-[11px]">
+                        <div className="border-t border-[#E5E8EE] pt-3 grid grid-cols-2 gap-2.5 text-[11px]">
                           <div>
-                            <span className="text-slate-500 block flex items-center gap-1">
-                              <FileText className="w-3 h-3 text-slate-400" /> Contrato:
+                            <span className="text-[#686B76] flex items-center gap-1">
+                              <FileText className="w-3 h-3 text-[#686B76]" /> Contrato
                             </span>
-                            <span className="font-mono font-bold text-blue-800">
+                            <span className="font-mono font-semibold text-[#1D2B4E] tabular-nums block mt-0.5">
                               #{unit.contratoActual.numero}
                             </span>
                           </div>
                           <div>
-                            <span className="text-slate-500 block flex items-center gap-1">
-                              <Calendar className="w-3 h-3 text-slate-400" /> Fecha inicio:
+                            <span className="text-[#686B76] flex items-center gap-1">
+                              <Calendar className="w-3 h-3 text-[#686B76]" /> Fecha inicio
                             </span>
-                            <span className="font-medium text-slate-800">
+                            <span className="font-mono font-medium text-[#1D2B4E] tabular-nums block mt-0.5">
                               {unit.contratoActual.fechaInicio}
                             </span>
                           </div>
-                          <div className="col-span-2 mt-1 bg-white p-2 rounded-lg border border-blue-200/80">
-                            <span className="text-slate-500 block flex items-center gap-1">
-                              <Clock className="w-3 h-3 text-amber-600" /> Devolución Prevista:
+                          <div className="col-span-2 bg-amber-50 p-2.5 rounded-lg border border-amber-200 flex items-center justify-between gap-2">
+                            <span className="text-amber-700 font-medium flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              Devolución prevista
                             </span>
-                            <span className="font-bold text-amber-900">
+                            <span className="font-mono font-semibold text-amber-700 tabular-nums">
                               {unit.contratoActual.fechaDevolucionPrevista}
                             </span>
                           </div>
@@ -285,25 +374,25 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
                       )}
                     </div>
                   ) : (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-3 text-emerald-800">
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-center gap-3 text-emerald-700">
                       <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
                       <div>
-                        <span className="font-bold block">Disponible en Bodega Central</span>
-                        <span className="text-[11px] text-emerald-700">
+                        <span className="font-semibold block">Disponible en Bodega Central</span>
+                        <span className="text-[11px] text-emerald-700/90">
                           No cuenta con contrato activo ni bloqueo por reserva.
                         </span>
                       </div>
                     </div>
                   )}
-                </div>
+                </section>
 
                 {/* 3. Historial de Mantenimiento y Reparaciones */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] tabular-nums">
                       Historial de Mantenimiento ({unit.historialMantenimiento?.length || 0})
                     </span>
-                    <Wrench className="w-3.5 h-3.5 text-slate-400" />
+                    <Wrench className="w-3.5 h-3.5 text-[#686B76]" />
                   </div>
 
                   {unit.historialMantenimiento && unit.historialMantenimiento.length > 0 ? (
@@ -311,45 +400,49 @@ export const UnitDetailDrawer: React.FC<UnitDetailDrawerProps> = ({
                       {unit.historialMantenimiento.map((m) => (
                         <div
                           key={m.id}
-                          className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-1"
+                          className="bg-white p-3.5 rounded-xl border border-[#DCE2EC] shadow-2xs space-y-1.5"
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <span
-                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded border uppercase tracking-wider ${
                                 m.tipo === 'CORRECTIVO'
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : 'bg-blue-100 text-blue-800'
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : 'bg-[#EEF2F8] text-[#1D2B4E] border-[#DCE2EC]'
                               }`}
                             >
                               {m.tipo}
                             </span>
-                            <span className="text-[11px] text-slate-500 font-mono">{m.fecha}</span>
+                            <span className="text-[11px] text-[#686B76] font-mono tabular-nums">{m.fecha}</span>
                           </div>
-                          <p className="text-xs text-slate-800 font-medium">{m.descripcion}</p>
-                          {m.tecnicoResponsable && (
-                            <span className="text-[11px] text-slate-500 block">
-                              Técnico: {m.tecnicoResponsable}
-                            </span>
-                          )}
+                          <p className="text-xs text-[#1D2B4E] font-medium leading-relaxed">{m.descripcion}</p>
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#686B76]">
+                            <span>{m.tecnicoResponsable ? `Técnico: ${m.tecnicoResponsable}` : ''}</span>
+                            {m.costo !== null && m.costo !== undefined && (
+                              <span className="font-mono tabular-nums font-semibold text-[#1D2B4E]">
+                                {formatCordobas(m.costo)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-center text-slate-400 italic">
+                    <div className="bg-white p-4 rounded-xl border border-[#DCE2EC] text-center text-[#686B76]">
                       Sin registros de averías o mantenimiento preventivo.
                     </div>
                   )}
-                </div>
+                </section>
               </>
             )}
           </div>
 
-          {/* Footer */}
-          <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end">
+          {/* Footer sticky */}
+          <div className="px-4 sm:px-5 py-3 border-t border-[#E5E8EE] bg-white flex justify-end pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
+              disabled={isSavingOrigen}
+              className="w-full sm:w-auto px-4 py-2 bg-white hover:bg-[#F4F6F9] text-[#1D2B4E] border border-[#DCE2EC] font-semibold text-xs rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDC62B]"
             >
               Cerrar Panel
             </button>

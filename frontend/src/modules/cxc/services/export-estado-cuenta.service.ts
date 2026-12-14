@@ -1,5 +1,8 @@
 import ExcelJS from 'exceljs';
 import type {
+  AntiguedadResponse,
+  ClienteCarteraGroup,
+  DocumentoCarteraItem,
   EstadoCuentaResponse,
   MonedaTipo,
   TodosEstadosCuentaResponse,
@@ -8,19 +11,19 @@ import type {
 const BANNER_FILL: ExcelJS.Fill = {
   type: 'pattern',
   pattern: 'solid',
-  fgColor: { argb: 'FF0F172A' },
+  fgColor: { argb: 'FF1D2B4E' },
 };
 
 const HEADER_FILL: ExcelJS.Fill = {
   type: 'pattern',
   pattern: 'solid',
-  fgColor: { argb: 'FF1E293B' },
+  fgColor: { argb: 'FF1D2B4E' },
 };
 
 const TOTALS_FILL: ExcelJS.Fill = {
   type: 'pattern',
   pattern: 'solid',
-  fgColor: { argb: 'FFE0F2FE' },
+  fgColor: { argb: 'FFFEF0C7' },
 };
 
 const ZEBRA_FILL: ExcelJS.Fill = {
@@ -209,6 +212,8 @@ function populateClientStatementSheet(
       to: { row: totalsRowIdx - 1, column: 7 },
     };
   }
+
+  ws.views = [{ state: 'frozen', ySplit: headerRowIdx }];
 
   ws.columns = [
     { width: 14 },
@@ -708,6 +713,385 @@ export async function exportAccountingEstadosFinancierosExcel(data: {
   const buffer = await wb.xlsx.writeBuffer();
   const dateTag = new Date().toISOString().slice(0, 10);
   const fileName = `Estados_Cuenta_y_Financieros_BM_${dateTag}.xlsx`;
+  downloadBlob(
+    new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+    fileName,
+  );
+  return fileName;
+}
+
+
+export async function buildAntiguedadCarteraWorkbook(params: {
+  data: AntiguedadResponse;
+  clientes: ClienteCarteraGroup[];
+  documentos: DocumentoCarteraItem[];
+  moneda: MonedaTipo;
+}): Promise<ExcelJS.Workbook> {
+  const { data, clientes, documentos, moneda } = params;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'BM Construcciones ERP';
+  wb.created = new Date();
+
+  const numFmt = currencyFmt(moneda);
+  const tramos = data.tramosDefinidos || [];
+  const fechaCorte = data.parametrosActivos?.fechaCorte || new Date().toISOString().slice(0, 10);
+  const tasaBcn = data.parametrosActivos?.tipoCambioBcn || 36.6243;
+
+  // =========================================================================
+  // HOJA 1: Cartera por Cliente (con tramos, filtros y totales)
+  // =========================================================================
+  const wsClientes = wb.addWorksheet('Cartera por Cliente');
+  const totalColsClientes = 5 + tramos.length + 2;
+  const lastColClientes = wsClientes.getColumn(totalColsClientes).letter;
+
+  wsClientes.mergeCells(`A1:${lastColClientes}1`);
+  wsClientes.getCell('A1').value = `BM CONSTRUCCIONES — ANTIGÜEDAD DE CARTERA POR CLIENTE (${moneda})`;
+  wsClientes.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+  wsClientes.getCell('A1').fill = BANNER_FILL;
+  wsClientes.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsClientes.getRow(1).height = 28;
+
+  wsClientes.mergeCells(`A2:${lastColClientes}2`);
+  wsClientes.getCell('A2').value = `Fecha corte: ${fechaCorte}  |  Criterio: ${data.parametrosActivos?.criterioFecha || 'VENCIMIENTO'}  |  TC BCN: ${tasaBcn}  |  Clientes: ${clientes.length}  |  Documentos: ${documentos.length}`;
+  wsClientes.getCell('A2').font = { bold: true, size: 10, color: { argb: 'FF1D2B4E' } };
+  wsClientes.getRow(2).height = 20;
+
+  const headerCliRowIdx = 4;
+  const headerCli = wsClientes.getRow(headerCliRowIdx);
+  headerCli.values = [
+    'Cliente',
+    'RUC / Cédula',
+    'Tipo Cliente',
+    'Vendedor',
+    'Docs',
+    ...tramos.map((t) => `${t.nombre} (${moneda})`),
+    `Saldo Total (${moneda})`,
+    '% Cartera',
+  ];
+  headerCli.height = 24;
+  headerCli.eachCell((cell) => {
+    cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    cell.fill = HEADER_FILL;
+    cell.border = BORDER_THIN;
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  });
+
+  const sumTramos: Record<string, number> = {};
+  tramos.forEach((t) => (sumTramos[t.id] = 0));
+  let granTotalClientes = 0;
+
+  clientes.forEach((c, idx) => {
+    const r = wsClientes.getRow(headerCliRowIdx + 1 + idx);
+    const tramoValues = tramos.map((t) => {
+      const val = Number(c.tramos?.[t.id] || 0);
+      sumTramos[t.id] += val;
+      return val;
+    });
+    const saldoCli = Number(c.saldoTotalVisualizado || 0);
+    granTotalClientes += saldoCli;
+
+    r.values = [
+      c.clienteNombre,
+      c.clienteRuc || 'Sin RUC',
+      c.tipoCliente || 'General',
+      c.vendedorNombre || 'Sin asignar',
+      c.totalDocumentos,
+      ...tramoValues,
+      saldoCli,
+      Number(c.porcentajeTotal || 0) / 100,
+    ];
+    r.eachCell((cell, colNum) => {
+      cell.border = BORDER_THIN;
+      if (idx % 2 === 1) cell.fill = ZEBRA_FILL;
+      if (colNum === 5) cell.alignment = { horizontal: 'center' };
+      if (colNum >= 6 && colNum <= 6 + tramos.length) {
+        cell.numFmt = numFmt;
+        cell.alignment = { horizontal: 'right' };
+      }
+      if (colNum === totalColsClientes) {
+        cell.numFmt = '0.00%';
+        cell.alignment = { horizontal: 'right' };
+      }
+    });
+  });
+
+  const totCliRowIdx = headerCliRowIdx + 1 + clientes.length;
+  const totCliRow = wsClientes.getRow(totCliRowIdx);
+  totCliRow.values = [
+    'TOTAL CARTERA',
+    '',
+    '',
+    '',
+    clientes.reduce((s, c) => s + Number(c.totalDocumentos || 0), 0),
+    ...tramos.map((t) => Math.round((sumTramos[t.id] || 0) * 100) / 100),
+    Math.round(granTotalClientes * 100) / 100,
+    clientes.length > 0 ? 1 : 0,
+  ];
+  totCliRow.font = { bold: true, size: 10, color: { argb: 'FF1D2B4E' } };
+  totCliRow.eachCell((cell, colNum) => {
+    cell.fill = TOTALS_FILL;
+    cell.border = BORDER_THIN;
+    if (colNum === 5) cell.alignment = { horizontal: 'center' };
+    if (colNum >= 6 && colNum <= 6 + tramos.length) {
+      cell.numFmt = numFmt;
+      cell.alignment = { horizontal: 'right' };
+    }
+    if (colNum === totalColsClientes) {
+      cell.numFmt = '0.00%';
+      cell.alignment = { horizontal: 'right' };
+    }
+  });
+
+  if (clientes.length > 0) {
+    wsClientes.autoFilter = {
+      from: { row: headerCliRowIdx, column: 1 },
+      to: { row: totCliRowIdx - 1, column: totalColsClientes },
+    };
+  }
+  wsClientes.views = [{ state: 'frozen', ySplit: headerCliRowIdx }];
+  wsClientes.columns = [
+    { width: 34 },
+    { width: 18 },
+    { width: 16 },
+    { width: 22 },
+    { width: 9 },
+    ...tramos.map(() => ({ width: 17 })),
+    { width: 20 },
+    { width: 12 },
+  ];
+
+  // =========================================================================
+  // HOJA 2: Detalle de Documentos (Facturas, ND y Cuotas de Arreglo)
+  // =========================================================================
+  const wsDocs = wb.addWorksheet('Detalle Documentos');
+  wsDocs.mergeCells('A1:K1');
+  wsDocs.getCell('A1').value = `BM CONSTRUCCIONES — DETALLE DE DOCUMENTOS EN CARTERA (${moneda})`;
+  wsDocs.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+  wsDocs.getCell('A1').fill = BANNER_FILL;
+  wsDocs.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsDocs.getRow(1).height = 28;
+
+  wsDocs.mergeCells('A2:K2');
+  wsDocs.getCell('A2').value = `Fecha corte: ${fechaCorte}  |  Total documentos: ${documentos.length}  |  TC BCN: ${tasaBcn}`;
+  wsDocs.getCell('A2').font = { bold: true, size: 10, color: { argb: 'FF1D2B4E' } };
+  wsDocs.getRow(2).height = 20;
+
+  const headerDocRowIdx = 4;
+  const headerDoc = wsDocs.getRow(headerDocRowIdx);
+  headerDoc.values = [
+    'Folio',
+    'Tipo Documento',
+    'Cliente',
+    'RUC / Cédula',
+    'Sucursal',
+    'Fecha Emisión',
+    'Fecha Vence',
+    'Días Mora',
+    'Tramo',
+    'Estado',
+    `Saldo Pendiente (${moneda})`,
+  ];
+  headerDoc.height = 24;
+  headerDoc.eachCell((cell) => {
+    cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    cell.fill = HEADER_FILL;
+    cell.border = BORDER_THIN;
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  let totalDocsSaldo = 0;
+  documentos.forEach((d, idx) => {
+    const saldo = Number(d.saldoPendienteVisualizado || 0);
+    totalDocsSaldo += saldo;
+    const r = wsDocs.getRow(headerDocRowIdx + 1 + idx);
+    r.values = [
+      d.folio,
+      d.tipoDocumento,
+      d.clienteNombre,
+      d.clienteRuc || 'Sin RUC',
+      d.sucursalNombre || 'General',
+      formatDateEs(d.fechaEmision),
+      formatDateEs(d.fechaVence),
+      Number(d.diasMora || 0),
+      d.tramoNombre,
+      d.estado,
+      saldo,
+    ];
+    r.eachCell((cell, colNum) => {
+      cell.border = BORDER_THIN;
+      if (idx % 2 === 1) cell.fill = ZEBRA_FILL;
+      if (colNum === 6 || colNum === 7 || colNum === 8 || colNum === 10) {
+        cell.alignment = { horizontal: 'center' };
+      }
+      if (colNum === 8 && Number(d.diasMora || 0) > 60) {
+        cell.font = { bold: true, color: { argb: 'FFB91C1C' } };
+      } else if (colNum === 8 && Number(d.diasMora || 0) > 0) {
+        cell.font = { bold: true, color: { argb: 'FFB45309' } };
+      }
+      if (colNum === 11) {
+        cell.numFmt = numFmt;
+        cell.alignment = { horizontal: 'right' };
+      }
+    });
+  });
+
+  const totDocRowIdx = headerDocRowIdx + 1 + documentos.length;
+  const totDocRow = wsDocs.getRow(totDocRowIdx);
+  totDocRow.values = [
+    'TOTAL DOCUMENTOS',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    documentos.length,
+    Math.round(totalDocsSaldo * 100) / 100,
+  ];
+  totDocRow.font = { bold: true, size: 10, color: { argb: 'FF1D2B4E' } };
+  totDocRow.eachCell((cell, colNum) => {
+    cell.fill = TOTALS_FILL;
+    cell.border = BORDER_THIN;
+    if (colNum === 10) cell.alignment = { horizontal: 'center' };
+    if (colNum === 11) {
+      cell.numFmt = numFmt;
+      cell.alignment = { horizontal: 'right' };
+    }
+  });
+
+  if (documentos.length > 0) {
+    wsDocs.autoFilter = {
+      from: { row: headerDocRowIdx, column: 1 },
+      to: { row: totDocRowIdx - 1, column: 11 },
+    };
+  }
+  wsDocs.views = [{ state: 'frozen', ySplit: headerDocRowIdx }];
+  wsDocs.columns = [
+    { width: 22 },
+    { width: 16 },
+    { width: 32 },
+    { width: 18 },
+    { width: 18 },
+    { width: 14 },
+    { width: 14 },
+    { width: 11 },
+    { width: 16 },
+    { width: 14 },
+    { width: 20 },
+  ];
+
+  // =========================================================================
+  // HOJA 3: Resumen por Tramo
+  // =========================================================================
+  const wsTramos = wb.addWorksheet('Resumen por Tramo');
+  wsTramos.mergeCells('A1:E1');
+  wsTramos.getCell('A1').value = `BM CONSTRUCCIONES — RESUMEN DE CARTERA POR TRAMO (${moneda})`;
+  wsTramos.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+  wsTramos.getCell('A1').fill = BANNER_FILL;
+  wsTramos.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsTramos.getRow(1).height = 28;
+
+  const hTramoRow = wsTramos.getRow(3);
+  hTramoRow.values = [
+    'Tramo de Antigüedad',
+    'Documentos',
+    `Monto (${moneda})`,
+    'Monto (C$)',
+    '% Participación',
+  ];
+  hTramoRow.height = 24;
+  hTramoRow.eachCell((cell) => {
+    cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    cell.fill = HEADER_FILL;
+    cell.border = BORDER_THIN;
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  (data.kpisPorTramo || []).forEach((k, idx) => {
+    const r = wsTramos.getRow(4 + idx);
+    r.values = [
+      k.nombre,
+      k.cantidadDocumentos,
+      Number(k.montoVisualizado || 0),
+      Number(k.montoCordobas || 0),
+      Number(k.porcentaje || 0) / 100,
+    ];
+    r.eachCell((cell, colNum) => {
+      cell.border = BORDER_THIN;
+      if (idx % 2 === 1) cell.fill = ZEBRA_FILL;
+      if (colNum === 2) cell.alignment = { horizontal: 'center' };
+      if (colNum === 3) {
+        cell.numFmt = numFmt;
+        cell.alignment = { horizontal: 'right' };
+      }
+      if (colNum === 4) {
+        cell.numFmt = currencyFmt('NIO');
+        cell.alignment = { horizontal: 'right' };
+      }
+      if (colNum === 5) {
+        cell.numFmt = '0.00%';
+        cell.alignment = { horizontal: 'right' };
+      }
+    });
+  });
+
+  const totTramoIdx = 4 + (data.kpisPorTramo || []).length;
+  const totTramo = wsTramos.getRow(totTramoIdx);
+  totTramo.values = [
+    'TOTAL CARTERA',
+    data.resumenGlobal?.totalDocumentos || 0,
+    data.resumenGlobal?.totalCarteraVisualizada || 0,
+    data.resumenGlobal?.totalCarteraCordobas || 0,
+    1,
+  ];
+  totTramo.font = { bold: true, size: 10, color: { argb: 'FF1D2B4E' } };
+  totTramo.eachCell((cell, colNum) => {
+    cell.fill = TOTALS_FILL;
+    cell.border = BORDER_THIN;
+    if (colNum === 2) cell.alignment = { horizontal: 'center' };
+    if (colNum === 3) {
+      cell.numFmt = numFmt;
+      cell.alignment = { horizontal: 'right' };
+    }
+    if (colNum === 4) {
+      cell.numFmt = currencyFmt('NIO');
+      cell.alignment = { horizontal: 'right' };
+    }
+    if (colNum === 5) {
+      cell.numFmt = '0.00%';
+      cell.alignment = { horizontal: 'right' };
+    }
+  });
+  wsTramos.autoFilter = {
+    from: { row: 3, column: 1 },
+    to: { row: totTramoIdx - 1, column: 5 },
+  };
+  wsTramos.views = [{ state: 'frozen', ySplit: 3 }];
+  wsTramos.columns = [
+    { width: 28 },
+    { width: 14 },
+    { width: 20 },
+    { width: 20 },
+    { width: 16 },
+  ];
+
+  return wb;
+}
+
+export async function exportAntiguedadCarteraExcel(params: {
+  data: AntiguedadResponse;
+  clientes: ClienteCarteraGroup[];
+  documentos: DocumentoCarteraItem[];
+  moneda: MonedaTipo;
+}): Promise<string> {
+  const wb = await buildAntiguedadCarteraWorkbook(params);
+  const buffer = await wb.xlsx.writeBuffer();
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const fileName = `Antiguedad_Cartera_${params.moneda}_${dateTag}.xlsx`;
   downloadBlob(
     new Blob([buffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

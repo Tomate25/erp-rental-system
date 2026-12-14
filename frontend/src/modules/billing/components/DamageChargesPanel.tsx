@@ -9,13 +9,22 @@ import {
   ArrowLeft,
   X,
   Package,
+  ArrowRight,
+  Loader2,
+  Wrench,
 } from 'lucide-react';
-import type { Factura, GastoReparacion, ReparacionRetorno, RetornoConDanos } from '../types/billing.types';
+import type {
+  Factura,
+  GastoReparacion,
+  ReparacionRetorno,
+  RetornoConDanos,
+} from '../types/billing.types';
 import { invoiceDamageReturn, saveRepair } from '../services/billing.api';
 import { getInsumos } from '../../insumos/services/insumo.api';
 import type { Insumo } from '../../insumos/types/insumo.types';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { serverErrorMessage } from '../../../shared/utils/errors';
 
 type Props = {
   returns: RetornoConDanos[];
@@ -26,10 +35,16 @@ type Props = {
   canInvoice: boolean;
 };
 
+interface EditableRepairExpense extends GastoReparacion {
+  unitPrice?: number;
+  stockMax?: number;
+  unidadMedida?: string;
+}
+
 const emptyExpense = (
   chargeable = true,
   tipo: 'REPUESTO' | 'MANO_OBRA' | 'TERCERO' = 'REPUESTO',
-): GastoReparacion => ({
+): EditableRepairExpense => ({
   tipo,
   descripcion: '',
   monto: 0,
@@ -37,6 +52,16 @@ const emptyExpense = (
   comprobanteUrl: '',
   cobrableCliente: chargeable,
 });
+
+function computeExpenseTotalWithIva(expense: GastoReparacion): number {
+  const m = Number(expense.monto || 0);
+  if (expense.aplicaIva === 'MAS_IVA') {
+    const sub = Math.round(m * 100) / 100;
+    const iv = Math.round(sub * 0.15 * 100) / 100;
+    return Math.round((sub + iv) * 100) / 100;
+  }
+  return Math.round(m * 100) / 100;
+}
 
 function isReturnFinalizado(retorno: RetornoConDanos): boolean {
   if (retorno.facturaCargo) return true;
@@ -53,11 +78,15 @@ function RepairEditor({
   onRefresh: () => Promise<void>;
   editable: boolean;
 }) {
-  const [expenses, setExpenses] = useState<GastoReparacion[]>(
+  const [expenses, setExpenses] = useState<EditableRepairExpense[]>(
     repair.gastos?.length
       ? repair.gastos.map((g) => ({
           ...g,
           aplicaIva: g.aplicaIva || (g.tipo === 'MANO_OBRA' ? 'EXENTO' : 'INCLUIDO'),
+          unitPrice:
+            g.insumoId && g.cantidad && Number(g.cantidad) > 0
+              ? Math.round((Number(g.monto) / Number(g.cantidad)) * 100) / 100
+              : undefined,
         }))
       : [emptyExpense(repair.cobrableCliente)],
   );
@@ -79,7 +108,8 @@ function RepairEditor({
     const insumo = catalogoInsumos.find((i) => i.id === insumoId);
     if (!insumo) return;
 
-    const costo = Number(insumo.precioVenta || insumo.costoUnitario || 0);
+    const unitPrice = Number(insumo.precioVenta || insumo.costoUnitario || 0);
+    const stockMax = Number(insumo.stockActual || 0);
     const tratamientoIva: 'INCLUIDO' | 'EXENTO' | 'MAS_IVA' = !insumo.aplicaIva
       ? 'EXENTO'
       : insumo.costoIncluyeIva
@@ -91,12 +121,15 @@ function RepairEditor({
       {
         tipo: 'REPUESTO',
         descripcion: `[INSUMO] ${insumo.nombre}`,
-        monto: costo,
+        monto: Math.round(unitPrice * 100) / 100,
         aplicaIva: tratamientoIva,
         insumoId: insumo.id,
         cantidad: 1,
         comprobanteUrl: '',
         cobrableCliente: repair.cobrableCliente,
+        unitPrice,
+        stockMax,
+        unidadMedida: insumo.unidadMedida,
       },
     ]);
     setSelectedInsumoId('');
@@ -135,11 +168,16 @@ function RepairEditor({
     };
   }, [expenses]);
 
-  const update = (index: number, field: keyof GastoReparacion, value: string | number | boolean) => {
+  const update = (
+    index: number,
+    field: keyof EditableRepairExpense,
+    value: string | number | boolean,
+  ) => {
     setExpenses((current) =>
       current.map((expense, position) => {
         if (position !== index) return expense;
-        const updated = { ...expense, [field]: value };
+        const updated: EditableRepairExpense = { ...expense, [field]: value };
+
         if (field === 'tipo') {
           if (value === 'MANO_OBRA' && expense.aplicaIva === 'INCLUIDO') {
             updated.aplicaIva = 'EXENTO';
@@ -147,37 +185,93 @@ function RepairEditor({
             updated.aplicaIva = 'INCLUIDO';
           }
         }
+
+        if (field === 'cantidad' && expense.insumoId) {
+          const catalogItem = catalogoInsumos.find((i) => i.id === expense.insumoId);
+          const availableStock =
+            catalogItem !== undefined
+              ? Number(catalogItem.stockActual || 0)
+              : expense.stockMax;
+          const unitPrice =
+            expense.unitPrice ??
+            (catalogItem
+              ? Number(catalogItem.precioVenta || catalogItem.costoUnitario || 0)
+              : expense.cantidad && Number(expense.cantidad) > 0
+                ? Number(expense.monto) / Number(expense.cantidad)
+                : Number(expense.monto || 0));
+
+          const parsedQty = Number(value);
+          const clampedQty =
+            Number.isFinite(parsedQty) && parsedQty > 0
+              ? availableStock !== undefined && availableStock > 0
+                ? Math.min(parsedQty, availableStock)
+                : parsedQty
+              : 0;
+
+          updated.cantidad = clampedQty;
+          updated.unitPrice = unitPrice;
+          updated.monto = Math.round(unitPrice * clampedQty * 100) / 100;
+        }
+
         return updated;
       }),
     );
   };
 
   const submit = async () => {
-    if (
-      expenses.some(
-        (expense) =>
-          !expense.descripcion.trim() ||
-          !Number.isFinite(Number(expense.monto)) ||
-          Number(expense.monto) <= 0,
-      )
-    ) {
-      setError('Cada gasto necesita descripción y monto mayor que cero.');
-      return;
+    for (const expense of expenses) {
+      if (
+        !expense.descripcion.trim() ||
+        !Number.isFinite(Number(expense.monto)) ||
+        Number(expense.monto) <= 0
+      ) {
+        setError('Cada gasto necesita descripción y monto mayor que cero.');
+        return;
+      }
+
+      if (expense.insumoId) {
+        const qty = Number(expense.cantidad || 0);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          setError(`Indique una cantidad válida para "${expense.descripcion}".`);
+          return;
+        }
+        const catalogItem = catalogoInsumos.find((i) => i.id === expense.insumoId);
+        const availableStock =
+          catalogItem !== undefined ? Number(catalogItem.stockActual || 0) : expense.stockMax;
+        if (availableStock !== undefined && qty > availableStock) {
+          setError(
+            `La cantidad de "${expense.descripcion}" (${qty}) excede el stock disponible (${availableStock}).`,
+          );
+          return;
+        }
+      }
     }
+
     setSaving(true);
     setError('');
     try {
-      await saveRepair(
-        repair.id,
-        expenses.map((expense) => ({
-          ...expense,
-          monto: Number(expense.monto),
+      const sanitizedPayload: GastoReparacion[] = expenses.map((expense) => {
+        const clean: GastoReparacion = {
+          tipo: expense.tipo,
+          descripcion: expense.descripcion.trim(),
+          monto: Math.round(Number(expense.monto) * 100) / 100,
           aplicaIva: expense.aplicaIva || (expense.tipo === 'MANO_OBRA' ? 'EXENTO' : 'INCLUIDO'),
-        })),
-      );
+          cobrableCliente: expense.cobrableCliente !== false,
+        };
+        if (expense.comprobanteUrl?.trim()) {
+          clean.comprobanteUrl = expense.comprobanteUrl.trim();
+        }
+        if (expense.insumoId) {
+          clean.insumoId = expense.insumoId;
+          clean.cantidad = Number(expense.cantidad || 1);
+        }
+        return clean;
+      });
+
+      await saveRepair(repair.id, sanitizedPayload);
       await onRefresh();
     } catch (reason: any) {
-      setError(reason.response?.data?.message || 'No se pudo guardar la reparación.');
+      setError(serverErrorMessage(reason, 'No se pudo guardar la reparación.'));
     } finally {
       setSaving(false);
     }
@@ -185,21 +279,23 @@ function RepairEditor({
 
   if (repair.estado === 'COMPLETADO') {
     return (
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-emerald-900 font-extrabold flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Reparación terminada
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-emerald-900 font-semibold flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            Reparación terminada
           </span>
-          <span className="text-xs font-black font-mono text-emerald-900">
+          <span className="text-xs font-bold text-emerald-900 tabular-nums">
             Costo real: {formatCurrency(repair.costo)}
           </span>
         </div>
+
         {repair.gastos && repair.gastos.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-emerald-200/60">
-            <span className="text-[10px] font-extrabold uppercase text-emerald-800 tracking-wider block">
-              Desglose de gastos registrados:
+          <div className="space-y-1.5 pt-2.5 border-t border-emerald-200/70">
+            <span className="text-[11px] font-semibold uppercase text-emerald-800 tracking-wider block">
+              Desglose de gastos registrados
             </span>
-            <div className="divide-y divide-emerald-200/40 text-xs">
+            <div className="divide-y divide-emerald-200/50 text-xs">
               {repair.gastos.map((g, idx) => {
                 const ivaLabel =
                   g.aplicaIva === 'EXENTO'
@@ -207,20 +303,37 @@ function RepairEditor({
                     : g.aplicaIva === 'MAS_IVA'
                       ? '+15% IVA'
                       : 'IVA Incluido';
+                const lineTotal = computeExpenseTotalWithIva(g);
+
                 return (
-                  <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
+                  <div
+                    key={idx}
+                    className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                  >
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
                         {g.tipo}
                       </span>
-                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100/70 border border-emerald-300 text-emerald-900">
+                      <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-emerald-100/80 border border-emerald-300 text-emerald-900">
                         {ivaLabel}
                       </span>
-                      <span className="text-gray-700 font-medium">{g.descripcion}</span>
+                      {g.cantidad && Number(g.cantidad) > 0 && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#DCE2EC] text-[#1D2B4E] tabular-nums">
+                          Cant: {Number(g.cantidad)}
+                        </span>
+                      )}
+                      <span className="text-[#1D2B4E] font-medium">{g.descripcion}</span>
                     </div>
-                    <span className="font-mono font-bold text-gray-900 whitespace-nowrap">
-                      {formatCurrency(g.monto)}
-                    </span>
+                    <div className="text-right whitespace-nowrap tabular-nums">
+                      <span className="font-semibold text-[#1D2B4E]">
+                        {formatCurrency(lineTotal)}
+                      </span>
+                      {g.aplicaIva === 'MAS_IVA' && (
+                        <span className="text-[10px] text-[#686B76] block">
+                          Base: {formatCurrency(g.monto)} + 15%
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -233,113 +346,228 @@ function RepairEditor({
 
   if (!editable) {
     return (
-      <p className="text-xs text-[#747780]">
+      <p className="text-xs text-[#686B76] bg-[#F8FAFC] border border-[#E5E8EE] rounded-xl px-3.5 py-2.5">
         Reparación en proceso. Taller registrará los gastos reales antes de facturar.
       </p>
     );
   }
 
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/70 pb-2">
-        <span className="text-xs font-bold text-amber-950 uppercase tracking-wide">Gastos reales de reparación</span>
-        <div className="flex items-center gap-4 text-xs">
-          <span className="text-gray-700">Subtotal: <strong className="font-mono text-gray-900">{formatCurrency(subtotalTotal)}</strong></span>
-          <span className="text-gray-700">IVA (15%): <strong className="font-mono text-gray-900">{formatCurrency(ivaTotal)}</strong></span>
-          <span className="font-bold text-amber-950">Total Facturable: <strong className="font-mono font-black">{formatCurrency(totalFacturable)}</strong></span>
+    <div className="rounded-xl border border-[#DCE2EC] bg-[#F8FAFC] p-3.5 sm:p-4 space-y-3">
+      {/* Header resumen montos */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E8EE] pb-2.5">
+        <span className="text-xs font-semibold text-[#1D2B4E] uppercase tracking-wider">
+          Gastos reales de reparación
+        </span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+          <span className="text-[#686B76]">
+            Subtotal: <strong className="text-[#1D2B4E]">{formatCurrency(subtotalTotal)}</strong>
+          </span>
+          <span className="text-[#686B76]">
+            IVA (15%): <strong className="text-[#1D2B4E]">{formatCurrency(ivaTotal)}</strong>
+          </span>
+          <span className="font-semibold text-[#1D2B4E] bg-[#FEF0C7] border border-[#FDC62B]/60 px-2.5 py-0.5 rounded-lg">
+            Total Facturable: {formatCurrency(totalFacturable)}
+          </span>
         </div>
       </div>
-      {expenses.map((expense, index) => (
+
+      {/* Lista de gastos: tarjetas responsivas limpias */}
+      <div className="space-y-2.5">
+        {expenses.map((expense, index) => {
+          const catalogItem = expense.insumoId
+            ? catalogoInsumos.find((i) => i.id === expense.insumoId)
+            : undefined;
+          const availableStock =
+            catalogItem !== undefined ? Number(catalogItem.stockActual || 0) : expense.stockMax;
+          const unitLabel = catalogItem?.unidadMedida || expense.unidadMedida || 'UND';
+          const unitPrice =
+            expense.unitPrice ??
+            (catalogItem
+              ? Number(catalogItem.precioVenta || catalogItem.costoUnitario || 0)
+              : expense.cantidad && Number(expense.cantidad) > 0
+                ? Math.round((Number(expense.monto) / Number(expense.cantidad)) * 100) / 100
+                : undefined);
+
+          return (
+            <div
+              key={index}
+              className="rounded-xl border border-[#DCE2EC] bg-white p-3 space-y-2.5 shadow-2xs"
+            >
+              {/* Fila 1: Tipo + Descripción + Quitar */}
+              <div className="flex items-start gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-2 flex-1 min-w-0">
+                  <div>
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block mb-1">
+                      Tipo
+                    </label>
+                    <select
+                      value={expense.tipo}
+                      onChange={(event) => update(index, 'tipo', event.target.value)}
+                      className="precision-input text-xs py-2"
+                      aria-label="Tipo de gasto"
+                    >
+                      <option value="REPUESTO">Repuesto</option>
+                      <option value="MANO_OBRA">Mano de obra</option>
+                      <option value="TERCERO">Servicio externo</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block mb-1">
+                      Descripción
+                    </label>
+                    <input
+                      value={expense.descripcion}
+                      onChange={(event) => update(index, 'descripcion', event.target.value)}
+                      className="precision-input text-xs py-2"
+                      placeholder="Descripción del repuesto o servicio"
+                      aria-label="Descripción del gasto"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpenses((current) => current.filter((_, position) => position !== index))
+                  }
+                  className="mt-5 p-2 rounded-lg text-red-600 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+                  aria-label="Quitar gasto"
+                  title="Quitar gasto"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Fila 2: Cantidad (si insumo) + Monto + IVA + Comprobante + Cobrar */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+                {expense.insumoId && (
+                  <div className="lg:col-span-2">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block mb-1">
+                      Cantidad ({unitLabel})
+                    </label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      max={availableStock && availableStock > 0 ? availableStock : undefined}
+                      step="1"
+                      value={expense.cantidad ?? 1}
+                      onChange={(event) => update(index, 'cantidad', event.target.value)}
+                      className="precision-input text-xs py-2 tabular-nums"
+                      aria-label="Cantidad de insumo"
+                    />
+                    <div className="flex items-center justify-between gap-1 mt-1 text-[10px] text-[#686B76] tabular-nums">
+                      {availableStock !== undefined && (
+                        <span>
+                          Disp: {availableStock} {unitLabel}
+                        </span>
+                      )}
+                      {unitPrice !== undefined && <span>{formatCurrency(unitPrice)} c/u</span>}
+                    </div>
+                  </div>
+                )}
+
+                <div className={expense.insumoId ? 'lg:col-span-2' : 'lg:col-span-3'}>
+                  <label className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block mb-1">
+                    Monto (C$)
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={expense.monto || ''}
+                    onChange={(event) => update(index, 'monto', event.target.value)}
+                    className="precision-input text-xs py-2 tabular-nums"
+                    placeholder="0.00"
+                    aria-label="Monto del gasto"
+                  />
+                </div>
+
+                <div className="lg:col-span-3">
+                  <label className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block mb-1">
+                    Tratamiento IVA
+                  </label>
+                  <select
+                    value={expense.aplicaIva || (expense.tipo === 'MANO_OBRA' ? 'EXENTO' : 'INCLUIDO')}
+                    onChange={(event) => update(index, 'aplicaIva', event.target.value)}
+                    className="precision-input text-xs py-2"
+                    aria-label="Tratamiento de IVA"
+                    title="Tratamiento de IVA"
+                  >
+                    <option value="INCLUIDO">Ya incluye IVA (15%)</option>
+                    <option value="EXENTO">Exento / Sin IVA (0%)</option>
+                    <option value="MAS_IVA">+ 15% IVA adicional</option>
+                  </select>
+                </div>
+
+                <div className={expense.insumoId ? 'lg:col-span-3' : 'lg:col-span-4'}>
+                  <label className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block mb-1">
+                    Comprobante (opcional)
+                  </label>
+                  <input
+                    value={expense.comprobanteUrl || ''}
+                    onChange={(event) => update(index, 'comprobanteUrl', event.target.value)}
+                    className="precision-input text-xs py-2"
+                    placeholder="URL o referencia"
+                    aria-label="Comprobante del gasto"
+                  />
+                </div>
+
+                <div className="lg:col-span-2 flex items-center lg:justify-end pb-1.5">
+                  <label className="text-xs font-medium text-[#1D2B4E] flex items-center gap-1.5 cursor-pointer whitespace-nowrap select-none">
+                    <input
+                      type="checkbox"
+                      checked={expense.cobrableCliente !== false}
+                      onChange={(event) => update(index, 'cobrableCliente', event.target.checked)}
+                      className="rounded border-[#DCE2EC] text-[#1D2B4E] focus:ring-[#FDC62B]"
+                    />
+                    Cobrar cliente
+                  </label>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {error && (
         <div
-          key={index}
-          className="grid grid-cols-1 md:grid-cols-[105px_1fr_95px_140px_1fr_auto_auto] gap-2 items-center"
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-medium text-red-700 flex items-center gap-2"
         >
-          <select
-            value={expense.tipo}
-            onChange={(event) => update(index, 'tipo', event.target.value)}
-            className="precision-input text-xs"
-            aria-label="Tipo de gasto"
-          >
-            <option value="REPUESTO">Repuesto</option>
-            <option value="MANO_OBRA">Mano de obra</option>
-            <option value="TERCERO">Servicio externo</option>
-          </select>
-          <input
-            value={expense.descripcion}
-            onChange={(event) => update(index, 'descripcion', event.target.value)}
-            className="precision-input text-xs"
-            placeholder="Descripción del gasto"
-            aria-label="Descripción del gasto"
-          />
-          <input
-            type="number"
-            min="0.01"
-            step="0.01"
-            value={expense.monto || ''}
-            onChange={(event) => update(index, 'monto', event.target.value)}
-            className="precision-input text-xs"
-            placeholder="C$"
-            aria-label="Monto del gasto"
-          />
-          <select
-            value={expense.aplicaIva || (expense.tipo === 'MANO_OBRA' ? 'EXENTO' : 'INCLUIDO')}
-            onChange={(event) => update(index, 'aplicaIva', event.target.value)}
-            className="precision-input text-xs"
-            aria-label="Tratamiento de IVA"
-            title="Tratamiento de IVA"
-          >
-            <option value="INCLUIDO">Ya incluye IVA (15%)</option>
-            <option value="EXENTO">Exento / Sin IVA (0%)</option>
-            <option value="MAS_IVA">+ 15% IVA adicional</option>
-          </select>
-          <input
-            value={expense.comprobanteUrl || ''}
-            onChange={(event) => update(index, 'comprobanteUrl', event.target.value)}
-            className="precision-input text-xs"
-            placeholder="URL del comprobante"
-            aria-label="Comprobante del gasto"
-          />
-          <label className="text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap">
-            <input
-              type="checkbox"
-              checked={expense.cobrableCliente !== false}
-              onChange={(event) => update(index, 'cobrableCliente', event.target.checked)}
-            />{' '}
-            Cobrar cliente
-          </label>
-          <button
-            type="button"
-            onClick={() => setExpenses((current) => current.filter((_, position) => position !== index))}
-            className="text-red-700 hover:text-red-800 cursor-pointer p-1"
-            aria-label="Quitar gasto"
-          >
-            <Trash2 size={16} />
-          </button>
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
         </div>
-      ))}
-      {error && <p role="alert" className="text-xs font-bold text-red-700">{error}</p>}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-amber-200/60">
-        <div className="flex flex-wrap items-center gap-2">
+      )}
+
+      {/* Barra de acciones */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-2 border-t border-[#E5E8EE]">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <button
             type="button"
-            onClick={() => setExpenses((current) => [...current, emptyExpense(repair.cobrableCliente)])}
-            className="btn-precision-outline text-xs cursor-pointer"
+            onClick={() =>
+              setExpenses((current) => [...current, emptyExpense(repair.cobrableCliente)])
+            }
+            className="btn-precision-outline text-xs py-2 px-3 cursor-pointer"
           >
-            <Plus size={14} /> Agregar gasto libre
+            <Plus className="w-3.5 h-3.5" /> Agregar gasto libre
           </button>
 
           {catalogoInsumos.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-white border border-amber-300 rounded-lg px-2.5 py-1 text-xs shadow-xs">
-              <Package size={13} className="text-amber-800" />
+            <div className="flex items-center gap-1.5 bg-white border border-[#DCE2EC] rounded-xl px-3 py-1.5 shadow-2xs">
+              <Package className="w-3.5 h-3.5 text-[#1D2B4E] shrink-0" />
               <select
                 value={selectedInsumoId}
                 onChange={(e) => handleAddInsumo(e.target.value)}
-                className="bg-transparent border-none focus:outline-hidden text-amber-950 font-semibold cursor-pointer text-xs"
+                aria-label="Seleccionar insumo de bodega"
+                className="bg-transparent border-none focus:outline-none text-[#1D2B4E] font-medium cursor-pointer text-xs w-full sm:w-auto"
               >
                 <option value="">+ Seleccionar de bodega de insumos...</option>
                 {catalogoInsumos.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.nombre} (Stock: {Number(i.stockActual)} {i.unidadMedida}) - C$ {Number(i.precioVenta || i.costoUnitario).toFixed(2)}
+                  <option key={i.id} value={i.id} disabled={Number(i.stockActual) <= 0}>
+                    {i.nombre} (Stock: {Number(i.stockActual)} {i.unidadMedida}) ·{' '}
+                    {formatCurrency(Number(i.precioVenta || i.costoUnitario || 0))}
                   </option>
                 ))}
               </select>
@@ -351,8 +579,9 @@ function RepairEditor({
           type="button"
           onClick={submit}
           disabled={saving || !expenses.length}
-          className="btn-precision-primary text-xs cursor-pointer"
+          className="btn-precision-primary text-xs py-2 px-4 cursor-pointer"
         >
+          {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           {saving ? 'Guardando...' : 'Terminar reparación y guardar costo'}
         </button>
       </div>
@@ -369,11 +598,26 @@ export function DamageChargesPanel({
   canInvoice,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'EN_MANTENIMIENTO' | 'FINALIZADOS' | 'TODOS'>('EN_MANTENIMIENTO');
+  const [activeTab, setActiveTab] = useState<'EN_MANTENIMIENTO' | 'FINALIZADOS' | 'TODOS'>(
+    'EN_MANTENIMIENTO',
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [issuing, setIssuing] = useState(false);
+  const [confirmIssueOpen, setConfirmIssueOpen] = useState(false);
   const [error, setError] = useState('');
+
   const selected = returns.find((retorno) => retorno.id === selectedId);
+
+  useEffect(() => {
+    if (!confirmIssueOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !issuing) {
+        setConfirmIssueOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmIssueOpen, issuing]);
 
   const { enMantenimientoList, finalizadosList } = useMemo(() => {
     const enMantenimiento: RetornoConDanos[] = [];
@@ -391,13 +635,15 @@ export function DamageChargesPanel({
   }, [returns]);
 
   // Contadores para KPIs
-  const totalEquiposEnTaller = useMemo(() => {
-    return enMantenimientoList.reduce((acc, r) => acc + (r.items?.length || 1), 0);
-  }, [enMantenimientoList]);
+  const totalEquiposEnTaller = useMemo(
+    () => enMantenimientoList.reduce((acc, r) => acc + (r.items?.length || 1), 0),
+    [enMantenimientoList],
+  );
 
-  const totalEquiposFinalizados = useMemo(() => {
-    return finalizadosList.reduce((acc, r) => acc + (r.items?.length || 1), 0);
-  }, [finalizadosList]);
+  const totalEquiposFinalizados = useMemo(
+    () => finalizadosList.reduce((acc, r) => acc + (r.items?.length || 1), 0),
+    [finalizadosList],
+  );
 
   const totalFacturadoOrCosto = useMemo(() => {
     return finalizadosList.reduce((sum, r) => {
@@ -440,16 +686,17 @@ export function DamageChargesPanel({
     return list;
   }, [activeTab, enMantenimientoList, finalizadosList, returns, searchTerm]);
 
-  const issue = async (id: string) => {
-    if (!confirm('¿Emitir factura por los gastos reales de esta reparación?')) return;
+  const confirmAndIssueInvoice = async (id: string) => {
     setIssuing(true);
     setError('');
     try {
       const invoice = await invoiceDamageReturn(id);
+      setConfirmIssueOpen(false);
       await onRefresh();
       onOpenInvoice(invoice);
     } catch (reason: any) {
-      setError(reason.response?.data?.message || 'No se pudo emitir la factura por daños.');
+      setConfirmIssueOpen(false);
+      setError(serverErrorMessage(reason, 'No se pudo emitir la factura por daños.'));
     } finally {
       setIssuing(false);
     }
@@ -457,58 +704,60 @@ export function DamageChargesPanel({
 
   if (!selected) {
     return (
-      <div className="space-y-6">
-        {/* KPI Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-white border border-[#E5E8EE] rounded-2xl p-5 shadow-xs">
-            <span className="text-[10px] font-black uppercase text-[#747780] tracking-wider block">
+      <div className="space-y-4">
+        {/* KPI Summary Cards (BM Compact) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="px-4 py-3 rounded-xl border border-[#DCE2EC] bg-white shadow-2xs">
+            <span className="text-[11px] font-semibold uppercase text-[#686B76] tracking-wider block">
               En mantenimiento
             </span>
-            <span className="text-2xl font-black text-[#1B1D22]">
+            <span className="text-lg sm:text-xl font-bold tracking-tight text-amber-700 tabular-nums mt-0.5 block">
               {totalEquiposEnTaller}
             </span>
-            <p className="text-[11px] text-[#747780] font-medium">Equipos en taller activo</p>
+            <p className="text-[11px] text-[#686B76]">Equipos en taller activo</p>
           </div>
 
-          <div className="bg-white border border-[#E5E8EE] rounded-2xl p-5 shadow-xs">
-            <span className="text-[10px] font-black uppercase text-[#747780] tracking-wider block">
+          <div className="px-4 py-3 rounded-xl border border-[#DCE2EC] bg-white shadow-2xs">
+            <span className="text-[11px] font-semibold uppercase text-[#686B76] tracking-wider block">
               Listos para facturar
             </span>
-            <span className="text-2xl font-black text-[#1B1D22]">
+            <span className="text-lg sm:text-xl font-bold tracking-tight text-[#1D2B4E] tabular-nums mt-0.5 block">
               {finalizadosList.length}
             </span>
-            <p className="text-[11px] text-[#747780] font-medium">{totalEquiposFinalizados} equipos en retornos concluidos</p>
+            <p className="text-[11px] text-[#686B76] tabular-nums">
+              {totalEquiposFinalizados} equipos en retornos concluidos
+            </p>
           </div>
 
-          <div className="bg-white border border-[#E5E8EE] rounded-2xl p-5 shadow-xs">
-            <span className="text-[10px] font-black uppercase text-[#747780] tracking-wider block">
+          <div className="px-4 py-3 rounded-xl border border-[#DCE2EC] bg-white shadow-2xs">
+            <span className="text-[11px] font-semibold uppercase text-[#686B76] tracking-wider block">
               Monto en reparaciones
             </span>
-            <span className="text-2xl font-black font-mono text-[#1B1D22]">
+            <span className="text-lg sm:text-xl font-bold tracking-tight text-[#1D2B4E] tabular-nums mt-0.5 block">
               {formatCurrency(totalFacturadoOrCosto)}
             </span>
-            <p className="text-[11px] text-[#747780] font-medium">Facturado o concluido</p>
+            <p className="text-[11px] text-[#686B76]">Facturado o concluido</p>
           </div>
         </div>
 
         {/* Tab Navigation & Search Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-[#E5E8EE]">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-[#DCE2EC] shadow-2xs">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
             <button
               type="button"
               onClick={() => setActiveTab('EN_MANTENIMIENTO')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'EN_MANTENIMIENTO'
-                  ? 'bg-[#37474F] text-white shadow-xs'
-                  : 'bg-transparent text-[#747780] hover:bg-gray-100'
+                  ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                  : 'bg-transparent text-[#686B76] hover:bg-[#F4F6F9] hover:text-[#1D2B4E]'
               }`}
             >
-<span>En Mantenimiento</span>
+              <span>En Mantenimiento</span>
               <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums ${
                   activeTab === 'EN_MANTENIMIENTO'
                     ? 'bg-white/20 text-white'
-                    : 'bg-amber-100 text-amber-900 font-extrabold'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
                 }`}
               >
                 {enMantenimientoList.length}
@@ -518,18 +767,18 @@ export function DamageChargesPanel({
             <button
               type="button"
               onClick={() => setActiveTab('FINALIZADOS')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'FINALIZADOS'
-                  ? 'bg-[#37474F] text-white shadow-xs'
-                  : 'bg-transparent text-[#747780] hover:bg-gray-100'
+                  ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                  : 'bg-transparent text-[#686B76] hover:bg-[#F4F6F9] hover:text-[#1D2B4E]'
               }`}
             >
               <span>Finalizados y facturación</span>
               <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums ${
                   activeTab === 'FINALIZADOS'
                     ? 'bg-white/20 text-white'
-                    : 'bg-emerald-100 text-emerald-900 font-extrabold'
+                    : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                 }`}
               >
                 {finalizadosList.length}
@@ -539,18 +788,18 @@ export function DamageChargesPanel({
             <button
               type="button"
               onClick={() => setActiveTab('TODOS')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'TODOS'
-                  ? 'bg-[#37474F] text-white shadow-xs'
-                  : 'bg-transparent text-[#747780] hover:bg-gray-100'
+                  ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                  : 'bg-transparent text-[#686B76] hover:bg-[#F4F6F9] hover:text-[#1D2B4E]'
               }`}
             >
               <span>Todos los equipos</span>
               <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums ${
                   activeTab === 'TODOS'
                     ? 'bg-white/20 text-white'
-                    : 'bg-gray-100 text-gray-800 font-extrabold'
+                    : 'bg-[#F4F6F9] text-[#1D2B4E] border border-[#E5E8EE]'
                 }`}
               >
                 {returns.length}
@@ -559,20 +808,21 @@ export function DamageChargesPanel({
           </div>
 
           {/* Search box */}
-          <div className="relative min-w-[240px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <div className="relative w-full lg:w-72">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#686B76]" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Buscar por equipo, cliente, contrato..."
-              className="precision-input text-xs pl-9 pr-8 w-full"
+              className="precision-input text-xs pl-9 pr-8 py-2 w-full"
             />
             {searchTerm && (
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                aria-label="Limpiar búsqueda"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#686B76] hover:text-[#1D2B4E] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -581,7 +831,7 @@ export function DamageChargesPanel({
         </div>
 
         {/* List / Cards of Returns */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {displayedReturns.map((retorno) => {
             const repairs = retorno.items.flatMap((item) => item.reparaciones);
             const isFinalizado = isReturnFinalizado(retorno);
@@ -594,42 +844,45 @@ export function DamageChargesPanel({
                 type="button"
                 key={retorno.id}
                 onClick={() => setSelectedId(retorno.id)}
-                className={`group bg-white border rounded-2xl p-5 text-left transition-all hover:shadow-md cursor-pointer ${
+                className={`group bg-white border rounded-xl p-4 text-left transition-all hover:shadow-sm cursor-pointer ${
                   isFacturado
                     ? 'border-emerald-200 hover:border-emerald-400'
                     : isFinalizado
-                      ? 'border-blue-200 hover:border-blue-400'
-                      : 'border-[#E5E8EE] hover:border-[#C55500]'
+                      ? 'border-[#DCE2EC] hover:border-[#1D2B4E]'
+                      : 'border-[#DCE2EC] hover:border-amber-400'
                 }`}
               >
                 {/* Header de la tarjeta */}
                 <div className="flex items-start justify-between gap-3 border-b border-[#E5E8EE] pb-3">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-[#1A73E8] font-mono bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[#1D2B4E] bg-[#EEF2F8] px-2 py-0.5 rounded border border-[#DCE2EC]">
                         {retorno.contrato.codigo}
                       </span>
-                      <span className="text-[11px] text-[#747780] font-medium">
+                      <span className="text-[11px] text-[#686B76] tabular-nums">
                         Retorno: {new Date(retorno.fechaDevolucion).toLocaleDateString('es-NI')}
                       </span>
                     </div>
-                    <h3 className="font-extrabold text-[#1B1D22] text-sm line-clamp-1">
+                    <h3 className="font-semibold text-[#1D2B4E] text-sm line-clamp-1">
                       {retorno.contrato.cliente.nombre}
                     </h3>
                   </div>
 
-                  <div>
+                  <div className="shrink-0">
                     {isFacturado ? (
-                      <span className="px-2.5 py-1 rounded text-[10px] font-bold uppercase bg-[#F4F6F9] text-[#37474F] border border-[#E5E8EE]">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                         Facturado
                       </span>
                     ) : isFinalizado ? (
-                      <span className="px-2.5 py-1 rounded text-[10px] font-bold uppercase bg-[#F4F6F9] text-[#37474F] border border-[#E5E8EE]">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#1D2B4E]" />
                         Listo para facturar
                       </span>
                     ) : (
-                      <span className="px-2.5 py-1 rounded text-[10px] font-bold uppercase bg-[#F4F6F9] text-[#37474F] border border-[#E5E8EE]">
-                        En mantenimiento {repairs.length > 0 ? `(${completedRepairs}/${repairs.length})` : ''}
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
+                        En taller {repairs.length > 0 ? `(${completedRepairs}/${repairs.length})` : ''}
                       </span>
                     )}
                   </div>
@@ -640,21 +893,21 @@ export function DamageChargesPanel({
                   {retorno.items.map((item) => (
                     <div
                       key={item.id}
-                      className="p-2.5 bg-gray-50 rounded-xl border border-[#E5E8EE] space-y-1.5"
+                      className="p-2.5 bg-[#F8FAFC] rounded-xl border border-[#E5E8EE] space-y-1.5"
                     >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 font-bold text-xs text-[#1B1D22]">
-<span>{formatEquipmentFullName(item.equipo)}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-xs text-[#1D2B4E]">
+                          <span>{formatEquipmentFullName(item.equipo)}</span>
                           {item.equipo.codigo && (
-                            <span className="text-[10px] font-mono font-black text-gray-600 bg-white px-1.5 py-0.5 rounded border border-gray-200">
+                            <span className="font-mono text-[10px] font-semibold text-[#686B76] bg-white px-1.5 py-0.5 rounded border border-[#DCE2EC]">
                               {item.equipo.codigo}
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] font-bold text-[#747780]">
+                        <span className="text-[11px] font-medium text-[#686B76]">
                           {item.reparaciones?.some((r) => r.estado === 'COMPLETADO')
-                            ? 'Reparación Concluida'
-                            : 'En Taller'}
+                            ? 'Reparación concluida'
+                            : 'En taller'}
                         </span>
                       </div>
 
@@ -663,9 +916,9 @@ export function DamageChargesPanel({
                           {item.inspeccionesDanio.map((d) => (
                             <span
                               key={d.id}
-                              className="text-[9px] font-medium text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md flex items-center gap-1"
+                              className="text-[10px] font-medium text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1"
                             >
-                              <AlertTriangle className="w-2.5 h-2.5 text-[#C55500]" />
+                              <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
                               {d.componente}: {d.tipoDano}
                             </span>
                           ))}
@@ -678,21 +931,26 @@ export function DamageChargesPanel({
                 {/* Footer de la tarjeta */}
                 <div className="flex items-center justify-between border-t border-[#E5E8EE] pt-3 text-xs">
                   <div>
-                    <span className="text-[10px] font-extrabold uppercase text-[#747780] block">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block">
                       {isFacturado ? 'Monto Facturado' : 'Costo de Reparación'}
                     </span>
-                    <span className="font-mono font-black text-sm text-[#1B1D22]">
-                      {formatCurrency(totalRepairsCost)}
+                    <span className="font-bold text-sm text-[#1D2B4E] tabular-nums">
+                      {formatCurrency(
+                        isFacturado && retorno.facturaCargo?.total
+                          ? retorno.facturaCargo.total
+                          : totalRepairsCost,
+                      )}
                     </span>
                     {isFacturado && retorno.facturaCargo?.folio && (
-                      <span className="text-[10px] font-bold text-emerald-700 block">
+                      <span className="text-[11px] font-medium text-emerald-700 font-mono block">
                         Folio: {retorno.facturaCargo.folio}
                       </span>
                     )}
                   </div>
 
-                  <span className="font-bold text-[#1A73E8] flex items-center gap-1 text-xs group-hover:translate-x-0.5 transition-transform">
-                    {isFinalizado ? 'Ver detalle y factura →' : 'Gestionar reparación →'}
+                  <span className="font-semibold text-[#1D2B4E] inline-flex items-center gap-1 text-xs group-hover:translate-x-0.5 transition-transform">
+                    {isFinalizado ? 'Ver detalle y factura' : 'Gestionar reparación'}
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
               </button>
@@ -700,8 +958,11 @@ export function DamageChargesPanel({
           })}
 
           {!displayedReturns.length && (
-            <div className="col-span-full bg-white border border-[#E5E8EE] p-12 rounded-3xl text-center shadow-xs">
-<h4 className="text-sm font-black text-[#1B1D22]">
+            <div className="col-span-full bg-white border border-[#DCE2EC] p-10 rounded-xl text-center space-y-2 shadow-2xs">
+              <div className="w-10 h-10 rounded-xl bg-[#EEF2F8] text-[#1D2B4E] flex items-center justify-center mx-auto">
+                <Wrench className="w-5 h-5" />
+              </div>
+              <h4 className="text-sm font-semibold text-[#1D2B4E]">
                 {searchTerm
                   ? `No se encontraron resultados para "${searchTerm}"`
                   : activeTab === 'EN_MANTENIMIENTO'
@@ -710,7 +971,7 @@ export function DamageChargesPanel({
                       ? 'No hay reparaciones finalizadas o enviadas a facturación'
                       : 'No hay retornos con daños registrados'}
               </h4>
-              <p className="text-xs text-[#747780] mt-1">
+              <p className="text-xs text-[#686B76] max-w-md mx-auto">
                 {activeTab === 'EN_MANTENIMIENTO'
                   ? 'Cuando un cliente retorne un equipo con daños detectados, aparecerá en esta sección para registro de gastos.'
                   : 'Las reparaciones concluidas y transferidas a facturación se archivarán aquí.'}
@@ -726,10 +987,16 @@ export function DamageChargesPanel({
   const chargeable = selected.items
     .flatMap((item) => item.reparaciones)
     .filter((repair) => repair.cobrableCliente);
-  const total = chargeable
-    .flatMap((repair) => repair.gastos || [])
-    .filter((expense) => expense.cobrableCliente !== false)
-    .reduce((sum, expense) => sum + Number(expense.monto), 0);
+
+  // Calcula total respetando aplicaIva === 'MAS_IVA' (sub + sub * 0.15) igual que el backend
+  const total =
+    Math.round(
+      chargeable
+        .flatMap((repair) => repair.gastos || [])
+        .filter((expense) => expense.cobrableCliente !== false)
+        .reduce((sum, expense) => sum + computeExpenseTotalWithIva(expense), 0) * 100,
+    ) / 100;
+
   const ready =
     chargeable.length > 0 &&
     total > 0 &&
@@ -739,70 +1006,107 @@ export function DamageChargesPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      {/* Navegación volver + badge estado */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
             setSelectedId(null);
             setError('');
+            setConfirmIssueOpen(false);
           }}
-          className="btn-precision-outline text-xs flex items-center gap-1.5 cursor-pointer"
+          className="btn-precision-outline text-xs py-2 px-3.5 cursor-pointer"
         >
-          <ArrowLeft size={14} /> Volver a equipos
+          <ArrowLeft className="w-3.5 h-3.5" /> Volver a equipos
         </button>
 
         <div>
           {selected.facturaCargo ? (
-            <span className="px-3 py-1 rounded text-xs font-bold uppercase bg-[#F4F6F9] text-[#37474F] border border-[#E5E8EE]">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
               Facturado ({selected.facturaCargo.folio})
             </span>
           ) : isSelectedFinalizado ? (
-            <span className="px-3 py-1 rounded text-xs font-bold uppercase bg-[#F4F6F9] text-[#37474F] border border-[#E5E8EE]">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#1D2B4E]" />
               Listo para facturar
             </span>
           ) : (
-            <span className="px-3 py-1 rounded text-xs font-bold uppercase bg-[#F4F6F9] text-[#37474F] border border-[#E5E8EE]">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
               En mantenimiento
             </span>
           )}
         </div>
       </div>
 
-      <div className="bg-white border border-[#E5E8EE] p-5 rounded-2xl shadow-xs">
-        <h2 className="font-extrabold text-base text-[#1B1D22]">
+      {/* Cabecera Cliente / Contrato */}
+      <div className="bg-white border border-[#DCE2EC] p-4 sm:p-5 rounded-xl shadow-2xs">
+        <h2 className="font-semibold text-base text-[#1D2B4E]">
           {selected.contrato.cliente.nombre}
         </h2>
-        <p className="text-xs text-[#747780] font-medium mt-0.5">
-          Contrato <strong className="text-[#1A73E8]">{selected.contrato.codigo}</strong> · Recepción de Retorno:{' '}
-          {new Date(selected.fechaDevolucion).toLocaleDateString('es-NI')}
+        <p className="text-xs text-[#686B76] mt-1">
+          Contrato{' '}
+          <strong className="font-mono text-[#1D2B4E] bg-[#EEF2F8] px-1.5 py-0.5 rounded border border-[#DCE2EC]">
+            {selected.contrato.codigo}
+          </strong>{' '}
+          · Recepción de Retorno:{' '}
+          <span className="tabular-nums font-medium text-[#1D2B4E]">
+            {new Date(selected.fechaDevolucion).toLocaleDateString('es-NI')}
+          </span>
         </p>
       </div>
 
+      {/* Equipos y reparaciones */}
       {selected.items.map((item) => (
-        <div key={item.id} className="bg-white border border-[#E5E8EE] p-5 rounded-2xl space-y-3 shadow-xs">
-          <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-2">
-            <h3 className="font-extrabold text-sm text-[#1B1D22] flex items-center gap-2">
-{formatEquipmentFullName(item.equipo)} · {item.equipo.codigo || 'Sin código'}
+        <div
+          key={item.id}
+          className="bg-white border border-[#DCE2EC] p-4 sm:p-5 rounded-xl space-y-3 shadow-2xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E8EE] pb-2.5">
+            <h3 className="font-semibold text-sm text-[#1D2B4E] flex flex-wrap items-center gap-2">
+              <span>{formatEquipmentFullName(item.equipo)}</span>
+              <span className="font-mono text-[11px] font-semibold text-[#686B76] bg-[#F4F6F9] border border-[#DCE2EC] px-2 py-0.5 rounded">
+                {item.equipo.codigo || 'Sin código'}
+              </span>
             </h3>
           </div>
 
-          {item.inspeccionesDanio.map((damage) => (
-            <p key={damage.id} className="text-xs text-[#37474F] flex items-center gap-2">
-              <AlertTriangle size={14} className="text-[#C55500]" />
-              <span>
-                <strong>{damage.componente}:</strong> {damage.tipoDano} ·{' '}
-                <span className={damage.cobrable ? 'text-amber-800 font-bold' : 'text-gray-500'}>
-                  {damage.cobrable ? 'Cobrable al cliente' : 'Costo interno de taller'}
-                </span>
-              </span>
-            </p>
-          ))}
+          {item.inspeccionesDanio.length > 0 && (
+            <div className="space-y-1.5">
+              {item.inspeccionesDanio.map((damage) => (
+                <p
+                  key={damage.id}
+                  className="text-xs text-[#1D2B4E] flex items-start sm:items-center gap-2"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    <strong className="font-semibold">{damage.componente}:</strong>{' '}
+                    {damage.tipoDano} ·{' '}
+                    <span
+                      className={
+                        damage.cobrable
+                          ? 'text-amber-800 font-semibold'
+                          : 'text-[#686B76] font-medium'
+                      }
+                    >
+                      {damage.cobrable ? 'Cobrable al cliente' : 'Costo interno de taller'}
+                    </span>
+                  </span>
+                </p>
+              ))}
+            </div>
+          )}
 
           {item.reparaciones.map((repair) => (
-            <div key={repair.id} className="space-y-2 pt-2">
-              <p className="text-xs font-bold text-[#1B1D22]">
+            <div key={repair.id} className="space-y-2 pt-2 border-t border-[#E5E8EE]">
+              <p className="text-xs font-semibold text-[#1D2B4E]">
                 {repair.descripcion} ·{' '}
-                <span className={repair.cobrableCliente ? 'text-blue-700' : 'text-gray-500'}>
+                <span
+                  className={
+                    repair.cobrableCliente ? 'text-[#1D2B4E] underline decoration-[#FDC62B] decoration-2' : 'text-[#686B76] font-medium'
+                  }
+                >
                   {repair.cobrableCliente ? 'Cargo al cliente' : 'No cobrable'}
                 </span>
               </p>
@@ -811,7 +1115,7 @@ export function DamageChargesPanel({
           ))}
 
           {!item.reparaciones.length && (
-            <p className="text-xs text-red-700 font-medium">
+            <p className="text-xs text-red-700 font-medium bg-red-50 border border-red-200 rounded-xl px-3 py-2">
               Este equipo aún no tiene una orden de reparación registrada en taller.
             </p>
           )}
@@ -819,31 +1123,42 @@ export function DamageChargesPanel({
       ))}
 
       {error && (
-        <p role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs font-bold text-red-700">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-800 flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+          <span>{error}</span>
+        </div>
       )}
 
-      <div className="bg-white border border-[#E5E8EE] p-5 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
+      {/* Footer de resumen y facturación */}
+      <div className="bg-white border border-[#DCE2EC] p-4 sm:p-5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div>
-          <p className="text-xs text-[#747780] font-bold">Gastos cobrables terminados</p>
-          <p className="text-lg font-black font-mono text-[#1B1D22]">{formatCurrency(total)}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
+            Gastos cobrables terminados
+          </p>
+          <p className="text-lg sm:text-xl font-bold text-[#1D2B4E] tabular-nums">
+            {formatCurrency(total)}
+          </p>
         </div>
 
         {selected.facturaCargo ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold font-mono text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
               Factura: {selected.facturaCargo.folio}
             </span>
             {existing && (
               <span
-                className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                  existing.estado === 'PAGADA' || (existing.saldoPendiente !== undefined && existing.saldoPendiente <= 0)
-                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                    : 'bg-amber-100 text-amber-800 border-amber-300'
+                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+                  existing.estado === 'PAGADA' ||
+                  (existing.saldoPendiente !== undefined && existing.saldoPendiente <= 0)
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
-                {existing.estado === 'PAGADA' || (existing.saldoPendiente !== undefined && existing.saldoPendiente <= 0)
+                {existing.estado === 'PAGADA' ||
+                (existing.saldoPendiente !== undefined && existing.saldoPendiente <= 0)
                   ? 'COBRADO'
                   : 'PENDIENTE DE COBRO'}
               </span>
@@ -852,9 +1167,9 @@ export function DamageChargesPanel({
               <button
                 type="button"
                 onClick={() => onOpenInvoice(existing)}
-                className="btn-precision-outline text-xs flex items-center gap-1.5 cursor-pointer font-bold"
+                className="btn-precision-outline text-xs py-2 px-3.5 cursor-pointer"
               >
-                <Receipt size={14} /> Ver Factura
+                <Receipt className="w-3.5 h-3.5" /> Ver Factura
               </button>
             )}
           </div>
@@ -862,26 +1177,114 @@ export function DamageChargesPanel({
           <button
             type="button"
             disabled={!ready || issuing}
-            onClick={() => issue(selected.id)}
-            className="btn-precision-primary text-xs flex items-center gap-1.5 cursor-pointer font-bold"
+            onClick={() => setConfirmIssueOpen(true)}
+            className="btn-precision-primary text-xs py-2.5 px-4 cursor-pointer"
           >
-            <Receipt size={15} /> {issuing ? 'Emitiendo Factura...' : 'Emitir factura por daños'}
+            <Receipt className="w-4 h-4 text-[#FDC62B]" />
+            {issuing ? 'Emitiendo Factura...' : 'Emitir factura por daños'}
           </button>
         ) : (
-          <div className="text-right">
+          <div className="sm:text-right">
             {ready ? (
-              <span className="text-xs font-extrabold text-blue-800 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-200 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-blue-600" />
+              <span className="text-xs font-semibold text-[#1D2B4E] bg-[#EEF2F8] px-3 py-1.5 rounded-xl border border-[#DCE2EC] inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 Reparación terminada · Enviada a Facturación
               </span>
             ) : (
-              <span className="text-xs font-medium text-[#747780]">
+              <span className="text-xs text-[#686B76]">
                 Facturación emitirá el cargo cuando taller concluya la reparación.
               </span>
             )}
           </div>
         )}
       </div>
+
+      {/* Modal Bottom-Sheet BM para confirmar emisión de factura por daños (sin confirm() nativo) */}
+      {confirmIssueOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#1D2B4E]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-damage-invoice-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !issuing) setConfirmIssueOpen(false);
+          }}
+        >
+          <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#DCE2EC] shadow-xl overflow-hidden">
+            <div className="bg-[#F8FAFC] border-b border-[#E5E8EE] px-5 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#1D2B4E] text-[#FDC62B] flex items-center justify-center">
+                  <Receipt className="w-4 h-4" />
+                </div>
+                <h3
+                  id="confirm-damage-invoice-title"
+                  className="text-sm font-semibold text-[#1D2B4E]"
+                >
+                  Confirmar Factura por Daños
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmIssueOpen(false)}
+                disabled={issuing}
+                aria-label="Cerrar confirmación"
+                className="p-1.5 rounded-lg text-[#686B76] hover:text-[#1D2B4E] hover:bg-[#EEF2F8] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-3 text-xs text-[#686B76]">
+              <p className="text-[#1D2B4E] font-medium">
+                ¿Desea emitir la factura por los gastos reales cobrables de esta reparación?
+              </p>
+
+              <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E8EE] p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span>Cliente</span>
+                  <strong className="text-[#1D2B4E] truncate">
+                    {selected.contrato.cliente.nombre}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Contrato</span>
+                  <strong className="font-mono text-[#1D2B4E]">{selected.contrato.codigo}</strong>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E5E8EE]">
+                  <span className="font-semibold text-[#1D2B4E]">Total a facturar</span>
+                  <strong className="text-sm font-bold text-[#1D2B4E] tabular-nums">
+                    {formatCurrency(total)}
+                  </strong>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-[#686B76]">
+                Una vez emitida la factura, los costos de la reparación quedarán bloqueados para auditoría.
+              </p>
+            </div>
+
+            <div className="bg-[#F8FAFC] border-t border-[#E5E8EE] px-5 py-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmIssueOpen(false)}
+                disabled={issuing}
+                className="btn-precision-outline text-xs py-2 px-4 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmAndIssueInvoice(selected.id)}
+                disabled={issuing}
+                className="btn-precision-primary text-xs py-2 px-4 cursor-pointer"
+              >
+                {issuing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {issuing ? 'Emitiendo...' : 'Sí, Emitir Factura'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

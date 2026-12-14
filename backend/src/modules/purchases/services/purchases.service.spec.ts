@@ -340,15 +340,191 @@ describe('PurchasesService', () => {
     expect(prisma.equipo.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         modelo: 'Retroexcavadora John Deere 310L',
+        descripcion: 'Retroexcavadora John Deere 310L',
         codigo: 'EXT-JD-310',
         origenEquipo: OrigenEquipo.PROVEEDOR,
         proveedorId: 'prov-9',
         precioProveedor: 3000,
         precioRentaDia: 4500,
+        precioDiaB: 3825,
+        precioDiaC: 3375,
+        precioRentaHora: 562.5,
         disponibleParaRenta: true,
       }),
     });
     expect(res.equipoId).toBe('eq-nuevo-1');
     expect(res.montoEstimado).toBe(9000);
+    // Verifica devengo contable de subarriendo (510106 vs 210101)
+    const asientoSub = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoSub.lineas.create).toEqual([
+      expect.objectContaining({ cuentaCodigo: '510106', debe: 9000, haber: 0 }),
+      expect.objectContaining({ cuentaCodigo: '210101', debe: 0, haber: 9000 }),
+    ]);
+  });
+
+  it('rechaza subarriendo cuando el equipo seleccionado pertenece a flota PROPIO de la empresa', async () => {
+    const { prisma, service } = setup();
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-propio-1',
+      sucursalId: 'suc-1',
+      modelo: 'Compresor Doosan 185',
+      origenEquipo: OrigenEquipo.PROPIO,
+      proveedorId: null,
+    });
+
+    await expect(
+      service.createSubarriendo(
+        {
+          equipoId: 'eq-propio-1',
+          proveedorNombre: 'Proveedor Externo',
+          tarifaProveedor: 1500,
+          fechaInicio: '2026-11-15',
+          fechaFinEstimada: '2026-11-18',
+        },
+        empresaId,
+        usuarioId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.equipo.update).not.toHaveBeenCalled();
+  });
+
+  it('acumula stock correctamente cuando una compra repite el mismo insumo en dos líneas', async () => {
+    const { prisma, service } = setup();
+    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
+    prisma.insumo.findMany.mockResolvedValue([
+      { id: 'ins-1', nombre: 'Aceite 15W-40', stockActual: 10, costoUnitario: 400, proveedorId: null },
+    ]);
+    prisma.compraInsumo.create.mockImplementation(async ({ data }: any) => ({
+      id: 'cmp-dup',
+      ...data,
+      items: [
+        { id: 'it-1', insumoId: 'ins-1', cantidad: 3, costoUnitario: 420, subtotal: 1260 },
+        { id: 'it-2', insumoId: 'ins-1', cantidad: 2, costoUnitario: 430, subtotal: 860 },
+      ],
+    }));
+    prisma.compraInsumo.findFirst.mockResolvedValue({ id: 'cmp-dup', codigo: 'OC-2026-00001' });
+
+    await service.createCompraInsumo(
+      {
+        proveedorId: 'prov-1',
+        aplicaIva: false,
+        items: [
+          { insumoId: 'ins-1', cantidad: 3, costoUnitario: 420 },
+          { insumoId: 'ins-1', cantidad: 2, costoUnitario: 430 },
+        ],
+      },
+      empresaId,
+      usuarioId,
+    );
+
+    expect(prisma.insumo.update).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: expect.objectContaining({ stockActual: 13 }) }),
+    );
+    expect(prisma.insumo.update).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: expect.objectContaining({ stockActual: 15 }) }),
+    );
+  });
+
+  it('al anular una compra recibida revierte stock y genera asiento contable de reversión', async () => {
+    const { prisma, service } = setup();
+    prisma.compraInsumo.findFirst.mockResolvedValue({
+      id: 'cmp-anul',
+      codigo: 'OC-2026-00005',
+      empresaId,
+      sucursalId: 'suc-1',
+      proveedorNombre: 'Lubricantes S.A.',
+      condicionPago: 'CREDITO',
+      estado: EstadoCompraInsumo.RECIBIDA,
+      subtotal: 1000,
+      ivaTotal: 150,
+      total: 1150,
+      montoPagado: 0,
+      pagos: [],
+      items: [{ insumoId: 'ins-1', cantidad: 2, costoUnitario: 500, subtotal: 1000 }],
+    });
+    prisma.insumo.findFirst.mockResolvedValue({
+      id: 'ins-1',
+      nombre: 'Aceite',
+      stockActual: 5,
+    });
+    prisma.compraInsumo.update.mockResolvedValue({
+      id: 'cmp-anul',
+      estado: EstadoCompraInsumo.ANULADA,
+    });
+
+    const res = await service.anularCompraInsumo('cmp-anul', empresaId, usuarioId);
+    expect(res.estado).toBe(EstadoCompraInsumo.ANULADA);
+    expect(prisma.insumo.update).toHaveBeenCalledWith({
+      where: { id: 'ins-1' },
+      data: { stockActual: 3 },
+    });
+    const asientoReverso = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoReverso.tipoAsiento).toBe('DIARIO');
+    expect(asientoReverso.lineas.create).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ cuentaCodigo: '210101', debe: 1150, haber: 0 }),
+        expect.objectContaining({ cuentaCodigo: '121002', debe: 0, haber: 1000 }),
+        expect.objectContaining({ cuentaCodigo: '110702', debe: 0, haber: 150 }),
+      ]),
+    );
+  });
+
+  it('rechaza devolución de subarriendo si fecha real < inicio o montoFinal < montoPagado y ajusta asiento si cambia el monto', async () => {
+    const { prisma, service } = setup();
+    prisma.subarriendoProveedor.findFirst.mockResolvedValue({
+      id: 'sub-2',
+      codigo: 'SUB-2026-00002',
+      empresaId,
+      sucursalId: 'suc-1',
+      equipoId: 'eq-1',
+      proveedorNombre: 'Prov Ext',
+      estado: EstadoSubarriendoProveedor.ACTIVO,
+      fechaInicio: new Date('2026-11-15T00:00:00.000Z'),
+      montoEstimado: 10000,
+      montoPagado: 6000,
+      asientoId: 'as-sub-orig',
+      observaciones: null,
+      equipo: { id: 'eq-1' },
+    });
+
+    await expect(
+      service.devolverSubarriendo(
+        'sub-2',
+        { fechaDevolucionReal: '2026-11-10', montoFinal: 10000 },
+        empresaId,
+        usuarioId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.devolverSubarriendo(
+        'sub-2',
+        { fechaDevolucionReal: '2026-11-18', montoFinal: 5000 },
+        empresaId,
+        usuarioId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    prisma.subarriendoProveedor.update.mockResolvedValue({
+      id: 'sub-2',
+      estado: EstadoSubarriendoProveedor.DEVUELTO,
+      montoFinal: 8000,
+    });
+
+    await service.devolverSubarriendo(
+      'sub-2',
+      { fechaDevolucionReal: '2026-11-18', montoFinal: 8000 },
+      empresaId,
+      usuarioId,
+    );
+
+    const asientoAjuste = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoAjuste.tipoAsiento).toBe('DIARIO');
+    expect(asientoAjuste.lineas.create).toEqual([
+      expect.objectContaining({ cuentaCodigo: '210101', debe: 2000, haber: 0 }),
+      expect.objectContaining({ cuentaCodigo: '510106', debe: 0, haber: 2000 }),
+    ]);
   });
 });

@@ -128,6 +128,38 @@ describe('CxC & Numbering P0 Fixes - Unit Tests', () => {
         })
       );
     });
+
+    it('P0-2.4: al anular una Nota de Débito de CONTADO revierte contra 110101 CAJA GENERAL (no 110301)', async () => {
+      mockPrisma.notaDebito.findFirst = jest.fn().mockResolvedValue({
+        id: 'nd-contado',
+        empresaId: 'emp-1',
+        sucursalId: 'suc-1',
+        numeroNota: 'ND-000009',
+        tipoNota: TipoNotaCxc.DEBITO,
+        condicionPago: 'CONTADO',
+        origen: 'RETORNO_DANO',
+        estado: 'PAGADA',
+        subtotal: 1000,
+        iva: 150,
+        total: 1150,
+        reciboAplicaciones: [],
+        arregloDocumentos: [],
+        cliente: { id: 'cli-1', nombre: 'Cliente Test' },
+      });
+      mockPrisma.notaDebito.update = jest.fn().mockResolvedValue({ id: 'nd-contado', estado: 'ANULADA' });
+
+      await service.anularNota('emp-1', 'nd-contado', 'Error en cobro', 'usr-1');
+
+      const asientoRev = mockPrisma.asientoContable.create.mock.calls[0][0].data;
+      expect(asientoRev.tipoAsiento).toBe('CXC_REVERSION');
+      expect(asientoRev.lineas.create).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ cuentaCodigo: '410401', debe: 1000, haber: 0 }),
+          expect.objectContaining({ cuentaCodigo: '210201', debe: 150, haber: 0 }),
+          expect.objectContaining({ cuentaCodigo: '110101', debe: 0, haber: 1150 }),
+        ]),
+      );
+    });
   });
 
   describe('CxcRecibosService (P0-1)', () => {
@@ -216,6 +248,92 @@ describe('CxC & Numbering P0 Fixes - Unit Tests', () => {
       );
 
       expect(recibo.recibo.numeroRecibo).toBe('RC-CENTRAL-00001');
+    });
+
+    it('P0-1.3: cuadra el asiento contable cuando existen otrasRetenciones > 0 y rechaza sobre-aplicación manual', async () => {
+      mockPrisma.sucursal.findFirst.mockResolvedValue({ id: 'suc-1', codigo: 'KM10' });
+      mockPrisma.factura.findUnique = jest.fn().mockResolvedValue({
+        id: 'fac-1',
+        empresaId: 'emp-1',
+        clienteId: 'cli-1',
+        folio: 'FAC-001',
+        saldoPendiente: 1000,
+      });
+      mockPrisma.factura.update = jest.fn().mockResolvedValue({});
+
+      const res = await service.crearReciboCaja('emp-1', 'usr-1', {
+        clienteId: 'cli-1',
+        sucursalId: 'suc-1',
+        fechaRecibo: '2026-11-10',
+        montoEfectivoBancos: 900,
+        otrasRetenciones: 100,
+        metodoPago: MetodoPagoRecibo.TRANSFERENCIA,
+        banco: '110203 - BANPRO 701-279-700',
+        aplicarAutoFifo: false,
+        aplicaciones: [{ tipoDocumento: 'FACTURA' as any, documentoId: 'fac-1', montoAplicar: 1000 }],
+      });
+
+      const asientoData = mockPrisma.asientoContable.create.mock.calls[0][0].data;
+      expect(asientoData.cuadrado).toBe(true);
+      expect(asientoData.totalDebe).toBe(1000);
+      expect(asientoData.totalHaber).toBe(1000);
+      expect(asientoData.lineas.create).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ cuentaCodigo: '110203', debe: 900, haber: 0 }),
+          expect.objectContaining({ cuentaCodigo: '110703', debe: 100, haber: 0 }),
+          expect.objectContaining({ cuentaCodigo: '110301', debe: 0, haber: 1000 }),
+        ]),
+      );
+      expect(res.totalLiquidado).toBe(1000);
+
+      // Sobre-aplicación manual debe fallar
+      await expect(
+        service.crearReciboCaja('emp-1', 'usr-1', {
+          clienteId: 'cli-1',
+          sucursalId: 'suc-1',
+          fechaRecibo: '2026-11-10',
+          montoEfectivoBancos: 500,
+          metodoPago: MetodoPagoRecibo.EFECTIVO,
+          aplicarAutoFifo: false,
+          aplicaciones: [{ tipoDocumento: 'FACTURA' as any, documentoId: 'fac-1', montoAplicar: 900 }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('P0-1.4: al anular recibo en BANPRO (110203) revierte exactamente la cuenta bancaria original y otrasRetenciones', async () => {
+      mockPrisma.reciboCaja.findUnique = jest.fn().mockResolvedValue({
+        id: 'rc-banpro',
+        empresaId: 'emp-1',
+        sucursalId: 'suc-1',
+        clienteId: 'cli-1',
+        numeroRecibo: 'RC-00010',
+        estado: 'EMITIDO',
+        metodoPago: 'TRANSFERENCIA',
+        banco: '110203 - BANPRO 701-279-700',
+        montoEfectivoBancos: 900,
+        montoRetencionIr: 0,
+        montoRetencionImi: 0,
+        otrasRetenciones: 100,
+        totalAplicadoDocumentos: 1000,
+        montoExcedenteAnticipo: 0,
+        aplicaciones: [],
+        anticiposGenerados: [],
+      });
+      mockPrisma.reciboCaja.update = jest.fn().mockResolvedValue({ id: 'rc-banpro', estado: 'ANULADO' });
+
+      await service.anularReciboCaja('emp-1', 'rc-banpro', 'usr-1', 'Error de depósito');
+
+      const asientoRev = mockPrisma.asientoContable.create.mock.calls[0][0].data;
+      expect(asientoRev.cuadrado).toBe(true);
+      expect(asientoRev.totalDebe).toBe(1000);
+      expect(asientoRev.totalHaber).toBe(1000);
+      expect(asientoRev.lineas.create).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ cuentaCodigo: '110301', debe: 1000, haber: 0 }),
+          expect.objectContaining({ cuentaCodigo: '110203', debe: 0, haber: 900 }),
+          expect.objectContaining({ cuentaCodigo: '110703', debe: 0, haber: 100 }),
+        ]),
+      );
     });
 
     it('P0-1.2: debe lanzar BadRequestException si la sucursal indicada no existe', async () => {

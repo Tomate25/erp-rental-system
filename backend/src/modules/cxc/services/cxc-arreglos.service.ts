@@ -174,7 +174,37 @@ export class CxcArreglosService {
     }
 
     const cliente = await this.prisma.cliente.findUnique({ where: { id: dto.clienteId } });
-    if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    if (!cliente || ((cliente as any).empresaId && (cliente as any).empresaId !== empresaId)) {
+      throw new NotFoundException('Cliente no encontrado');
+    }
+
+    // Resolver sucursal de manera robusta (UUID, código o primera sucursal de la empresa)
+    let sucursalIdResuelto = dto.sucursalId;
+    if (sucursalIdResuelto) {
+      const suc = await this.prisma.sucursal.findFirst({
+        where: {
+          empresaId,
+          OR: [
+            { id: sucursalIdResuelto },
+            { codigo: sucursalIdResuelto },
+            { nombre: { contains: sucursalIdResuelto, mode: 'insensitive' } },
+          ],
+        },
+      });
+      if (!suc) {
+        throw new BadRequestException(`Sucursal "${dto.sucursalId}" no válida para la empresa.`);
+      }
+      sucursalIdResuelto = suc.id;
+    } else {
+      const primerSuc = await this.prisma.sucursal.findFirst({
+        where: { empresaId },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!primerSuc) {
+        throw new BadRequestException('No hay sucursales registradas para la empresa.');
+      }
+      sucursalIdResuelto = primerSuc.id;
+    }
 
     const tcInfo = await this.tipoCambioService.getTipoCambioHoy();
     const config = await this.configService.getConfiguracion(empresaId);
@@ -183,6 +213,7 @@ export class CxcArreglosService {
     const facturas = await this.prisma.factura.findMany({
       where: {
         id: { in: dto.facturasIds },
+        empresaId,
         clienteId: dto.clienteId,
         condicionPago: 'CREDITO',
         estado: { notIn: ['PAGADA', 'CANCELADA'] },
@@ -216,7 +247,7 @@ export class CxcArreglosService {
     return this.prisma.$transaction(async (tx) => {
       const numeroArreglo = await this.numberingService.next(tx, {
         empresaId,
-        sucursalId: dto.sucursalId,
+        sucursalId: sucursalIdResuelto,
         tipoDocumento: TipoDocumentoSerie.ARREGLO_PAGO,
         usuarioId,
       });
@@ -225,7 +256,7 @@ export class CxcArreglosService {
       const arreglo = await tx.arregloPago.create({
         data: {
           empresaId,
-          sucursalId: dto.sucursalId,
+          sucursalId: sucursalIdResuelto,
           clienteId: dto.clienteId,
           numeroArreglo,
           fechaEmision: new Date(),
@@ -290,10 +321,12 @@ export class CxcArreglosService {
 
     const arreglo = await this.prisma.arregloPago.findUnique({
       where: { id: arregloId },
-      include: { documentos: true },
+      include: { documentos: true, cliente: true },
     });
 
-    if (!arreglo) throw new NotFoundException('Arreglo de pago no encontrado');
+    if (!arreglo || (arreglo.empresaId && arreglo.empresaId !== empresaId)) {
+      throw new NotFoundException('Arreglo de pago no encontrado');
+    }
     if (arreglo.estado === 'FORMALIZADO' || arreglo.estado === 'VIGENTE') {
       throw new BadRequestException('El arreglo ya se encuentra formalizado.');
     }
@@ -325,6 +358,95 @@ export class CxcArreglosService {
         },
       });
 
+      // 3. Asiento Contable CXC_ARREGLO por cargos de financiamiento (intereses, gastos admin e IVA)
+      const montoIntereses = Math.round(Number(arreglo.montoTotalIntereses || 0) * 100) / 100;
+      const montoGastos = Math.round(Number(arreglo.montoGastosAdmin || 0) * 100) / 100;
+      const montoIva = Math.max(
+        0,
+        Math.round(
+          (Number(arreglo.montoTotalArreglo || 0) -
+            Number(arreglo.capitalOriginal || 0) -
+            montoIntereses -
+            montoGastos) *
+            100,
+        ) / 100,
+      );
+      const cargosAdicionales = Math.round((montoIntereses + montoGastos + montoIva) * 100) / 100;
+
+      if (cargosAdicionales > 0 && tx.asientoContable?.create) {
+        const numeroAsiento = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId: arreglo.sucursalId,
+          tipoDocumento: TipoDocumentoSerie.ASIENTO,
+          documentoId: arreglo.id,
+          usuarioId,
+        });
+        const lineas: Array<{
+          cuentaCodigo: string;
+          cuentaNombre: string;
+          debe: number;
+          haber: number;
+          conceptoLinea: string;
+          clienteId?: string;
+        }> = [
+          {
+            cuentaCodigo: config.cuentaMayorClientes || '110301',
+            cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
+            debe: cargosAdicionales,
+            haber: 0,
+            conceptoLinea: `Cargos por arreglo de pago ${arreglo.numeroArreglo}`,
+            clienteId: arreglo.clienteId,
+          },
+        ];
+
+        if (montoIntereses > 0) {
+          lineas.push({
+            cuentaCodigo: config.cuentaInteresesMoratorios || '410401',
+            cuentaNombre: 'OTROS INGRESOS',
+            debe: 0,
+            haber: montoIntereses,
+            conceptoLinea: `Intereses de financiamiento ${arreglo.numeroArreglo}`,
+          });
+        }
+        if (montoGastos > 0) {
+          lineas.push({
+            cuentaCodigo: config.cuentaGastosAdministrativos || '410401',
+            cuentaNombre: 'OTROS INGRESOS',
+            debe: 0,
+            haber: montoGastos,
+            conceptoLinea: `Gastos administrativos ${arreglo.numeroArreglo}`,
+          });
+        }
+        if (montoIva > 0) {
+          lineas.push({
+            cuentaCodigo: '210201',
+            cuentaNombre: 'IVA 15% POR PAGAR',
+            debe: 0,
+            haber: montoIva,
+            conceptoLinea: `IVA 15% cargos arreglo ${arreglo.numeroArreglo}`,
+          });
+        }
+
+        await tx.asientoContable.create({
+          data: {
+            empresaId,
+            sucursalId: arreglo.sucursalId,
+            numeroAsiento,
+            fecha: new Date(),
+            tipoAsiento: 'CXC_ARREGLO',
+            origenModulo: 'CXC',
+            documentoReferencia: arreglo.numeroArreglo,
+            concepto: `Formalización Arreglo de Pago ${arreglo.numeroArreglo} - ${arreglo.cliente?.nombre || 'Cliente'}`,
+            totalDebe: cargosAdicionales,
+            totalHaber: cargosAdicionales,
+            cuadrado: true,
+            estado: 'PUBLICADO',
+            creadoPorId: usuarioId,
+            lineas: { create: lineas },
+          },
+        });
+      }
+
       return formalizado;
     });
   }
@@ -339,12 +461,18 @@ export class CxcArreglosService {
       include: { cliente: true },
     });
 
-    if (!arreglo) throw new NotFoundException('Arreglo no encontrado');
+    if (!arreglo || (arreglo.empresaId && arreglo.empresaId !== empresaId)) {
+      throw new NotFoundException('Arreglo no encontrado');
+    }
+    if (arreglo.estado === 'ANULADO' || arreglo.estado === 'FINALIZADO') {
+      throw new BadRequestException('No se puede aplicar penalidad a un arreglo anulado o finalizado.');
+    }
     const penalidadUsd = Number(arreglo.penalidadIncumplimientoUsd);
     if (penalidadUsd <= 0) {
       throw new BadRequestException('Este arreglo de pago no tiene una penalidad por incumplimiento pactada.');
     }
 
+    const config = await this.configService.getConfiguracion(empresaId);
     const tcInfo = await this.tipoCambioService.getTipoCambioHoy();
     const tasaBcn = tcInfo.tasa;
     const montoCordobas = Math.round(penalidadUsd * tasaBcn * 100) / 100;
@@ -382,7 +510,54 @@ export class CxcArreglosService {
         },
       });
 
-      // 2. Marcar arreglo como incumplido
+      // 2. Generar Asiento Contable Automático de la Nota de Débito por Penalidad
+      if (tx.asientoContable?.create) {
+        const numeroAsiento = await this.numberingService.next(tx, {
+          empresaId,
+          sucursalId: arreglo.sucursalId,
+          tipoDocumento: TipoDocumentoSerie.ASIENTO,
+          documentoId: nota.id,
+          usuarioId,
+        });
+        await tx.asientoContable.create({
+          data: {
+            empresaId,
+            sucursalId: arreglo.sucursalId,
+            numeroAsiento,
+            fecha: new Date(),
+            tipoAsiento: 'DIARIO',
+            origenModulo: 'CXC',
+            documentoReferencia: numeroNota,
+            concepto: `Nota de Débito por Penalidad ${numeroNota} (${arreglo.numeroArreglo}) - ${arreglo.cliente?.nombre || 'Cliente'}`,
+            totalDebe: montoCordobas,
+            totalHaber: montoCordobas,
+            cuadrado: true,
+            estado: 'PUBLICADO',
+            creadoPorId: usuarioId,
+            lineas: {
+              create: [
+                {
+                  cuentaCodigo: config.cuentaMayorClientes || '110301',
+                  cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
+                  debe: montoCordobas,
+                  haber: 0,
+                  conceptoLinea: `ND ${numeroNota} penalidad acuerdo ${arreglo.numeroArreglo}`,
+                  clienteId: arreglo.clienteId,
+                },
+                {
+                  cuentaCodigo: '410401',
+                  cuentaNombre: 'OTROS INGRESOS',
+                  debe: 0,
+                  haber: montoCordobas,
+                  conceptoLinea: `Ingreso por penalidad acuerdo ${arreglo.numeroArreglo}`,
+                },
+              ],
+            },
+          },
+        });
+      }
+
+      // 3. Marcar arreglo como incumplido
       await tx.arregloPago.update({
         where: { id: arregloId },
         data: { estado: 'INCUMPLIDO' },
@@ -395,40 +570,149 @@ export class CxcArreglosService {
   /**
    * Anula un acuerdo de pago: restaura las facturas a estado pendiente y anula las cuotas.
    */
-  async anularArregloPago(empresaId: string, arregloId: string, motivo: string) {
+  async anularArregloPago(empresaId: string, arregloId: string, motivo: string, usuarioId?: string) {
     const arreglo = await this.prisma.arregloPago.findUnique({
       where: { id: arregloId },
       include: {
-        documentos: true,
+        documentos: { include: { factura: true } },
         cuotas: true,
+        cliente: true,
       },
     });
 
-    if (!arreglo) throw new NotFoundException('Arreglo no encontrado');
+    if (!arreglo || (arreglo.empresaId && arreglo.empresaId !== empresaId)) {
+      throw new NotFoundException('Arreglo no encontrado');
+    }
     if (arreglo.estado === 'ANULADO') throw new BadRequestException('El acuerdo ya se encuentra anulado.');
 
+    const tieneCuotasAbonadas = (arreglo.cuotas || []).some(
+      (c: any) => Number(c.saldoCuota) < Number(c.totalCuota) - 0.01,
+    );
+    if (tieneCuotasAbonadas) {
+      throw new BadRequestException(
+        'No se puede anular un acuerdo de pago que ya tiene cuotas abonadas o pagadas. Anule primero los recibos de caja aplicados.',
+      );
+    }
+
+    const config = await this.configService.getConfiguracion(empresaId);
+    const fueFormalizado = ['FORMALIZADO', 'VIGENTE', 'INCUMPLIDO'].includes(arreglo.estado);
+
     return this.prisma.$transaction(async (tx) => {
-      // Restaurar estado PENDIENTE en facturas consolidadas
+      // Restaurar estado PENDIENTE / PARCIAL en facturas consolidadas
       for (const doc of arreglo.documentos) {
         if (doc.facturaId) {
+          const fac = (doc as any).factura;
+          const esParcial =
+            fac && Number(fac.saldoPendiente) < Number(fac.total) - 0.01;
           await tx.factura.update({
             where: { id: doc.facturaId },
-            data: { estadoCxc: 'PENDIENTE' },
+            data: { estadoCxc: esParcial ? 'PARCIAL' : 'PENDIENTE' },
           });
         }
       }
 
-      // Marcar cuotas como anuladas / vencidas
+      // Marcar cuotas como vencidas/anuladas y saldo en 0
       await tx.arregloPagoCuota.updateMany({
         where: { arregloId },
-        data: { estado: 'VENCIDA' },
+        data: { estado: 'VENCIDA', saldoCuota: 0 },
       });
+
+      // Revertir asiento CXC_ARREGLO si se habían contabilizado cargos adicionales
+      if (fueFormalizado && tx.asientoContable?.create) {
+        const montoIntereses = Math.round(Number(arreglo.montoTotalIntereses || 0) * 100) / 100;
+        const montoGastos = Math.round(Number(arreglo.montoGastosAdmin || 0) * 100) / 100;
+        const montoIva = Math.max(
+          0,
+          Math.round(
+            (Number(arreglo.montoTotalArreglo || 0) -
+              Number(arreglo.capitalOriginal || 0) -
+              montoIntereses -
+              montoGastos) *
+              100,
+          ) / 100,
+        );
+        const cargosAdicionales = Math.round((montoIntereses + montoGastos + montoIva) * 100) / 100;
+
+        if (cargosAdicionales > 0) {
+          const numeroAsiento = await this.numberingService.next(tx, {
+            empresaId,
+            sucursalId: arreglo.sucursalId,
+            tipoDocumento: TipoDocumentoSerie.ASIENTO,
+            documentoId: arreglo.id,
+            usuarioId,
+          });
+          const lineasReverso: Array<{
+            cuentaCodigo: string;
+            cuentaNombre: string;
+            debe: number;
+            haber: number;
+            conceptoLinea: string;
+            clienteId?: string;
+          }> = [];
+
+          if (montoIntereses > 0) {
+            lineasReverso.push({
+              cuentaCodigo: config.cuentaInteresesMoratorios || '410401',
+              cuentaNombre: 'OTROS INGRESOS',
+              debe: montoIntereses,
+              haber: 0,
+              conceptoLinea: `Reversión intereses arreglo ${arreglo.numeroArreglo}`,
+            });
+          }
+          if (montoGastos > 0) {
+            lineasReverso.push({
+              cuentaCodigo: config.cuentaGastosAdministrativos || '410401',
+              cuentaNombre: 'OTROS INGRESOS',
+              debe: montoGastos,
+              haber: 0,
+              conceptoLinea: `Reversión gastos admin arreglo ${arreglo.numeroArreglo}`,
+            });
+          }
+          if (montoIva > 0) {
+            lineasReverso.push({
+              cuentaCodigo: '210201',
+              cuentaNombre: 'IVA 15% POR PAGAR',
+              debe: montoIva,
+              haber: 0,
+              conceptoLinea: `Reversión IVA arreglo ${arreglo.numeroArreglo}`,
+            });
+          }
+          lineasReverso.push({
+            cuentaCodigo: config.cuentaMayorClientes || '110301',
+            cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
+            debe: 0,
+            haber: cargosAdicionales,
+            conceptoLinea: `Reversión cargos arreglo ${arreglo.numeroArreglo}`,
+            clienteId: arreglo.clienteId,
+          });
+
+          await tx.asientoContable.create({
+            data: {
+              empresaId,
+              sucursalId: arreglo.sucursalId,
+              numeroAsiento,
+              fecha: new Date(),
+              tipoAsiento: 'CXC_REVERSION',
+              origenModulo: 'CXC',
+              documentoReferencia: arreglo.numeroArreglo,
+              concepto: `Anulación Arreglo de Pago ${arreglo.numeroArreglo}: ${motivo}`,
+              totalDebe: cargosAdicionales,
+              totalHaber: cargosAdicionales,
+              cuadrado: true,
+              estado: 'PUBLICADO',
+              creadoPorId: usuarioId || null,
+              lineas: { create: lineasReverso },
+            },
+          });
+        }
+      }
 
       // Anular acuerdo
       return tx.arregloPago.update({
         where: { id: arregloId },
         data: {
           estado: 'ANULADO',
+          saldoPendiente: 0,
           motivoAnulacion: motivo,
         },
       });
@@ -486,7 +770,11 @@ export class CxcArreglosService {
   }
 
   async obtenerArregloPorId(empresaId: string, id: string) {
-    return this.getArregloPorId(id);
+    const arreglo = await this.getArregloPorId(id);
+    if (arreglo.empresaId && arreglo.empresaId !== empresaId) {
+      throw new NotFoundException('Arreglo de pago no encontrado');
+    }
+    return arreglo;
   }
 
   async simularArreglo(empresaId: string, dto: SimularArregloDto) {
@@ -505,7 +793,7 @@ export class CxcArreglosService {
   }
 
   async anularArreglo(empresaId: string, id: string, motivo: string, usuarioId?: string) {
-    return this.anularArregloPago(empresaId, id, motivo);
+    return this.anularArregloPago(empresaId, id, motivo, usuarioId);
   }
 
   async aplicarPenalidadIncumplimiento(empresaId: string, id: string, usuarioId: string) {

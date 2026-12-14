@@ -33,6 +33,8 @@ import { createEquipment, getEquipments, updateEquipment } from '../services/inv
 import type { OrigenEquipoWrite } from '../utils/origen-equipo-form';
 import { buildGroupedDataFromEquipments } from '../utils/groupEquipments';
 import {
+  AlertCircle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -41,6 +43,7 @@ import {
   Layers,
   Plus,
   UploadCloud,
+  X,
 } from 'lucide-react';
 
 interface GroupedInventoryViewProps {
@@ -121,6 +124,10 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
   const [selectedProductForPricing, setSelectedProductForPricing] = useState<GroupedProduct | null>(null);
   const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [feedbackBanner, setFeedbackBanner] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Rol del usuario actual y validación de Administrador
   const user = useMemo(() => getStoredUser<any>() || {}, []);
@@ -549,6 +556,10 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
 
     setIsAddSerialModalOpen(false);
     setSelectedProductForSerial(null);
+    setFeedbackBanner({
+      type: 'success',
+      message: `Unidad "${payload.codigo}" agregada correctamente al inventario.`,
+    });
     onRefreshData?.();
   };
 
@@ -617,6 +628,10 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
 
     setIsAdjustQuantityModalOpen(false);
     setSelectedProductForAdjust(null);
+    setFeedbackBanner({
+      type: 'success',
+      message: 'Cantidad de lote ajustada correctamente.',
+    });
     onRefreshData?.();
   };
 
@@ -749,6 +764,10 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
     });
 
     setIsNewProductModalOpen(false);
+    setFeedbackBanner({
+      type: 'success',
+      message: `Producto "${payload.nombre}" creado correctamente en el catálogo.`,
+    });
     onRefreshData?.();
   };
 
@@ -800,10 +819,14 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
         summary: exportSummary,
         unitsMap: exportUnitsMap,
       });
+      setFeedbackBanner({
+        type: 'success',
+        message: 'Archivo Excel de inventario generado y descargado correctamente.',
+      });
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'No se pudo generar el archivo Excel de inventario.';
-      setError(msg);
+      setFeedbackBanner({ type: 'error', message: msg });
     } finally {
       setIsExportingExcel(false);
     }
@@ -822,6 +845,10 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
       };
     });
     setIsImportModalOpen(false);
+    setFeedbackBanner({
+      type: 'success',
+      message: `Carga masiva completada: ${importedCount.toLocaleString('es-NI')} unidades importadas.`,
+    });
     onRefreshData?.();
   };
 
@@ -853,33 +880,60 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
     onRefreshData?.();
   };
 
+  const tabCounts = useMemo(() => {
+    if (mockData?.products) {
+      let amarilla = 0;
+      let equipo = 0;
+      for (const p of mockData.products) {
+        if (p.tarifa === 'HORA') amarilla += p.total;
+        else equipo += p.total;
+      }
+      return {
+        todo: summary?.totalUnidades ?? amarilla + equipo,
+        amarilla,
+        equipo,
+      };
+    }
+    return {
+      todo: summary?.totalUnidades,
+    };
+  }, [mockData?.products, summary?.totalUnidades]);
+
   return (
-    <div className={`space-y-5 font-sans ${className}`}>
-      {/* Encabezado y Acciones Principales */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-3">
-        <div>
-          <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <Layers className="w-5 h-5 text-blue-600" /> Inventario Agrupado por Producto
-          </h1>
-          <p className="text-xs text-slate-500 font-medium">
-            Supervisión integral de flota, control de ocupación y detalle operativo por unidad y lote.
-          </p>
+    <div className={`w-full space-y-4 font-sans ${className}`}>
+      {/* Encabezado de Sección y Barra de Acciones */}
+      <div className="bg-white rounded-xl border border-[#DCE2EC] px-4 py-3 shadow-2xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#EEF2F8] border border-[#DCE2EC] text-[#1D2B4E] flex items-center justify-center shrink-0">
+            <Layers className="w-4.5 h-4.5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-sm sm:text-base font-bold text-[#1D2B4E] tracking-tight">
+                Inventario Agrupado por Producto
+              </h1>
+              {summary && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F8FAFC] border border-[#DCE2EC] text-[11px] font-mono font-semibold text-[#4A5568] tabular-nums">
+                  {summary.totalUnidades.toLocaleString('es-NI')} u.
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#686B76] truncate">
+              Supervisión integral de flota, control de ocupación y detalle operativo por unidad y lote.
+            </p>
+          </div>
         </div>
 
         {/* Acciones principales de inventario agrupado */}
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <div className="text-xs text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 font-mono">
-            BM Construcciones · {summary?.totalUnidades.toLocaleString() ?? '17,062'} u.
-          </div>
-
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
           <button
             type="button"
             onClick={() => void handleExportExcel()}
             disabled={isExportingExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold shadow-2xs transition-colors cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDC62B]"
             title="Exportar todo el inventario (productos, familias/categorías, tarifas y totales) a Excel con tablas y filtros"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
             <span>{isExportingExcel ? 'Exportando...' : 'Exportar Excel'}</span>
           </button>
 
@@ -888,30 +942,59 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsImportModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                className="btn-precision-outline py-2 px-3 text-xs cursor-pointer"
                 title="Carga masiva de inventario desde archivo Excel (.xlsx) o CSV"
               >
-                <UploadCloud className="w-4 h-4 text-blue-600" />
+                <UploadCloud className="w-4 h-4 text-[#1D2B4E] shrink-0" aria-hidden="true" />
                 <span>Carga Masiva</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsNewProductModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                className="btn-precision-primary py-2 px-3.5 text-xs col-span-2 sm:col-span-1 cursor-pointer"
                 title="Crear nueva ficha de producto o grupo en el inventario"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Nuevo Producto</span>
               </button>
             </>
           ) : (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold border border-slate-200">
-              <span>Consulta Operativa de Inventario</span>
+            <div className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#F8FAFC] text-[#686B76] text-xs font-semibold border border-[#DCE2EC]">
+              <span>Consulta Operativa</span>
             </div>
           )}
         </div>
       </div>
+
+      {/* Banner de retroalimentación descartable */}
+      {feedbackBanner && (
+        <div
+          role={feedbackBanner.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium shadow-2xs ${
+            feedbackBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {feedbackBanner.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
+            )}
+            <span className="truncate">{feedbackBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedbackBanner(null)}
+            className="p-1 rounded-lg hover:bg-black/5 transition-colors cursor-pointer shrink-0"
+            aria-label="Cerrar notificación"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Tarjetas de Resumen KPI */}
       {summary && <InventorySummaryCards summary={summary} />}
@@ -923,11 +1006,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
           setActiveTab(tab);
           setPage(1);
         }}
-        counts={{
-          todo: summary?.totalUnidades,
-          amarilla: 4,
-          equipo: (summary?.totalUnidades ?? 17062) - 4,
-        }}
+        counts={tabCounts}
       />
 
       {/* Filtros y Buscador con Debounce */}
@@ -968,26 +1047,29 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
 
       {/* Paginador enriquecido y adaptable */}
       {totalCount > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between bg-white px-4 py-3 rounded-2xl border border-slate-200 text-xs text-slate-600 gap-3 shadow-2xs">
-          <div className="flex items-center gap-3">
-            <span>
+        <div className="flex flex-col sm:flex-row items-center justify-between bg-white px-4 py-2.5 rounded-xl border border-[#DCE2EC] text-xs text-[#686B76] gap-3 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
+            <span className="tabular-nums">
               Mostrando{' '}
-              <strong className="text-slate-900 font-mono">
+              <strong className="text-[#1D2B4E] font-mono font-semibold">
                 {Math.min((page - 1) * limit + 1, totalCount)} - {Math.min(page * limit, totalCount)}
               </strong>{' '}
-              de <strong className="text-slate-900 font-mono">{totalCount}</strong> productos
+              de <strong className="text-[#1D2B4E] font-mono font-semibold">{totalCount}</strong> productos
             </span>
 
             {/* Selector de cantidad por página */}
-            <div className="hidden sm:flex items-center gap-1.5 border-l border-slate-200 pl-3">
-              <span className="text-[11px] text-slate-400">Ver:</span>
+            <div className="flex items-center gap-1.5 sm:border-l sm:border-[#E5E8EE] sm:pl-3">
+              <label htmlFor="inventory-page-limit" className="text-[11px] text-[#686B76]">
+                Ver:
+              </label>
               <select
+                id="inventory-page-limit"
                 value={limit}
                 onChange={(e) => {
                   setLimit(Number(e.target.value));
                   setPage(1);
                 }}
-                className="py-1 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                className="py-1 px-2 rounded-lg bg-[#F8FAFC] border border-[#DCE2EC] text-xs font-semibold text-[#1D2B4E] focus:outline-none focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35 cursor-pointer"
               >
                 <option value={10}>10 / pág</option>
                 <option value={25}>25 / pág</option>
@@ -1003,7 +1085,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
               type="button"
               disabled={page <= 1}
               onClick={() => setPage(1)}
-              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              className="p-1.5 rounded-lg border border-[#DCE2EC] text-[#4A5568] hover:bg-[#F4F6F9] hover:text-[#1D2B4E] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Primera página"
               aria-label="Primera página"
             >
@@ -1013,7 +1095,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
               type="button"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              className="p-1.5 rounded-lg border border-[#DCE2EC] text-[#4A5568] hover:bg-[#F4F6F9] hover:text-[#1D2B4E] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Página anterior"
               aria-label="Página anterior"
             >
@@ -1033,7 +1115,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
                 }, [])
                 .map((item, idx) =>
                   typeof item === 'string' ? (
-                    <span key={`ellipsis-${idx}`} className="px-1 text-slate-400">
+                    <span key={`ellipsis-${idx}`} className="px-1 text-[#686B76]">
                       ...
                     </span>
                   ) : (
@@ -1041,10 +1123,10 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
                       key={item}
                       type="button"
                       onClick={() => setPage(item)}
-                      className={`min-w-[28px] h-7 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-w-[28px] h-7 px-2 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                         item === page
-                          ? 'bg-blue-600 text-white shadow-2xs'
-                          : 'hover:bg-slate-100 text-slate-600'
+                          ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                          : 'hover:bg-[#EEF2F8] text-[#4A5568] hover:text-[#1D2B4E]'
                       }`}
                     >
                       {item}
@@ -1057,7 +1139,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
               type="button"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              className="p-1.5 rounded-lg border border-[#DCE2EC] text-[#4A5568] hover:bg-[#F4F6F9] hover:text-[#1D2B4E] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Página siguiente"
               aria-label="Página siguiente"
             >
@@ -1067,7 +1149,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
               type="button"
               disabled={page >= totalPages}
               onClick={() => setPage(totalPages)}
-              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              className="p-1.5 rounded-lg border border-[#DCE2EC] text-[#4A5568] hover:bg-[#F4F6F9] hover:text-[#1D2B4E] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Última página"
               aria-label="Última página"
             >

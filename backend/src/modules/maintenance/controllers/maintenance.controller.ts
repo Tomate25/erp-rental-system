@@ -44,7 +44,18 @@ export class MaintenanceController {
   }
 
   @Get()
-  @Roles('ADMIN', 'GERENTE', 'MANTENIMIENTO', 'OPERACIONES', 'COMERCIAL')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'MANTENIMIENTO',
+    'OPERACIONES',
+    'COMERCIAL',
+    'CONTABILIDAD',
+    'FACTURACION',
+    'BODEGA',
+    'SUPERVISOR',
+    'AUDITOR',
+  )
   async findAll(
     @GetUser('empresaId') empresaId: string,
     @Query('estado') estado?: EstadoMantenimiento,
@@ -62,7 +73,18 @@ export class MaintenanceController {
   }
 
   @Get(':id')
-  @Roles('ADMIN', 'GERENTE', 'MANTENIMIENTO', 'OPERACIONES', 'COMERCIAL')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'MANTENIMIENTO',
+    'OPERACIONES',
+    'COMERCIAL',
+    'CONTABILIDAD',
+    'FACTURACION',
+    'BODEGA',
+    'SUPERVISOR',
+    'AUDITOR',
+  )
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,
@@ -75,7 +97,7 @@ export class MaintenanceController {
   }
 
   @Put(':id')
-  @Roles('ADMIN', 'GERENTE', 'MANTENIMIENTO')
+  @Roles('ADMIN', 'GERENTE', 'MANTENIMIENTO', 'OPERACIONES')
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateDto: UpdateMaintenanceDto,

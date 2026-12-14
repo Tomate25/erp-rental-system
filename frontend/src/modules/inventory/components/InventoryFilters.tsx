@@ -96,14 +96,14 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
 
   return (
     <div
-      className={`bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 md:items-center md:justify-between ${className}`}
+      className={`bg-white p-3 sm:p-3.5 rounded-xl border border-[#DCE2EC] shadow-2xs flex flex-col xl:flex-row gap-2.5 xl:items-center xl:justify-between ${className}`}
     >
       {/* Buscador con debounce de 300ms */}
-      <div className="relative w-full md:max-w-md">
+      <div className="relative w-full xl:max-w-sm">
         <label htmlFor="inventory-search-input" className="sr-only">
           Buscar por código, descripción o serie
         </label>
-        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#686B76]">
           <Search className="w-4 h-4" aria-hidden="true" />
         </div>
         <input
@@ -112,13 +112,13 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
           value={localSearch}
           onChange={(e) => setLocalSearch(e.target.value)}
           placeholder="Buscar por código, descripción o serie..."
-          className="w-full pl-10 pr-9 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+          className="w-full pl-9 pr-8 py-2 bg-[#F8FAFC] border border-[#DCE2EC] rounded-xl text-xs font-medium text-[#1D2B4E] placeholder:text-[#686B76] focus:bg-white focus:outline-none focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35 transition-all"
         />
         {localSearch && (
           <button
             type="button"
             onClick={handleClearSearch}
-            className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 focus:outline-none"
+            className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#686B76] hover:text-[#1D2B4E] focus:outline-none cursor-pointer"
             aria-label="Limpiar búsqueda"
           >
             <X className="w-3.5 h-3.5" />
@@ -126,11 +126,17 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
         )}
       </div>
 
-      {/* Selectores de Filtro */}
-      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+      {/* Selectores de Filtro: grilla 2 cols en móvil, fila fluida en escritorio */}
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         {/* Familia */}
-        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs">
-          <Filter className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+        <div
+          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs transition-colors ${
+            values.familia
+              ? 'bg-[#EEF2F8] border-[#1D2B4E]/35'
+              : 'bg-[#F8FAFC] border-[#DCE2EC] hover:border-[#1D2B4E]/30'
+          }`}
+        >
+          <Filter className="w-3.5 h-3.5 text-[#686B76] shrink-0" aria-hidden="true" />
           <label htmlFor="filter-familia" className="sr-only">
             Filtrar por familia
           </label>
@@ -138,7 +144,7 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
             id="filter-familia"
             value={values.familia}
             onChange={(e) => handleSelectChange('familia', e.target.value)}
-            className="bg-transparent focus:outline-none font-semibold text-slate-800 cursor-pointer pr-1"
+            className="w-full sm:w-auto bg-transparent focus:outline-none font-semibold text-[#1D2B4E] cursor-pointer pr-1 truncate"
           >
             <option value="">Todas las familias</option>
             {familias.map((f) => (
@@ -150,7 +156,13 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
         </div>
 
         {/* Marca */}
-        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs">
+        <div
+          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs transition-colors ${
+            values.marca
+              ? 'bg-[#EEF2F8] border-[#1D2B4E]/35'
+              : 'bg-[#F8FAFC] border-[#DCE2EC] hover:border-[#1D2B4E]/30'
+          }`}
+        >
           <label htmlFor="filter-marca" className="sr-only">
             Filtrar por marca
           </label>
@@ -158,7 +170,7 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
             id="filter-marca"
             value={values.marca}
             onChange={(e) => handleSelectChange('marca', e.target.value)}
-            className="bg-transparent focus:outline-none font-semibold text-slate-800 cursor-pointer pr-1"
+            className="w-full sm:w-auto bg-transparent focus:outline-none font-semibold text-[#1D2B4E] cursor-pointer pr-1 truncate"
           >
             <option value="">Todas las marcas</option>
             {marcas.map((m) => (
@@ -169,7 +181,14 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs">
+        {/* Origen */}
+        <div
+          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs transition-colors ${
+            values.origen
+              ? 'bg-[#EEF2F8] border-[#1D2B4E]/35'
+              : 'bg-[#F8FAFC] border-[#DCE2EC] hover:border-[#1D2B4E]/30'
+          }`}
+        >
           <label htmlFor="filter-origen" className="sr-only">
             Filtrar por origen
           </label>
@@ -184,7 +203,7 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
                 proveedorId: val === 'PROVEEDOR' ? values.proveedorId : '',
               });
             }}
-            className="bg-transparent focus:outline-none font-semibold text-slate-800 cursor-pointer pr-1"
+            className="w-full sm:w-auto bg-transparent focus:outline-none font-semibold text-[#1D2B4E] cursor-pointer pr-1 truncate"
           >
             {ORIGENES.map((item) => (
               <option key={item.value || 'todos'} value={item.value}>
@@ -194,9 +213,10 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
           </select>
         </div>
 
+        {/* Proveedor específico */}
         {values.origen === 'PROVEEDOR' && providers.length > 0 && (
-          <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-xl text-xs animate-in fade-in">
-            <Truck className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+          <div className="col-span-2 sm:col-span-1 flex items-center gap-1.5 bg-amber-50 border border-amber-200 px-2.5 py-2 rounded-xl text-xs">
+            <Truck className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
             <label htmlFor="filter-proveedor" className="sr-only">
               Filtrar por proveedor específico
             </label>
@@ -204,7 +224,7 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
               id="filter-proveedor"
               value={values.proveedorId || ''}
               onChange={(e) => handleSelectChange('proveedorId', e.target.value)}
-              className="bg-transparent focus:outline-none font-bold text-amber-950 cursor-pointer pr-1"
+              className="w-full sm:w-auto bg-transparent focus:outline-none font-semibold text-amber-800 cursor-pointer pr-1 truncate"
             >
               <option value="">Todos los proveedores</option>
               {providers.map((p) => (
@@ -217,7 +237,13 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
         )}
 
         {/* Estado */}
-        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs">
+        <div
+          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs transition-colors ${
+            values.estado
+              ? 'bg-[#EEF2F8] border-[#1D2B4E]/35'
+              : 'bg-[#F8FAFC] border-[#DCE2EC] hover:border-[#1D2B4E]/30'
+          }`}
+        >
           <label htmlFor="filter-estado" className="sr-only">
             Filtrar por estado
           </label>
@@ -225,7 +251,7 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
             id="filter-estado"
             value={values.estado}
             onChange={(e) => handleSelectChange('estado', e.target.value)}
-            className="bg-transparent focus:outline-none font-semibold text-slate-800 cursor-pointer pr-1"
+            className="w-full sm:w-auto bg-transparent focus:outline-none font-semibold text-[#1D2B4E] cursor-pointer pr-1 truncate"
           >
             {estados.map((st) => (
               <option key={st.value} value={st.value}>
@@ -240,9 +266,10 @@ export const InventoryFilters: React.FC<InventoryFiltersProps> = ({
           <button
             type="button"
             onClick={handleResetAll}
-            className="px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors focus:outline-none focus:ring-2 focus:ring-rose-500"
+            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50/70 hover:bg-red-50 border border-red-200 rounded-xl transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDC62B]"
           >
-            Limpiar filtros
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Limpiar filtros</span>
           </button>
         )}
       </div>

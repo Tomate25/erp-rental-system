@@ -363,6 +363,7 @@ export class AccountingService {
     });
 
     for (const m of mantenimientos) {
+      if ((m as any).estado === 'CANCELADO') continue;
       const costo = Number(m.costo || 0);
       if (costo > 0) {
         registrarMovimiento(
@@ -375,6 +376,20 @@ export class AccountingService {
     }
 
     // 2b. Subarrendamiento de maquinaria a proveedores (510106 vs 210101)
+    // Deduplicar equipos que ya poseen un SubarriendoProveedor contabilizado vía AsientoContable
+    const subarriendosContabilizados =
+      (await (this.prisma as any).subarriendoProveedor?.findMany?.({
+        where: {
+          empresaId,
+          estado: { not: 'CANCELADO' },
+          asientoId: { not: null },
+        },
+        select: { equipoId: true },
+      })) ?? [];
+    const equiposConAsientoSubarriendo = new Set<string>(
+      subarriendosContabilizados.map((s: any) => s.equipoId).filter(Boolean),
+    );
+
     const subarriendos =
       (await (this.prisma as any).detalleContrato?.findMany?.({
         where: {
@@ -392,11 +407,13 @@ export class AccountingService {
           },
         },
         include: {
-          equipo: { select: { precioProveedor: true } },
+          equipo: { select: { id: true, precioProveedor: true } },
         },
       })) ?? [];
 
     for (const sub of subarriendos) {
+      const eqId = sub.equipoId || sub.equipo?.id;
+      if (eqId && equiposConAsientoSubarriendo.has(eqId)) continue;
       const precioProv = Number(sub.equipo?.precioProveedor || 0);
       const costoSub = this.round2(precioProv * Number(sub.cantidad || 1));
       if (costoSub > 0) {
@@ -1254,13 +1271,21 @@ export class AccountingService {
     this.requireEmpresa(empresaId);
 
     const facturas = await this.prisma.factura.findMany({
-      where: { empresaId, cliente: { empresaId } },
+      where: {
+        empresaId,
+        cliente: { empresaId },
+      },
       include: {
         cliente: true,
         contrato: { include: { cliente: true } },
         cotizacion: { include: { cliente: true } },
         corte: true,
         pagos: true,
+        reciboAplicaciones: {
+          include: {
+            reciboCaja: { select: { estado: true } },
+          },
+        },
       },
       orderBy: { fechaVence: 'asc' },
     });
@@ -1274,23 +1299,39 @@ export class AccountingService {
     let totalVencido = 0;
 
     for (const f of facturas) {
-      const montoPagadoReal =
+      if ((f as any).estado === 'CANCELADA' || (f as any).estadoCxc === 'ANULADA') {
+        continue;
+      }
+      const montoPagadoDirecto =
         f.pagos && f.pagos.length > 0
           ? f.pagos.reduce((sum, p) => sum + Number(p.monto), 0)
           : 0;
+      const montoPagadoRecibos = ((f as any).reciboAplicaciones || [])
+        .filter((r: any) => !r.reciboCaja || r.reciboCaja.estado !== 'ANULADO')
+        .reduce((sum: number, r: any) => sum + Number(r.montoCapitalAplicado || 0), 0);
+      const montoPagadoReal = this.round2(montoPagadoDirecto + montoPagadoRecibos);
 
       const facturaTotal = Number(f.total);
-      let cobradoReal = montoPagadoReal;
+      let cobradoReal = Math.min(facturaTotal, montoPagadoReal);
+      if (
+        (f as any).saldoPendiente !== undefined &&
+        (f as any).saldoPendiente !== null
+      ) {
+        const cobradoPorSaldo = this.round2(
+          Math.max(0, facturaTotal - Number((f as any).saldoPendiente)),
+        );
+        cobradoReal = Math.min(facturaTotal, Math.max(cobradoReal, cobradoPorSaldo));
+      }
       if (
         f.estado === 'PAGADA' &&
-        montoPagadoReal === 0 &&
+        cobradoReal === 0 &&
         f.condicionPago === 'CONTADO' &&
         !f.corteId
       ) {
         cobradoReal = facturaTotal;
       }
 
-      const saldoPendiente = Math.max(0, facturaTotal - cobradoReal);
+      const saldoPendiente = this.round2(Math.max(0, facturaTotal - cobradoReal));
       const esPagada = saldoPendiente <= 0;
       const esVencida = saldoPendiente > 0 && new Date(f.fechaVence) < now;
 
@@ -1441,7 +1482,9 @@ export class AccountingService {
       subarriendosCompras.map((s: any) => s.equipoId).filter(Boolean),
     );
 
-    const itemsMantenimiento = mantenimientos.map((m) => {
+    const itemsMantenimiento = mantenimientos
+      .filter((m) => (m as any).estado !== 'CANCELADO')
+      .map((m) => {
       const costo = Number(m.costo);
       totalGastosMantenimiento += costo;
       const esPendiente = m.estado !== 'COMPLETADO';

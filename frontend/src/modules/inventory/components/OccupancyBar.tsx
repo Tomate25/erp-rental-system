@@ -40,11 +40,11 @@ export const OccupancyBar: React.FC<OccupancyBarProps> = ({
   return (
     <div className={`w-full ${className}`}>
       {showLabels && (
-        <div className="flex items-center justify-between text-xs mb-1">
-          <span className="font-semibold text-slate-700">
-            {calcRentedPercent}% <span className="font-normal text-slate-500">rentado</span>
+        <div className="flex items-center justify-between gap-2 text-xs mb-1">
+          <span className="font-semibold text-[#1D2B4E] tabular-nums">
+            {calcRentedPercent}% <span className="font-normal text-[#686B76]">rentado</span>
           </span>
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[11px] text-[#686B76] tabular-nums">
             {ALQUILADO + RESERVADO}/{totalActivo} ocupadas
           </span>
         </div>
@@ -52,7 +52,7 @@ export const OccupancyBar: React.FC<OccupancyBarProps> = ({
 
       {/* Barra apilada con accesibilidad completa */}
       <div
-        className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden flex shadow-inner"
+        className="h-2 w-full bg-[#EEF2F8] border border-[#DCE2EC]/70 rounded-full overflow-hidden flex focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDC62B]"
         role="progressbar"
         aria-valuenow={calcRentedPercent}
         aria-valuemin={0}

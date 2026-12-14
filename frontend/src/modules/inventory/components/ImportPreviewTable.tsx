@@ -8,6 +8,7 @@ import {
   Search,
   Layers,
   Sparkles,
+  RotateCcw,
 } from 'lucide-react';
 import { downloadErrorReportExcel } from '../services/import-inventory.service';
 
@@ -20,6 +21,12 @@ interface ImportPreviewTableProps {
   isCommitting?: boolean;
 }
 
+const inlineInputCls =
+  'w-full px-2 py-1 rounded-md border border-transparent hover:border-[#DCE2EC] focus:border-[#1D2B4E] focus:bg-white focus:ring-2 focus:ring-[#FDC62B]/35 bg-transparent text-xs text-[#1D2B4E] focus:outline-none transition-colors';
+
+const cardInputCls =
+  'w-full px-2.5 py-1.5 rounded-lg border border-[#DCE2EC] bg-white text-xs text-[#1D2B4E] focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] transition-colors';
+
 export const ImportPreviewTable: React.FC<ImportPreviewTableProps> = ({
   rows,
   summary,
@@ -31,17 +38,14 @@ export const ImportPreviewTable: React.FC<ImportPreviewTableProps> = ({
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'ERROR' | 'WARNING' | 'VALID'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Filtrado de filas
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
-      // Filtro por estado
       if (filterStatus === 'ERROR' && r.status !== 'ERROR') return false;
       if (filterStatus === 'WARNING' && r.status !== 'WARNING') return false;
       if (filterStatus === 'VALID' && r.status !== 'VALID_NEW' && r.status !== 'VALID_EXISTING') {
         return false;
       }
 
-      // Filtro por búsqueda
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
@@ -64,341 +68,453 @@ export const ImportPreviewTable: React.FC<ImportPreviewTableProps> = ({
     if (field === 'cantidad') {
       val = parseInt(newValue, 10) || 1;
     }
-    const updated = { ...row, [field]: val };
-    onRowUpdate(updated);
+    if (row[field] === val) return;
+    onRowUpdate({ ...row, [field]: val });
   };
 
   const errorRows = useMemo(() => rows.filter((r) => r.status === 'ERROR'), [rows]);
+  const validTotal = summary.validNewCount + summary.validExistingCount;
+
+  const renderStatusBadge = (r: ValidatedImportRow) => {
+    if (r.status === 'ERROR') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200">
+          <XCircle className="w-3 h-3 text-red-600" />
+          <span>Error</span>
+        </span>
+      );
+    }
+    if (r.status === 'WARNING') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+          <AlertTriangle className="w-3 h-3 text-amber-600" />
+          <span>Duplicado</span>
+        </span>
+      );
+    }
+    if (r.status === 'VALID_EXISTING') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC]">
+          <Layers className="w-3 h-3 text-[#1D2B4E]" />
+          <span>Agrupa</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+        <span>Nuevo</span>
+      </span>
+    );
+  };
+
+  const renderDiagnostic = (r: ValidatedImportRow) => {
+    if (r.status === 'ERROR') {
+      return <p className="text-[11px] text-red-700 font-medium">{r.errors.join('; ')}</p>;
+    }
+    if (r.status === 'WARNING') {
+      return (
+        <div className="space-y-1">
+          <select
+            value={r.userDecision || 'MERGE'}
+            onChange={(e) =>
+              onRowUpdate({
+                ...r,
+                userDecision: e.target.value as 'MERGE' | 'CREATE_NEW',
+              })
+            }
+            className="w-full text-[11px] px-2 py-1 rounded-lg border border-amber-200 bg-white font-medium text-amber-800 focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E]"
+          >
+            <option value="MERGE">
+              Unir al grupo: {r.matchedProductName || 'Existente'}
+            </option>
+            <option value="CREATE_NEW">Crear como grupo nuevo</option>
+          </select>
+          <span className="text-[10px] text-amber-700 block tabular-nums">
+            {Math.round((r.similarity || 0) * 100)}% de similitud léxica
+          </span>
+        </div>
+      );
+    }
+    if (r.status === 'VALID_EXISTING') {
+      return (
+        <span className="text-[11px] text-[#1D2B4E] font-medium">
+          Se incorpora al grupo: <strong>{r.matchedProductName}</strong>
+        </span>
+      );
+    }
+    return (
+      <span className="text-[11px] text-emerald-700 font-medium">
+        Crea ficha de producto independiente
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-4 text-xs font-sans">
-      {/* ============================================================== */}
-      {/* BARRA DE CONTADORES / RESUMEN KPI ACCESIBLE */}
-      {/* ============================================================== */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        {/* Válidas Nuevas */}
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-2.5">
-          <div className="p-2 bg-emerald-600 text-white rounded-xl">
+      {/* RESUMEN COMPACTO DE FILAS VÁLIDAS / DUPLICADAS / CON ERROR */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="px-3.5 py-2.5 bg-white border border-emerald-200 rounded-xl flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
             <Sparkles className="w-4 h-4" />
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider">
-              Productos Nuevos
+          <div className="min-w-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 block truncate">
+              Válidas Nuevas
             </span>
-            <p className="text-base font-black text-emerald-950 font-mono">
-              {summary.validNewCount} <span className="text-xs font-normal">filas</span>
+            <p className="text-lg font-bold text-[#1D2B4E] tabular-nums leading-tight">
+              {summary.validNewCount.toLocaleString('es-NI')}
+              <span className="text-[11px] font-normal text-[#686B76] ml-1">filas</span>
             </p>
           </div>
         </div>
 
-        {/* Válidas Agrupadas */}
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl flex items-center gap-2.5">
-          <div className="p-2 bg-blue-600 text-white rounded-xl">
+        <div className="px-3.5 py-2.5 bg-white border border-[#DCE2EC] rounded-xl flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-[#EEF2F8] border border-[#DCE2EC] text-[#1D2B4E] flex items-center justify-center shrink-0">
             <Layers className="w-4 h-4" />
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-blue-800 tracking-wider">
+          <div className="min-w-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block truncate">
               Se Agrupan
             </span>
-            <p className="text-base font-black text-blue-950 font-mono">
-              {summary.validExistingCount} <span className="text-xs font-normal">filas</span>
+            <p className="text-lg font-bold text-[#1D2B4E] tabular-nums leading-tight">
+              {summary.validExistingCount.toLocaleString('es-NI')}
+              <span className="text-[11px] font-normal text-[#686B76] ml-1">filas</span>
             </p>
           </div>
         </div>
 
-        {/* Advertencias */}
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5">
-          <div className="p-2 bg-amber-500 text-white rounded-xl">
+        <div className="px-3.5 py-2.5 bg-white border border-amber-200 rounded-xl flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
             <AlertTriangle className="w-4 h-4" />
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-amber-800 tracking-wider">
-              Advertencias
+          <div className="min-w-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 block truncate">
+              Duplicados / Aviso
             </span>
-            <p className="text-base font-black text-amber-950 font-mono">
-              {summary.warningCount} <span className="text-xs font-normal">revisar</span>
+            <p className="text-lg font-bold text-amber-700 tabular-nums leading-tight">
+              {summary.warningCount.toLocaleString('es-NI')}
+              <span className="text-[11px] font-normal text-[#686B76] ml-1">revisar</span>
             </p>
           </div>
         </div>
 
-        {/* Errores */}
-        <div className="p-3 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-2.5">
-          <div className="p-2 bg-rose-600 text-white rounded-xl">
+        <div className="px-3.5 py-2.5 bg-white border border-red-200 rounded-xl flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-red-50 border border-red-200 text-red-700 flex items-center justify-center shrink-0">
             <XCircle className="w-4 h-4" />
           </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-rose-800 tracking-wider">
-              Errores Bloqueantes
+          <div className="min-w-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-red-700 block truncate">
+              Con Error
             </span>
-            <p className="text-base font-black text-rose-950 font-mono">
-              {summary.errorCount} <span className="text-xs font-normal">corregir</span>
+            <p className="text-lg font-bold text-red-700 tabular-nums leading-tight">
+              {summary.errorCount.toLocaleString('es-NI')}
+              <span className="text-[11px] font-normal text-[#686B76] ml-1">corregir</span>
             </p>
           </div>
         </div>
       </div>
 
-      {/* ============================================================== */}
-      {/* FILTROS, BUSCADOR Y DESCARGA DE ERRORES */}
-      {/* ============================================================== */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50 p-3 rounded-2xl border border-slate-200">
+      {/* BARRA DE FILTROS, BUSCADOR Y DESCARGA DE ERRORES */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 bg-white p-3 rounded-xl border border-[#DCE2EC]">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setFilterStatus('ALL')}
-            className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors ${
+            className={`px-3 py-1.5 rounded-lg font-semibold text-xs tabular-nums transition-colors ${
               filterStatus === 'ALL'
-                ? 'bg-slate-800 text-white shadow-2xs'
-                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                ? 'bg-[#1D2B4E] text-white'
+                : 'bg-[#F8FAFC] text-[#4A5568] hover:bg-[#EEF2F8] border border-[#DCE2EC]'
             }`}
           >
             Todas ({summary.totalRows})
           </button>
           <button
             type="button"
-            onClick={() => setFilterStatus('ERROR')}
-            className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors ${
-              filterStatus === 'ERROR'
-                ? 'bg-rose-600 text-white shadow-2xs'
-                : 'bg-white text-rose-700 hover:bg-rose-50 border border-slate-200'
+            onClick={() => setFilterStatus('VALID')}
+            className={`px-3 py-1.5 rounded-lg font-semibold text-xs tabular-nums transition-colors ${
+              filterStatus === 'VALID'
+                ? 'bg-emerald-700 text-white'
+                : 'bg-white text-emerald-700 hover:bg-emerald-50 border border-[#DCE2EC]'
             }`}
           >
-            Errores ({summary.errorCount})
+            Válidas ({validTotal})
           </button>
           <button
             type="button"
             onClick={() => setFilterStatus('WARNING')}
-            className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors ${
+            className={`px-3 py-1.5 rounded-lg font-semibold text-xs tabular-nums transition-colors ${
               filterStatus === 'WARNING'
-                ? 'bg-amber-600 text-white shadow-2xs'
-                : 'bg-white text-amber-800 hover:bg-amber-50 border border-slate-200'
+                ? 'bg-amber-600 text-white'
+                : 'bg-white text-amber-700 hover:bg-amber-50 border border-[#DCE2EC]'
             }`}
           >
-            Advertencias ({summary.warningCount})
+            Duplicados ({summary.warningCount})
           </button>
           <button
             type="button"
-            onClick={() => setFilterStatus('VALID')}
-            className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-colors ${
-              filterStatus === 'VALID'
-                ? 'bg-emerald-600 text-white shadow-2xs'
-                : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-slate-200'
+            onClick={() => setFilterStatus('ERROR')}
+            className={`px-3 py-1.5 rounded-lg font-semibold text-xs tabular-nums transition-colors ${
+              filterStatus === 'ERROR'
+                ? 'bg-red-700 text-white'
+                : 'bg-white text-red-700 hover:bg-red-50 border border-[#DCE2EC]'
             }`}
           >
-            Válidas ({summary.validNewCount + summary.validExistingCount})
+            Errores ({summary.errorCount})
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Buscador */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1 sm:w-56">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-[#686B76] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar fila..."
-              className="w-full text-xs pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Buscar código, descripción o serie..."
+              className="w-full text-sm sm:text-xs pl-8 pr-3 py-1.5 rounded-lg border border-[#DCE2EC] bg-[#F8FAFC] focus:bg-white text-[#1D2B4E] placeholder:text-[#686B76] focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] transition-colors"
             />
           </div>
 
-          {/* Botón Descargar filas con error */}
           {summary.errorCount > 0 && (
             <button
               type="button"
               onClick={() => downloadErrorReportExcel(errorRows)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-xl font-bold text-xs transition-colors shadow-2xs shrink-0"
-              title="Descargar archivo Excel con únicamente las filas que tienen error para corregirlas"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg font-semibold text-xs transition-colors shrink-0"
+              title="Descargar archivo Excel únicamente con las filas que tienen error para corregirlas"
             >
-              <Download className="w-3.5 h-3.5 text-rose-600" />
+              <Download className="w-3.5 h-3.5 text-red-600" />
               <span>Descargar Errores</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* ============================================================== */}
-      {/* TABLA DE PREVISUALIZACIÓN CON EDICIÓN EN LÍNEA */}
-      {/* ============================================================== */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden max-h-[50vh] overflow-y-auto">
-        <table className="w-full text-left border-collapse">
-          <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 z-10 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-            <tr>
-              <th scope="col" className="py-2.5 px-3 w-10 text-center">#</th>
-              <th scope="col" className="py-2.5 px-3 w-28">Estado</th>
-              <th scope="col" className="py-2.5 px-3">Código</th>
-              <th scope="col" className="py-2.5 px-3 min-w-[200px]">Descripción</th>
-              <th scope="col" className="py-2.5 px-2 w-16 text-center">Cant.</th>
-              <th scope="col" className="py-2.5 px-3 w-24">Tarifa</th>
-              <th scope="col" className="py-2.5 px-3">Tipo</th>
-              <th scope="col" className="py-2.5 px-3">Marca / Modelo</th>
-              <th scope="col" className="py-2.5 px-3">Serie</th>
-              <th scope="col" className="py-2.5 px-3 min-w-[160px]">Decisión / Diagnóstico</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-xs">
-            {filteredRows.map((r) => {
-              const isError = r.status === 'ERROR';
-              const isWarning = r.status === 'WARNING';
-              const isExisting = r.status === 'VALID_EXISTING';
+      {filteredRows.length === 0 ? (
+        <div className="bg-white rounded-xl border border-[#DCE2EC] p-8 text-center text-[#686B76] text-xs">
+          No se encontraron filas con los filtros actuales.
+        </div>
+      ) : (
+        <>
+          {/* TABLA ESCRITORIO CON EDICIÓN EN LÍNEA */}
+          <div className="hidden md:block bg-white rounded-xl border border-[#DCE2EC] shadow-2xs overflow-hidden">
+            <div className="max-h-[45vh] overflow-y-auto overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-[#F8FAFC] border-b border-[#E5E8EE] z-10 text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
+                  <tr>
+                    <th scope="col" className="py-2.5 px-3 w-10 text-center">#</th>
+                    <th scope="col" className="py-2.5 px-3 w-28">Estado</th>
+                    <th scope="col" className="py-2.5 px-3">Código</th>
+                    <th scope="col" className="py-2.5 px-3 min-w-[200px]">Descripción</th>
+                    <th scope="col" className="py-2.5 px-2 w-16 text-center">Cant.</th>
+                    <th scope="col" className="py-2.5 px-3 w-28">Tarifa</th>
+                    <th scope="col" className="py-2.5 px-3">Tipo</th>
+                    <th scope="col" className="py-2.5 px-3">Marca / Modelo</th>
+                    <th scope="col" className="py-2.5 px-3">Serie</th>
+                    <th scope="col" className="py-2.5 px-3 min-w-[180px]">Decisión / Diagnóstico</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5E8EE] text-xs">
+                  {filteredRows.map((r) => {
+                    const rowBg =
+                      r.status === 'ERROR'
+                        ? 'bg-red-50/40 hover:bg-red-50/70'
+                        : r.status === 'WARNING'
+                        ? 'bg-amber-50/35 hover:bg-amber-50/60'
+                        : r.status === 'VALID_EXISTING'
+                        ? 'bg-[#EEF2F8]/35 hover:bg-[#EEF2F8]/60'
+                        : 'hover:bg-[#F8FAFC]';
 
-              const rowBg = isError
-                ? 'bg-rose-50/50 hover:bg-rose-50/80'
-                : isWarning
-                ? 'bg-amber-50/40 hover:bg-amber-50/70'
-                : isExisting
-                ? 'bg-blue-50/30 hover:bg-blue-50/60'
-                : 'hover:bg-slate-50/70';
+                    return (
+                      <tr key={r.id} className={`transition-colors ${rowBg}`}>
+                        <td className="py-2 px-3 text-center font-mono text-[11px] text-[#686B76] tabular-nums">
+                          {r.rowNumber}
+                        </td>
+                        <td className="py-2 px-3">{renderStatusBadge(r)}</td>
+                        <td className="py-2 px-3">
+                          <input
+                            type="text"
+                            defaultValue={r.codigo}
+                            onBlur={(e) => handleCellBlur(r, 'codigo', e.target.value)}
+                            className={`${inlineInputCls} w-24 font-mono font-semibold tabular-nums`}
+                            aria-label={`Código fila ${r.rowNumber}`}
+                          />
+                        </td>
+                        <td className="py-2 px-3">
+                          <input
+                            type="text"
+                            defaultValue={r.descripcion}
+                            onBlur={(e) => handleCellBlur(r, 'descripcion', e.target.value)}
+                            className={`${inlineInputCls} font-medium`}
+                            aria-label={`Descripción fila ${r.rowNumber}`}
+                          />
+                        </td>
+                        <td className="py-2 px-2 text-center">
+                          <input
+                            type="number"
+                            defaultValue={r.cantidad}
+                            onBlur={(e) => handleCellBlur(r, 'cantidad', e.target.value)}
+                            className={`${inlineInputCls} w-14 text-center font-mono font-semibold tabular-nums`}
+                            aria-label={`Cantidad fila ${r.rowNumber}`}
+                          />
+                        </td>
+                        <td className="py-2 px-3">
+                          <select
+                            value={r.tarifa}
+                            onChange={(e) =>
+                              onRowUpdate({
+                                ...r,
+                                tarifa: e.target.value as 'POR HORA' | 'POR DIA',
+                              })
+                            }
+                            className="px-1.5 py-1 rounded-md border border-transparent hover:border-[#DCE2EC] bg-transparent text-[11px] font-semibold text-[#1D2B4E] focus:outline-none focus:border-[#1D2B4E] cursor-pointer"
+                            aria-label={`Tarifa fila ${r.rowNumber}`}
+                          >
+                            <option value="POR DIA">POR DIA</option>
+                            <option value="POR HORA">POR HORA</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-3 text-[#4A5568]">{r.tipo}</td>
+                        <td className="py-2 px-3 text-[#4A5568]">
+                          {r.marca} {r.modelo ? `· ${r.modelo}` : ''}
+                        </td>
+                        <td className="py-2 px-3">
+                          <input
+                            type="text"
+                            defaultValue={r.serie}
+                            onBlur={(e) => handleCellBlur(r, 'serie', e.target.value)}
+                            className={`${inlineInputCls} w-28 font-mono tabular-nums`}
+                            aria-label={`Serie fila ${r.rowNumber}`}
+                          />
+                        </td>
+                        <td className="py-2 px-3">{renderDiagnostic(r)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* TARJETAS MÓVIL CON EDICIÓN EN LÍNEA */}
+          <div className="md:hidden space-y-2.5 max-h-[50vh] overflow-y-auto">
+            {filteredRows.map((r) => {
+              const cardBorder =
+                r.status === 'ERROR'
+                  ? 'border-red-200 bg-red-50/20'
+                  : r.status === 'WARNING'
+                  ? 'border-amber-200 bg-amber-50/20'
+                  : 'border-[#DCE2EC] bg-white';
 
               return (
-                <tr key={r.id} className={`transition-colors ${rowBg}`}>
-                  {/* Fila # */}
-                  <td className="py-2 px-3 text-center font-mono text-[11px] text-slate-400">
-                    {r.rowNumber}
-                  </td>
-
-                  {/* Estado Badge */}
-                  <td className="py-2 px-3">
-                    {isError ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                        <XCircle className="w-3 h-3 text-rose-600" /> Error
+                <div
+                  key={r.id}
+                  className={`rounded-xl border p-3.5 space-y-3 shadow-2xs ${cardBorder}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-[11px] font-semibold text-[#686B76] tabular-nums">
+                        #{r.rowNumber}
                       </span>
-                    ) : isWarning ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                        <AlertTriangle className="w-3 h-3 text-amber-600" /> Aviso
-                      </span>
-                    ) : isExisting ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-300">
-                        <Layers className="w-3 h-3 text-blue-600" /> Agrupa
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Nuevo
-                      </span>
-                    )}
-                  </td>
+                      {renderStatusBadge(r)}
+                    </div>
+                    <span className="text-[11px] text-[#686B76] truncate">
+                      {r.tipo} · {r.marca}
+                    </span>
+                  </div>
 
-                  {/* Código Editable */}
-                  <td className="py-2 px-3 font-mono font-bold text-slate-900">
-                    <input
-                      type="text"
-                      defaultValue={r.codigo}
-                      onBlur={(e) => handleCellBlur(r, 'codigo', e.target.value)}
-                      className="w-20 px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white bg-transparent font-mono text-xs focus:outline-none"
-                    />
-                  </td>
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#686B76] mb-0.5">
+                        Descripción
+                      </label>
+                      <input
+                        type="text"
+                        defaultValue={r.descripcion}
+                        onBlur={(e) => handleCellBlur(r, 'descripcion', e.target.value)}
+                        className={`${cardInputCls} font-medium`}
+                      />
+                    </div>
 
-                  {/* Descripción Editable */}
-                  <td className="py-2 px-3">
-                    <input
-                      type="text"
-                      defaultValue={r.descripcion}
-                      onBlur={(e) => handleCellBlur(r, 'descripcion', e.target.value)}
-                      className="w-full px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white bg-transparent text-xs font-medium text-slate-800 focus:outline-none"
-                    />
-                  </td>
-
-                  {/* Cantidad Editable */}
-                  <td className="py-2 px-2 text-center">
-                    <input
-                      type="number"
-                      defaultValue={r.cantidad}
-                      onBlur={(e) => handleCellBlur(r, 'cantidad', e.target.value)}
-                      className="w-14 text-center px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white bg-transparent font-mono font-bold text-xs focus:outline-none"
-                    />
-                  </td>
-
-                  {/* Tarifa Editable */}
-                  <td className="py-2 px-3">
-                    <select
-                      value={r.tarifa}
-                      onChange={(e) =>
-                        onRowUpdate({ ...r, tarifa: e.target.value as 'POR HORA' | 'POR DIA' })
-                      }
-                      className="px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 bg-transparent text-[11px] font-semibold focus:outline-none cursor-pointer"
-                    >
-                      <option value="POR DIA">POR DIA</option>
-                      <option value="POR HORA">POR HORA</option>
-                    </select>
-                  </td>
-
-                  {/* Tipo */}
-                  <td className="py-2 px-3 text-slate-600">{r.tipo}</td>
-
-                  {/* Marca / Modelo */}
-                  <td className="py-2 px-3 text-slate-700">
-                    {r.marca} {r.modelo ? `· ${r.modelo}` : ''}
-                  </td>
-
-                  {/* Serie Editable */}
-                  <td className="py-2 px-3 font-mono text-slate-700">
-                    <input
-                      type="text"
-                      defaultValue={r.serie}
-                      onBlur={(e) => handleCellBlur(r, 'serie', e.target.value)}
-                      className="w-28 px-1.5 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white bg-transparent font-mono text-xs focus:outline-none"
-                    />
-                  </td>
-
-                  {/* Decisión / Diagnóstico */}
-                  <td className="py-2 px-3">
-                    {isError ? (
-                      <p className="text-[11px] text-rose-700 font-medium">
-                        {r.errors.join('; ')}
-                      </p>
-                    ) : isWarning ? (
-                      <div className="space-y-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#686B76] mb-0.5">
+                          Código
+                        </label>
+                        <input
+                          type="text"
+                          defaultValue={r.codigo}
+                          onBlur={(e) => handleCellBlur(r, 'codigo', e.target.value)}
+                          className={`${cardInputCls} font-mono font-semibold tabular-nums`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#686B76] mb-0.5">
+                          Serie
+                        </label>
+                        <input
+                          type="text"
+                          defaultValue={r.serie}
+                          onBlur={(e) => handleCellBlur(r, 'serie', e.target.value)}
+                          className={`${cardInputCls} font-mono tabular-nums`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#686B76] mb-0.5">
+                          Cantidad
+                        </label>
+                        <input
+                          type="number"
+                          defaultValue={r.cantidad}
+                          onBlur={(e) => handleCellBlur(r, 'cantidad', e.target.value)}
+                          className={`${cardInputCls} font-mono font-semibold tabular-nums`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#686B76] mb-0.5">
+                          Tarifa
+                        </label>
                         <select
-                          value={r.userDecision || 'MERGE'}
+                          value={r.tarifa}
                           onChange={(e) =>
                             onRowUpdate({
                               ...r,
-                              userDecision: e.target.value as 'MERGE' | 'CREATE_NEW',
+                              tarifa: e.target.value as 'POR HORA' | 'POR DIA',
                             })
                           }
-                          className="w-full text-[11px] px-2 py-1 rounded-lg border border-amber-300 bg-white font-medium text-amber-900 focus:ring-1 focus:ring-amber-500"
+                          className={`${cardInputCls} font-semibold`}
                         >
-                          <option value="MERGE">
-                            Unir al grupo: {r.matchedProductName || 'Existente'}
-                          </option>
-                          <option value="CREATE_NEW">Crear como grupo nuevo</option>
+                          <option value="POR DIA">POR DIA</option>
+                          <option value="POR HORA">POR HORA</option>
                         </select>
-                        <span className="text-[10px] text-amber-700 block">
-                          {Math.round((r.similarity || 0) * 100)}% de similitud léxica
-                        </span>
                       </div>
-                    ) : isExisting ? (
-                      <span className="text-[11px] text-blue-700 font-medium">
-                        Se incorpora al grupo: {r.matchedProductName}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-emerald-700 font-medium">
-                        Crea ficha de producto independiente
-                      </span>
-                    )}
-                  </td>
-                </tr>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#E5E8EE]">{renderDiagnostic(r)}</div>
+                </div>
               );
             })}
-          </tbody>
-        </table>
-      </div>
+          </div>
+        </>
+      )}
 
-      {/* ============================================================== */}
       {/* BARRA DE ACCIÓN Y CONFIRMACIÓN TRANSACCIONAL */}
-      {/* ============================================================== */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-slate-200">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-[#E5E8EE]">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <button
             type="button"
             onClick={onReset}
-            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs transition-colors"
+            disabled={isCommitting}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F4F6F9] text-[#1D2B4E] border border-[#DCE2EC] rounded-lg font-semibold text-xs transition-colors disabled:opacity-50"
           >
-            Subir otro archivo
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Subir otro archivo</span>
           </button>
           {summary.errorCount > 0 && (
-            <span className="text-[11px] text-rose-600 font-semibold flex items-center gap-1">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              Corrige las filas en rojo para habilitar la importación.
+            <span className="text-[11px] text-red-700 font-semibold flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>Corrige las filas con error para habilitar la importación.</span>
             </span>
           )}
         </div>
@@ -407,7 +523,7 @@ export const ImportPreviewTable: React.FC<ImportPreviewTableProps> = ({
           type="button"
           onClick={onCommit}
           disabled={!summary.canCommit || isCommitting}
-          className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-2"
+          className="px-5 py-2.5 bg-[#1D2B4E] hover:bg-[#14203C] disabled:opacity-50 text-white font-semibold text-xs rounded-lg transition-colors inline-flex items-center justify-center gap-2 tabular-nums"
         >
           {isCommitting ? (
             <>
@@ -416,8 +532,8 @@ export const ImportPreviewTable: React.FC<ImportPreviewTableProps> = ({
             </>
           ) : (
             <>
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Confirmar e Importar ({summary.totalRows} filas)</span>
+              <CheckCircle2 className="w-4 h-4 text-[#FDC62B]" />
+              <span>Confirmar e Importar ({summary.totalRows.toLocaleString('es-NI')} filas)</span>
             </>
           )}
         </button>

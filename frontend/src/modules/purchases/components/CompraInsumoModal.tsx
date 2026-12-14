@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Plus, Trash2, ShoppingBag, AlertTriangle } from 'lucide-react';
+import { X, Plus, Trash2, ShoppingBag, AlertTriangle, Package, FileText } from 'lucide-react';
 import type { Provider } from '../../providers/types/provider.types';
 import type { Insumo } from '../../insumos/types/insumo.types';
 import { createCompraInsumo } from '../services/purchases.api';
@@ -85,6 +85,17 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
     }
   }, [isOpen, providers, insumos]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, saving, onClose]);
+
   const totals = useMemo(() => {
     let subtotal = 0;
     let iva = 0;
@@ -148,6 +159,10 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
     );
   };
 
+  const handleRemoveLine = (idx: number) => {
+    setLines((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!proveedorId && !proveedorNombre.trim()) {
@@ -159,8 +174,14 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       return;
     }
     for (const l of lines) {
-      if (!l.insumoId || Number(l.cantidad) <= 0 || Number(l.costoUnitario) < 0) {
-        setError('Verifica que cada línea tenga insumo, cantidad > 0 y costo válido.');
+      if (
+        !l.insumoId ||
+        Number(l.cantidad) <= 0 ||
+        l.costoUnitario.trim() === '' ||
+        Number.isNaN(Number(l.costoUnitario)) ||
+        Number(l.costoUnitario) < 0
+      ) {
+        setError('Verifica que cada línea tenga insumo, cantidad > 0 y costo unitario válido.');
         return;
       }
     }
@@ -197,18 +218,30 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden my-6">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/60">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-zinc-900 text-white">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1D2B4E]/50 backdrop-blur-xs p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="compra-insumo-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
+      <div className="relative w-full max-w-4xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-[#DCE2EC] flex flex-col max-h-[92vh] overflow-hidden">
+        {/* Header Unificado BM */}
+        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 bg-[#F8FAFC] border-b border-[#E5E8EE] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#1D2B4E] text-[#FDC62B] flex items-center justify-center shrink-0">
               <ShoppingBag className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-base font-black text-zinc-900">
+            <div className="min-w-0">
+              <h2
+                id="compra-insumo-modal-title"
+                className="text-sm sm:text-base font-bold text-[#1D2B4E] leading-tight"
+              >
                 Nueva Compra de Insumos y Repuestos
               </h2>
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-[#686B76] mt-0.5 truncate">
                 Factura multi-línea con ingreso automático a Bodega, Kardex, Asiento Contable y CxP
               </p>
             </div>
@@ -216,285 +249,458 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-100 cursor-pointer"
+            disabled={saving}
+            aria-label="Cerrar modal de compra de insumos"
+            className="p-1.5 text-[#686B76] hover:text-[#1D2B4E] hover:bg-[#EEF2F8] rounded-lg transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {error && (
-          <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 text-red-800 text-xs rounded-xl flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div>
-              <label className="block font-bold text-zinc-700 mb-1">
-                Proveedor <span className="text-red-500">*</span>
-              </label>
-              <select
-                value={proveedorId}
-                onChange={(e) => handleProviderChange(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-300 rounded-xl bg-white"
-              >
-                <option value="">-- Otro / Manual --</option>
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} ({p.tipo})
-                  </option>
-                ))}
-              </select>
-              {!proveedorId && (
-                <input
-                  type="text"
-                  placeholder="Nombre del proveedor"
-                  value={proveedorNombre}
-                  onChange={(e) => setProveedorNombre(e.target.value)}
-                  className="mt-1.5 w-full px-3 py-1.5 border border-zinc-300 rounded-xl"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="block font-bold text-zinc-700 mb-1">Nº Factura / Documento</label>
-              <input
-                type="text"
-                placeholder="Ej. FAC-001428"
-                value={numeroFactura}
-                onChange={(e) => setNumeroFactura(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-300 rounded-xl font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-zinc-700 mb-1">Fecha de Compra</label>
-              <input
-                type="date"
-                value={fechaCompra}
-                onChange={(e) => setFechaCompra(e.target.value)}
-                className="w-full px-3 py-2 border border-zinc-300 rounded-xl font-mono"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-zinc-700 mb-1">Condición de Pago</label>
-              <select
-                value={condicionPago}
-                onChange={(e) => setCondicionPago(e.target.value as 'CONTADO' | 'CREDITO')}
-                className="w-full px-3 py-2 border border-zinc-300 rounded-xl bg-white"
-              >
-                <option value="CONTADO">CONTADO (Pago inmediato)</option>
-                <option value="CREDITO">CRÉDITO (Cuenta por Pagar 210101)</option>
-              </select>
-            </div>
-
-            {condicionPago === 'CREDITO' ? (
-              <div>
-                <label className="block font-bold text-zinc-700 mb-1">Plazo de Crédito (días)</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={plazoCreditoDias}
-                  onChange={(e) => setPlazoCreditoDias(e.target.value)}
-                  className="w-full px-3 py-2 border border-zinc-300 rounded-xl font-mono"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block font-bold text-zinc-700 mb-1">Forma y Cuenta de Pago</label>
-                <select
-                  value={cuentaPagoCodigo}
-                  onChange={(e) => {
-                    const code = e.target.value;
-                    setCuentaPagoCodigo(code);
-                    setMetodoPago(code.startsWith('1101') ? 'EFECTIVO' : 'TRANSFERENCIA');
-                  }}
-                  className="w-full px-3 py-2 border border-zinc-300 rounded-xl bg-white"
-                >
-                  {CUENTAS_EGRESO.map((c) => (
-                    <option key={c.codigo} value={c.codigo}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1 text-xs">
+            {error && (
+              <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span className="font-medium">{error}</span>
               </div>
             )}
 
-            <div className="flex flex-col justify-end gap-2 pb-1">
-              <label className="flex items-center gap-2 font-semibold text-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={aplicaIva}
-                  onChange={(e) => setAplicaIva(e.target.checked)}
-                  className="rounded"
-                />
-                <span>Calcular IVA 15% acreditable (110702)</span>
-              </label>
-              <label className="flex items-center gap-2 font-semibold text-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={recibirInmediato}
-                  onChange={(e) => setRecibirInmediato(e.target.checked)}
-                  className="rounded"
-                />
-                <span>Recibir ahora (sumar stock + Kardex)</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Líneas de Insumos */}
-          <div className="border border-zinc-200 rounded-2xl overflow-hidden">
-            <div className="bg-zinc-50 px-4 py-2.5 border-b border-zinc-200 flex items-center justify-between">
-              <span className="text-xs font-black uppercase text-zinc-700">
-                Detalle de Insumos a Comprar
-              </span>
-              <button
-                type="button"
-                onClick={handleAddLine}
-                disabled={insumos.length === 0}
-                className="inline-flex items-center gap-1 px-3 py-1 bg-zinc-900 text-white text-[11px] font-bold rounded-lg hover:bg-zinc-800 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Agregar Línea
-              </button>
-            </div>
-
-            {insumos.length === 0 ? (
-              <div className="p-6 text-center text-xs text-amber-700 bg-amber-50">
-                No hay insumos registrados en el catálogo de Bodega. Crea primero los insumos en Bodega de Insumos.
+            {/* Sección 1: Proveedor, Factura y Condiciones */}
+            <section className="p-4 bg-white rounded-xl border border-[#E5E8EE] space-y-3.5">
+              <div className="flex items-center gap-2 border-b border-[#E5E8EE] pb-2">
+                <FileText className="w-3.5 h-3.5 text-[#1D2B4E]" />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
+                  Datos de Facturación y Condición de Pago
+                </span>
               </div>
-            ) : (
-              <div className="divide-y divide-zinc-200">
-                {lines.map((line, idx) => {
-                  const sub =
-                    Math.round((Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0) * 100) /
-                    100;
-                  const iva =
-                    aplicaIva && line.incluyeIva ? Math.round(sub * 0.15 * 100) / 100 : 0;
-                  return (
-                    <div
-                      key={idx}
-                      className="p-3 grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs"
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                    Proveedor <span className="text-red-600">*</span>
+                  </label>
+                  <select
+                    value={proveedorId}
+                    onChange={(e) => handleProviderChange(e.target.value)}
+                    className="precision-input"
+                  >
+                    <option value="">-- Otro / Manual --</option>
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nombre} ({p.tipo})
+                      </option>
+                    ))}
+                  </select>
+                  {!proveedorId && (
+                    <input
+                      type="text"
+                      placeholder="Nombre del proveedor"
+                      value={proveedorNombre}
+                      onChange={(e) => setProveedorNombre(e.target.value)}
+                      className="mt-2 precision-input"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                    Nº Factura / Documento
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ej. FAC-001428"
+                    value={numeroFactura}
+                    onChange={(e) => setNumeroFactura(e.target.value)}
+                    className="precision-input font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                    Fecha de Compra <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={fechaCompra}
+                    onChange={(e) => setFechaCompra(e.target.value)}
+                    className="precision-input tabular-nums"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                    Condición de Pago
+                  </label>
+                  <select
+                    value={condicionPago}
+                    onChange={(e) => setCondicionPago(e.target.value as 'CONTADO' | 'CREDITO')}
+                    className="precision-input"
+                  >
+                    <option value="CONTADO">CONTADO (Pago inmediato)</option>
+                    <option value="CREDITO">CRÉDITO (Cuenta por Pagar 210101)</option>
+                  </select>
+                </div>
+
+                {condicionPago === 'CREDITO' ? (
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                      Plazo de Crédito (días)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={plazoCreditoDias}
+                      onChange={(e) => setPlazoCreditoDias(e.target.value)}
+                      className="precision-input tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div className="sm:col-span-2 lg:col-span-2">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                      Forma y Cuenta de Pago
+                    </label>
+                    <select
+                      value={cuentaPagoCodigo}
+                      onChange={(e) => {
+                        const code = e.target.value;
+                        setCuentaPagoCodigo(code);
+                        setMetodoPago(code.startsWith('1101') ? 'EFECTIVO' : 'TRANSFERENCIA');
+                      }}
+                      className="precision-input"
                     >
-                      <div className="md:col-span-5">
-                        <select
-                          value={line.insumoId}
-                          onChange={(e) => handleLineChange(idx, { insumoId: e.target.value })}
-                          className="w-full px-2.5 py-1.5 border border-zinc-300 rounded-lg bg-white"
-                        >
-                          {insumos.map((ins) => (
-                            <option key={ins.id} value={ins.id}>
-                              {ins.codigo ? `[${ins.codigo}] ` : ''}
-                              {ins.nombre} ({ins.unidadMedida} · Stock: {Number(ins.stockActual)})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="md:col-span-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          placeholder="Cant."
-                          value={line.cantidad}
-                          onChange={(e) => handleLineChange(idx, { cantidad: e.target.value })}
-                          className="w-full px-2.5 py-1.5 border border-zinc-300 rounded-lg font-mono text-right"
-                        />
-                      </div>
-                      <div className="md:col-span-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="Costo Unit."
-                          value={line.costoUnitario}
-                          onChange={(e) =>
-                            handleLineChange(idx, { costoUnitario: e.target.value })
-                          }
-                          className="w-full px-2.5 py-1.5 border border-zinc-300 rounded-lg font-mono text-right"
-                        />
-                      </div>
-                      <div className="md:col-span-2 flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-1 text-[11px] text-zinc-600 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            disabled={!aplicaIva}
-                            checked={aplicaIva && line.incluyeIva}
-                            onChange={(e) =>
-                              handleLineChange(idx, { incluyeIva: e.target.checked })
-                            }
-                          />
-                          IVA
-                        </label>
-                        <span className="font-mono font-bold text-zinc-900">
-                          {formatCurrency(sub + iva)}
-                        </span>
-                      </div>
-                      <div className="md:col-span-1 text-right">
-                        {lines.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLines((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                            title="Eliminar línea"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                      {CUENTAS_EGRESO.map((c) => (
+                        <option key={c.codigo} value={c.codigo}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
-            )}
+
+              <div className="bg-[#F8FAFC] border border-[#E5E8EE] rounded-xl px-3.5 py-2.5 flex flex-wrap items-center gap-x-6 gap-y-2">
+                <label className="flex items-center gap-2 font-medium text-[#1D2B4E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={aplicaIva}
+                    onChange={(e) => setAplicaIva(e.target.checked)}
+                    className="rounded border-[#DCE2EC] text-[#1D2B4E] focus:ring-[#FDC62B]"
+                  />
+                  <span>Calcular IVA 15% acreditable (110702)</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium text-[#1D2B4E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recibirInmediato}
+                    onChange={(e) => setRecibirInmediato(e.target.checked)}
+                    className="rounded border-[#DCE2EC] text-[#1D2B4E] focus:ring-[#FDC62B]"
+                  />
+                  <span>Recibir ahora (sumar stock + Kardex)</span>
+                </label>
+              </div>
+            </section>
+
+            {/* Sección 2: Detalle de Insumos (Tabla Desktop + Tarjetas Móvil) */}
+            <section className="border border-[#DCE2EC] rounded-xl overflow-hidden bg-white">
+              <div className="bg-[#F8FAFC] px-4 py-2.5 border-b border-[#E5E8EE] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Package className="w-4 h-4 text-[#1D2B4E]" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#1D2B4E]">
+                    Detalle de Insumos a Comprar
+                  </span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF2F8] text-[#1D2B4E] tabular-nums">
+                    {lines.length} {lines.length === 1 ? 'línea' : 'líneas'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddLine}
+                  disabled={insumos.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1D2B4E] hover:bg-[#14203C] text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#FDC62B]" />
+                  <span>Agregar Línea</span>
+                </button>
+              </div>
+
+              {insumos.length === 0 ? (
+                <div className="p-6 text-center text-xs text-amber-800 bg-amber-50 border-t border-amber-200/60">
+                  No hay insumos registrados en el catálogo de Bodega. Crea primero los insumos en
+                  Bodega de Insumos.
+                </div>
+              ) : (
+                <>
+                  {/* Vista Desktop: Tabla B2B Limpia */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[#F8FAFC] border-b border-[#E5E8EE] text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
+                          <th className="py-2.5 px-3.5">Insumo / Repuesto</th>
+                          <th className="py-2.5 px-3 w-28 text-right">Cantidad</th>
+                          <th className="py-2.5 px-3 w-36 text-right">Costo Unit. (C$)</th>
+                          <th className="py-2.5 px-3 w-20 text-center">IVA</th>
+                          <th className="py-2.5 px-3.5 w-36 text-right">Total Línea</th>
+                          <th className="py-2.5 px-2.5 w-10 text-right" aria-label="Quitar" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E8EE]">
+                        {lines.map((line, idx) => {
+                          const sub =
+                            Math.round(
+                              (Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0) * 100,
+                            ) / 100;
+                          const iva =
+                            aplicaIva && line.incluyeIva ? Math.round(sub * 0.15 * 100) / 100 : 0;
+                          return (
+                            <tr key={idx} className="hover:bg-[#F8FAFC]/80">
+                              <td className="py-2.5 px-3.5">
+                                <select
+                                  value={line.insumoId}
+                                  onChange={(e) =>
+                                    handleLineChange(idx, { insumoId: e.target.value })
+                                  }
+                                  className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs text-[#1D2B4E] focus:outline-none focus:bg-white focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35"
+                                >
+                                  {insumos.map((ins) => (
+                                    <option key={ins.id} value={ins.id}>
+                                      {ins.codigo ? `[${ins.codigo}] ` : ''}
+                                      {ins.nombre} ({ins.unidadMedida} · Stock:{' '}
+                                      {Number(ins.stockActual)})
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  placeholder="Cant."
+                                  value={line.cantidad}
+                                  onChange={(e) =>
+                                    handleLineChange(idx, { cantidad: e.target.value })
+                                  }
+                                  className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs text-[#1D2B4E] text-right tabular-nums focus:outline-none focus:bg-white focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  placeholder="0.00"
+                                  value={line.costoUnitario}
+                                  onChange={(e) =>
+                                    handleLineChange(idx, { costoUnitario: e.target.value })
+                                  }
+                                  className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs text-[#1D2B4E] text-right tabular-nums focus:outline-none focus:bg-white focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <label className="inline-flex items-center justify-center gap-1 text-[11px] text-[#686B76] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    disabled={!aplicaIva}
+                                    checked={aplicaIva && line.incluyeIva}
+                                    onChange={(e) =>
+                                      handleLineChange(idx, { incluyeIva: e.target.checked })
+                                    }
+                                    className="rounded border-[#DCE2EC]"
+                                  />
+                                  <span>15%</span>
+                                </label>
+                              </td>
+                              <td className="py-2.5 px-3.5 text-right font-semibold text-[#1D2B4E] tabular-nums">
+                                {formatCurrency(sub + iva)}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right">
+                                {lines.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveLine(idx)}
+                                    className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Eliminar línea"
+                                    aria-label={`Eliminar línea ${idx + 1}`}
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Vista Móvil: Tarjetas Táctiles */}
+                  <div className="md:hidden divide-y divide-[#E5E8EE]">
+                    {lines.map((line, idx) => {
+                      const sub =
+                        Math.round(
+                          (Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0) * 100,
+                        ) / 100;
+                      const iva =
+                        aplicaIva && line.incluyeIva ? Math.round(sub * 0.15 * 100) / 100 : 0;
+                      return (
+                        <div key={idx} className="p-3.5 space-y-3 bg-white">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] tabular-nums">
+                              Línea #{idx + 1}
+                            </span>
+                            {lines.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveLine(idx)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Quitar</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#686B76] mb-1">
+                              Insumo / Repuesto
+                            </label>
+                            <select
+                              value={line.insumoId}
+                              onChange={(e) => handleLineChange(idx, { insumoId: e.target.value })}
+                              className="precision-input py-2 text-xs"
+                            >
+                              {insumos.map((ins) => (
+                                <option key={ins.id} value={ins.id}>
+                                  {ins.codigo ? `[${ins.codigo}] ` : ''}
+                                  {ins.nombre} ({ins.unidadMedida} · Stock: {Number(ins.stockActual)})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#686B76] mb-1">
+                                Cantidad
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                placeholder="0"
+                                value={line.cantidad}
+                                onChange={(e) =>
+                                  handleLineChange(idx, { cantidad: e.target.value })
+                                }
+                                className="precision-input py-2 text-xs text-right tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#686B76] mb-1">
+                                Costo Unit. (C$)
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                placeholder="0.00"
+                                value={line.costoUnitario}
+                                onChange={(e) =>
+                                  handleLineChange(idx, { costoUnitario: e.target.value })
+                                }
+                                className="precision-input py-2 text-xs text-right tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-2 border-t border-[#E5E8EE]">
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#1D2B4E] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                disabled={!aplicaIva}
+                                checked={aplicaIva && line.incluyeIva}
+                                onChange={(e) =>
+                                  handleLineChange(idx, { incluyeIva: e.target.checked })
+                                }
+                                className="rounded border-[#DCE2EC]"
+                              />
+                              <span>Aplica IVA (15%)</span>
+                            </label>
+                            <div className="text-right">
+                              <span className="text-[10px] uppercase tracking-wider text-[#686B76] block">
+                                Total Línea
+                              </span>
+                              <span className="text-sm font-bold text-[#1D2B4E] tabular-nums">
+                                {formatCurrency(sub + iva)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* Sección 3: Notas y Resumen Financiero */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              <div className="lg:col-span-6 flex flex-col">
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
+                  Notas / Observaciones
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Ej. Reposición quincenal de lubricantes y filtros para taller central"
+                  value={notas}
+                  onChange={(e) => setNotas(e.target.value)}
+                  className="precision-input resize-none flex-1"
+                />
+              </div>
+
+              <div className="lg:col-span-6 rounded-xl border border-[#DCE2EC] overflow-hidden flex flex-col justify-between bg-white">
+                <div className="p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-[#686B76]">
+                    <span>Subtotal Neto:</span>
+                    <span className="font-semibold text-[#1D2B4E] tabular-nums">
+                      {formatCurrency(totals.subtotal)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[#686B76]">
+                    <span>IVA Acreditable (15%)</span>
+                    <span className="font-semibold text-[#1D2B4E] tabular-nums">
+                      {formatCurrency(totals.iva)}
+                    </span>
+                  </div>
+                </div>
+                <div className="px-4 py-3 bg-[#1D2B4E] text-white flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                    TOTAL COMPRA:
+                  </span>
+                  <span className="text-base sm:text-lg font-bold text-[#FDC62B] tabular-nums">
+                    {formatCurrency(totals.total)}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">Notas / Observaciones</label>
-              <input
-                type="text"
-                placeholder="Ej. Reposición quincenal de lubricantes y filtros"
-                value={notas}
-                onChange={(e) => setNotas(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xl"
-              />
-            </div>
-
-            <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs font-mono space-y-1">
-              <div className="flex justify-between text-zinc-600">
-                <span>Subtotal Neto:</span>
-                <span className="font-bold">{formatCurrency(totals.subtotal)}</span>
-              </div>
-              <div className="flex justify-between text-zinc-600">
-                <span>IVA Acreditable (15%):</span>
-                <span className="font-bold">{formatCurrency(totals.iva)}</span>
-              </div>
-              <div className="flex justify-between text-sm font-black text-zinc-900 border-t border-zinc-200 pt-1.5">
-                <span>TOTAL COMPRA:</span>
-                <span>{formatCurrency(totals.total)}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-3 border-t border-zinc-200">
+          {/* Footer Fijo */}
+          <div className="px-5 sm:px-6 py-3.5 bg-[#F8FAFC] border-t border-[#E5E8EE] flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="px-4 py-2 text-xs font-bold text-zinc-700 bg-white border border-zinc-300 rounded-xl hover:bg-zinc-50 cursor-pointer"
+              className="btn-precision-outline w-full sm:w-auto cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={saving || insumos.length === 0}
-              className="px-5 py-2 text-xs font-black text-white bg-zinc-900 hover:bg-zinc-800 rounded-xl disabled:opacity-50 cursor-pointer"
+              className="btn-precision-primary w-full sm:w-auto cursor-pointer"
             >
               {saving
                 ? 'Guardando...'

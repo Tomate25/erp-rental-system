@@ -125,7 +125,11 @@ export class CxcAntiguedadService {
         sucursal: true,
         vendedor: { include: { usuario: true } },
         pagos: true,
-        reciboAplicaciones: true,
+        reciboAplicaciones: {
+          include: {
+            reciboCaja: { select: { estado: true } },
+          },
+        },
       },
       orderBy: { fechaVence: 'asc' },
     });
@@ -202,14 +206,11 @@ export class CxcAntiguedadService {
     // Procesar facturas
     for (const f of facturas) {
       const totalPagos = (f.pagos || []).reduce((sum: number, p: any) => sum + Number(p.monto), 0);
-      const totalRecibos = (f.reciboAplicaciones || []).reduce(
-        (sum: number, r: any) =>
-          sum +
-          Number(r.montoCapitalAplicado || 0) +
-          Number(r.montoRetencionIrAplicado || 0) +
-          Number(r.montoRetencionImiAplicado || 0),
-        0,
-      );
+      // Excluir aplicaciones de recibos anulados y evitar doble conteo de retenciones
+      // (montoCapitalAplicado ya representa el total liquidado contra el saldo de la factura)
+      const totalRecibos = (f.reciboAplicaciones || [])
+        .filter((r: any) => !r.reciboCaja || r.reciboCaja.estado !== 'ANULADO')
+        .reduce((sum: number, r: any) => sum + Number(r.montoCapitalAplicado || 0), 0);
       const maxAbonado = Math.max(
         totalPagos,
         totalRecibos,
@@ -231,9 +232,10 @@ export class CxcAntiguedadService {
       const fechaComparar = criterioFecha === 'VENCIMIENTO' ? f.fechaVence : f.fechaEmision;
       const diasMora = calcularDiasMora(fechaComparar);
       const tramo = clasificarTramo(diasMora);
-      const saldoVis = monedaVis === 'USD'
-        ? (f.moneda === 'USD' ? Number(f.montoMonedaOrigen) : Math.round((saldoC$ / tasaBcn) * 100) / 100)
-        : (f.moneda === 'USD' ? Math.round(Number(f.montoMonedaOrigen) * tasaBcn * 100) / 100 : saldoC$);
+      const saldoVis =
+        monedaVis === 'USD'
+          ? Math.round((saldoC$ / tasaBcn) * 100) / 100
+          : saldoC$;
 
       todosDocumentos.push({
         id: f.id,
@@ -267,9 +269,10 @@ export class CxcAntiguedadService {
       const fechaComparar = criterioFecha === 'VENCIMIENTO' ? nd.fechaVence : nd.fechaEmision;
       const diasMora = calcularDiasMora(fechaComparar);
       const tramo = clasificarTramo(diasMora);
-      const saldoVis = monedaVis === 'USD'
-        ? (nd.moneda === 'USD' ? Number(nd.montoMonedaOrigen) : Math.round((saldoC$ / tasaBcn) * 100) / 100)
-        : (nd.moneda === 'USD' ? Math.round(Number(nd.montoMonedaOrigen) * tasaBcn * 100) / 100 : saldoC$);
+      const saldoVis =
+        monedaVis === 'USD'
+          ? Math.round((saldoC$ / tasaBcn) * 100) / 100
+          : saldoC$;
 
       todosDocumentos.push({
         id: nd.id,

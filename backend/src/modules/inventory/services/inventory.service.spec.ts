@@ -366,3 +366,67 @@ describe('InventoryService multi-tenant', () => {
     });
   });
 });
+
+describe('InventoryService - historial y cantidades', () => {
+  let prisma: any;
+  let service: InventoryService;
+
+  beforeEach(() => {
+    prisma = {
+      equipo: {
+        findFirst: jest.fn(),
+        update: jest.fn(),
+        delete: jest.fn(),
+      },
+      detalleContrato: { count: jest.fn().mockResolvedValue(0) },
+      detalleCotizacion: { count: jest.fn().mockResolvedValue(0) },
+      detalleDespacho: { count: jest.fn().mockResolvedValue(0) },
+      detalleDevolucion: { count: jest.fn().mockResolvedValue(0) },
+      mantenimiento: { count: jest.fn().mockResolvedValue(0) },
+      reserva: { count: jest.fn().mockResolvedValue(0) },
+      lecturaHorometro: { count: jest.fn().mockResolvedValue(0) },
+      promocionItem: { count: jest.fn().mockResolvedValue(0) },
+      subarriendoProveedor: { count: jest.fn().mockResolvedValue(0) },
+      auditoria: { create: jest.fn().mockResolvedValue({ id: 'a-1' }) },
+    };
+    prisma.$transaction = jest.fn(async (cb: (tx: any) => unknown) => cb(prisma));
+    service = new InventoryService(prisma);
+  });
+
+  it('da de baja (no borra) un equipo que solo aparece en cotizaciones', async () => {
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-1', empresaId: 'emp-1', estado: 'DISPONIBLE', codigo: '01-01', modelo: 'X',
+    });
+    prisma.detalleCotizacion.count.mockResolvedValue(2);
+
+    const res: any = await service.remove('eq-1', 'emp-1');
+
+    expect(res.bajaAutomatica).toBe(true);
+    expect(prisma.equipo.delete).not.toHaveBeenCalled();
+    expect(prisma.equipo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { estado: 'BAJA' } }),
+    );
+  });
+
+  it('elimina físicamente un equipo sin ningún historial', async () => {
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-2', empresaId: 'emp-1', estado: 'DISPONIBLE', codigo: '01-02', modelo: 'Y',
+    });
+
+    const res: any = await service.remove('eq-2', 'emp-1');
+
+    expect(res.bajaAutomatica).toBe(false);
+    expect(prisma.equipo.delete).toHaveBeenCalledWith({ where: { id: 'eq-2' } });
+  });
+
+  it('rechaza actualizar con cantidad disponible mayor que la total', async () => {
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-3', empresaId: 'emp-1', estado: 'DISPONIBLE', cantidadTotal: 5, cantidadDisponible: 5,
+    });
+
+    await expect(
+      service.update('eq-3', { cantidadTotal: 3 } as any, 'emp-1'),
+    ).rejects.toThrow(/cantidad disponible/i);
+    expect(prisma.equipo.update).not.toHaveBeenCalled();
+  });
+});

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { X, ArrowUpRight, AlertTriangle } from 'lucide-react';
+import { ArrowUpRight, RefreshCw, AlertTriangle, X, ArrowRight } from 'lucide-react';
 import type { Insumo, RegistrarMovimientoPayload } from '../types/insumo.types';
 import { registrarMovimientoInsumo } from '../services/insumo.api';
+import { formatCurrency } from '../../../shared/utils/formatters';
+import { ModalShell, inputCls, labelCls, btnOutlineCls, btnPrimaryCls } from './ModalShell';
 
 interface RegistrarMovimientoModalProps {
   isOpen: boolean;
@@ -26,6 +28,7 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
   insumos,
   initialInsumo,
 }) => {
+  const [tipo, setTipo] = useState<'SALIDA' | 'AJUSTE'>('SALIDA');
   const [selectedInsumoId, setSelectedInsumoId] = useState<string>(
     initialInsumo?.id || (insumos[0]?.id ?? ''),
   );
@@ -38,6 +41,7 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
 
   useEffect(() => {
     if (isOpen) {
+      setTipo('SALIDA');
       if (initialInsumo) {
         setSelectedInsumoId(initialInsumo.id);
       } else if (insumos.length > 0) {
@@ -56,8 +60,25 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
   const currentInsumo =
     insumos.find((item) => item.id === selectedInsumoId) || initialInsumo || null;
   const stockActual = currentInsumo ? Number(currentInsumo.stockActual) : 0;
+  const costoUnitario = currentInsumo ? Number(currentInsumo.costoUnitario) || 0 : 0;
+  const unidad = currentInsumo?.unidadMedida || 'und';
+
   const cantNum = Number(cantidad) || 0;
-  const stockResultante = Math.max(0, stockActual - cantNum);
+  const hasQty = cantidad !== '' && cantNum > 0;
+  const exceedsStock = tipo === 'SALIDA' && cantNum > stockActual;
+
+  const stockResultante =
+    tipo === 'SALIDA'
+      ? Math.round((stockActual - cantNum) * 100) / 100
+      : hasQty
+      ? Math.round(cantNum * 100) / 100
+      : stockActual;
+
+  const diferencia = Math.round((stockResultante - stockActual) * 100) / 100;
+  const valorDiferencia = Math.round(diferencia * costoUnitario * 100) / 100;
+  const valorSalida = Math.round(cantNum * costoUnitario * 100) / 100;
+  const sign = (n: number) => (n > 0 ? '+' : n < 0 ? '-' : '');
+  const blocked = !selectedInsumoId || !hasQty || exceedsStock;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,14 +90,14 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
       setError('La cantidad debe ser mayor que cero.');
       return;
     }
-    if (Number(cantidad) > stockActual) {
+    if (exceedsStock) {
       setError(
-        `Stock insuficiente en bodega. Stock actual: ${stockActual} ${currentInsumo?.unidadMedida || 'unidades'}.`,
+        `Stock insuficiente en bodega. Stock actual: ${stockActual} ${unidad}.`,
       );
       return;
     }
     if (!motivo.trim()) {
-      setError('El motivo o justificación de la salida es obligatorio.');
+      setError('El motivo o justificación del movimiento es obligatorio.');
       return;
     }
 
@@ -86,10 +107,10 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
     try {
       const payload: RegistrarMovimientoPayload = {
         insumoId: selectedInsumoId,
-        tipo: 'SALIDA',
+        tipo,
         cantidad: Number(cantidad),
         motivo: motivo.trim(),
-        destino: destino.trim() || undefined,
+        destino: tipo === 'SALIDA' ? destino.trim() || undefined : undefined,
         referencia: referencia.trim() || undefined,
       };
 
@@ -97,63 +118,92 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
       onSuccess();
       onClose();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Error al registrar la salida en bodega.');
+      setError(err.response?.data?.message || 'Error al registrar el movimiento en bodega.');
     } finally {
       setSaving(false);
     }
   };
 
+  const tipoBtn = (active: boolean) =>
+    `p-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+      active
+        ? 'border-[#1D2B4E] bg-[#1D2B4E] text-white'
+        : 'border-[#DCE2EC] bg-white text-[#1D2B4E] hover:bg-[#F8FAFC]'
+    }`;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="relative w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-zinc-50/50">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl border bg-amber-500 text-white border-amber-600">
-              <ArrowUpRight className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-black text-zinc-900">Salida Manual de Bodega</h2>
-              <p className="text-xs text-zinc-500 font-medium">
-                Despacho directo de insumos sin requerir orden de mantenimiento
-              </p>
-            </div>
+    <ModalShell
+      title={tipo === 'SALIDA' ? 'Salida Manual de Bodega' : 'Ajuste de Conteo Físico'}
+      subtitle={
+        tipo === 'SALIDA'
+          ? 'Despacho directo de insumos sin requerir orden de mantenimiento'
+          : 'Corrección de existencias por conteo físico con asiento contable'
+      }
+      badge={tipo === 'SALIDA' ? 'Despacho' : 'Conteo'}
+      icon={
+        tipo === 'SALIDA' ? (
+          <ArrowUpRight className="w-4 h-4" />
+        ) : (
+          <RefreshCw className="w-4 h-4" />
+        )
+      }
+      onClose={onClose}
+      widthClass="sm:max-w-lg"
+    >
+      {error && (
+        <div className="mx-4 sm:mx-5 mt-4 p-3 bg-red-50 border border-red-200 text-red-800 text-xs rounded-lg flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{error}</span>
           </div>
           <button
-            onClick={onClose}
             type="button"
-            className="p-1.5 text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+            onClick={() => setError(null)}
+            aria-label="Descartar error"
+            className="text-red-500 hover:text-red-800 ml-2 cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
 
-        {error && (
-          <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 text-red-800 text-xs rounded-xl flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-              <span>{error}</span>
-            </div>
+      <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+          {/* Selector de tipo de movimiento */}
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setError(null)}
-              className="text-red-500 hover:text-red-800 font-bold ml-2 cursor-pointer"
+              onClick={() => {
+                setTipo('SALIDA');
+                setError(null);
+              }}
+              className={tipoBtn(tipo === 'SALIDA')}
             >
-              ×
+              <ArrowUpRight className="w-4 h-4" />
+              <span>Salida Manual</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTipo('AJUSTE');
+                setError(null);
+              }}
+              className={tipoBtn(tipo === 'AJUSTE')}
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Ajuste de Conteo</span>
             </button>
           </div>
-        )}
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {/* Insumo Selector */}
+          {/* Selector de Insumo */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-zinc-700">
-              Insumo de Bodega <span className="text-red-500">*</span>
+            <label className={labelCls}>
+              Insumo de Bodega <span className="text-red-600">*</span>
             </label>
             <select
               value={selectedInsumoId}
               onChange={(e) => setSelectedInsumoId(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-white border border-zinc-300 rounded-xl focus:ring-2 focus:ring-zinc-900 focus:outline-hidden"
+              className={`${inputCls} cursor-pointer`}
               required
             >
               {insumos.map((item) => (
@@ -165,33 +215,98 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
             </select>
           </div>
 
-          {/* Stock Info Bar */}
+          {/* Vista previa en vivo: anterior → nuevo */}
           {currentInsumo && (
-            <div className="p-3 bg-zinc-50 rounded-xl border border-zinc-200 flex items-center justify-between text-xs">
-              <div>
-                <span className="text-zinc-500 block">Stock Actual en Bodega:</span>
-                <span className="font-black text-zinc-900 text-sm">
-                  {stockActual} {currentInsumo.unidadMedida}
-                </span>
+            <div className="rounded-lg border border-[#DCE2EC] bg-[#F8FAFC] divide-y divide-[#E5E8EE] text-xs">
+              <div className="p-3 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-[#686B76] block">
+                    Stock actual
+                  </span>
+                  <span className="font-bold text-[#1D2B4E] text-sm tabular-nums">
+                    {stockActual} {unidad}
+                  </span>
+                </div>
+
+                <ArrowRight className="w-4 h-4 text-[#686B76] shrink-0" />
+
+                <div className="text-right">
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-[#686B76] block">
+                    Stock resultante
+                  </span>
+                  <span
+                    className={`font-bold text-sm tabular-nums ${
+                      exceedsStock
+                        ? 'text-red-700'
+                        : hasQty && tipo === 'AJUSTE' && diferencia > 0
+                        ? 'text-emerald-700'
+                        : 'text-[#1D2B4E]'
+                    }`}
+                  >
+                    {stockResultante} {unidad}
+                  </span>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="text-zinc-500 block">Stock Previsto tras Salida:</span>
-                <span
-                  className={`font-black text-sm font-mono ${
-                    cantNum > stockActual ? 'text-red-600 font-extrabold' : 'text-zinc-900'
-                  }`}
-                >
-                  {stockResultante} {currentInsumo.unidadMedida}
-                </span>
-              </div>
+
+              {tipo === 'AJUSTE' && hasQty && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                  <span className="text-[#686B76]">
+                    Diferencia vs. stock actual
+                    <span
+                      className={`ml-2 font-semibold tabular-nums ${
+                        diferencia > 0
+                          ? 'text-emerald-700'
+                          : diferencia < 0
+                          ? 'text-red-700'
+                          : 'text-[#686B76]'
+                      }`}
+                    >
+                      {sign(diferencia)}
+                      {Math.abs(diferencia)} {unidad}
+                    </span>
+                  </span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      diferencia > 0
+                        ? 'text-emerald-700'
+                        : diferencia < 0
+                        ? 'text-red-700'
+                        : 'text-[#686B76]'
+                    }`}
+                  >
+                    {sign(valorDiferencia)}
+                    {formatCurrency(Math.abs(valorDiferencia))}
+                  </span>
+                </div>
+              )}
+
+              {tipo === 'SALIDA' && hasQty && !exceedsStock && costoUnitario > 0 && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2">
+                  <span className="text-[#686B76]">Costo estimado del despacho</span>
+                  <span className="font-semibold text-[#1D2B4E] tabular-nums">
+                    {formatCurrency(valorSalida)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {exceedsStock && (
+            <div className="flex items-center gap-2 p-2.5 bg-red-50 border border-red-200 text-red-800 text-xs rounded-lg">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>
+                La salida excede el stock disponible ({stockActual} {unidad}). Reduce la cantidad para continuar.
+              </span>
             </div>
           )}
 
           {/* Cantidad */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-zinc-700">
-              Cantidad a Retirar / Despachar ({currentInsumo?.unidadMedida || 'Unidades'}){' '}
-              <span className="text-red-500">*</span>
+            <label className={labelCls}>
+              {tipo === 'SALIDA'
+                ? `Cantidad a Retirar / Despachar (${unidad})`
+                : `Nuevo Stock Físico Contado (${unidad})`}{' '}
+              <span className="text-red-600">*</span>
             </label>
             <input
               type="number"
@@ -200,80 +315,77 @@ export const RegistrarMovimientoModal: React.FC<RegistrarMovimientoModalProps> =
               required
               placeholder="0.00"
               value={cantidad}
-              onChange={(e) =>
-                setCantidad(e.target.value === '' ? '' : Number(e.target.value))
-              }
-              className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-xl focus:ring-2 focus:ring-zinc-900 focus:outline-hidden"
+              onChange={(e) => setCantidad(e.target.value === '' ? '' : Number(e.target.value))}
+              className={`${inputCls} font-semibold tabular-nums`}
             />
           </div>
 
-          {/* Destino */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-zinc-700">Destino / Área Receptora</label>
-            <input
-              type="text"
-              list="destinos-sugeridos"
-              placeholder="Ej. Cuadrilla en Bypass / Taller Central / Obra San Patricio"
-              value={destino}
-              onChange={(e) => setDestino(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-white border border-zinc-300 rounded-xl focus:ring-2 focus:ring-zinc-900 focus:outline-hidden"
-            />
-            <datalist id="destinos-sugeridos">
-              {DESTINOS_RAPIDOS.map((d) => (
-                <option key={d} value={d} />
-              ))}
-            </datalist>
-          </div>
+          {/* Destino (solo para SALIDA) */}
+          {tipo === 'SALIDA' && (
+            <div className="space-y-1">
+              <label className={labelCls}>Destino / Área Receptora</label>
+              <input
+                type="text"
+                list="destinos-sugeridos"
+                placeholder="Ej. Cuadrilla en Bypass / Taller Central / Obra San Patricio"
+                value={destino}
+                onChange={(e) => setDestino(e.target.value)}
+                className={inputCls}
+              />
+              <datalist id="destinos-sugeridos">
+                {DESTINOS_RAPIDOS.map((d) => (
+                  <option key={d} value={d} />
+                ))}
+              </datalist>
+            </div>
+          )}
 
           {/* Motivo */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-zinc-700">
-              Motivo o Justificación <span className="text-red-500">*</span>
+            <label className={labelCls}>
+              Motivo o Justificación <span className="text-red-600">*</span>
             </label>
             <input
               type="text"
               required
-              placeholder="Ej. Cambio de aceite en compactadora / Despacho a cuadrilla terracería"
+              placeholder={
+                tipo === 'SALIDA'
+                  ? 'Ej. Cambio de aceite en compactadora / Despacho a cuadrilla terracería'
+                  : 'Ej. Conteo físico mensual de bodega / Regularización de merma'
+              }
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-white border border-zinc-300 rounded-xl focus:ring-2 focus:ring-zinc-900 focus:outline-hidden"
+              className={inputCls}
             />
           </div>
 
           {/* Referencia Documental */}
           <div className="space-y-1">
-            <label className="text-xs font-bold text-zinc-700">
-              Referencia / No. Documento (opcional)
-            </label>
+            <label className={labelCls}>Referencia / No. Documento (opcional)</label>
             <input
               type="text"
               placeholder="Ej. Vale #045, Remisión #881"
               value={referencia}
               onChange={(e) => setReferencia(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-white border border-zinc-300 rounded-xl focus:ring-2 focus:ring-zinc-900 focus:outline-hidden"
+              className={inputCls}
             />
           </div>
+        </div>
 
-          {/* Buttons */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              className="px-4 py-2 text-xs font-bold text-zinc-700 bg-white border border-zinc-300 rounded-xl hover:bg-zinc-50 transition-colors cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2 text-xs font-bold text-white rounded-xl transition-all disabled:opacity-50 cursor-pointer shadow-xs bg-amber-600 hover:bg-amber-700"
-            >
-              {saving ? 'Registrando...' : 'Confirmar Salida de Bodega'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        {/* Footer Fijo */}
+        <div className="flex items-center justify-end gap-2.5 px-4 sm:px-5 py-3 border-t border-[#E5E8EE] bg-[#F8FAFC] shrink-0">
+          <button type="button" onClick={onClose} disabled={saving} className={btnOutlineCls}>
+            Cancelar
+          </button>
+          <button type="submit" disabled={saving || blocked} className={btnPrimaryCls}>
+            {saving
+              ? 'Registrando...'
+              : tipo === 'SALIDA'
+              ? 'Confirmar Salida de Bodega'
+              : 'Confirmar Ajuste de Conteo'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
   );
 };

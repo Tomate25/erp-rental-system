@@ -21,100 +21,112 @@ export const InventorySummaryCards: React.FC<InventorySummaryCardsProps> = ({
   } = summary;
 
   return (
-    <div className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 ${className}`}>
+    <div className={`grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 ${className}`}>
       {/* 1. Total Unidades */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+      <div className="bg-white px-4 py-3 rounded-xl border border-[#DCE2EC] shadow-2xs flex flex-col justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] leading-tight">
             Total Unidades
           </span>
-          <Package className="w-4 h-4 text-slate-400" />
+          <span className="w-7 h-7 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] flex items-center justify-center shrink-0">
+            <Package className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </div>
         <div>
-          <div className="text-2xl font-black text-slate-900 font-mono tracking-tight">
+          <div className="text-lg sm:text-xl font-bold text-[#1D2B4E] tracking-tight tabular-nums">
             {totalUnidades.toLocaleString('es-NI')}
           </div>
-          <span className="text-[11px] text-slate-500 font-medium">Flota completa registrada</span>
+          <span className="text-[11px] text-[#686B76] block truncate">Flota completa registrada</span>
         </div>
       </div>
 
       {/* 2. Unidades Disponibles */}
-      <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+      <div className="bg-white px-4 py-3 rounded-xl border border-[#DCE2EC] shadow-2xs flex flex-col justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] leading-tight">
             Disponibles en Bodega
           </span>
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </div>
         <div>
-          <div className="text-2xl font-black text-emerald-700 font-mono tracking-tight">
+          <div className="text-lg sm:text-xl font-bold text-emerald-700 tracking-tight tabular-nums">
             {unidadesDisponibles.toLocaleString('es-NI')}
           </div>
-          <span className="text-[11px] text-emerald-600 font-medium">Listas para despacho inmediato</span>
+          <span className="text-[11px] text-[#686B76] block truncate">Listas para despacho inmediato</span>
         </div>
       </div>
 
       {/* 3. En Uso / Rentadas en Obra */}
-      <div className="bg-white p-4 rounded-2xl border border-blue-200 shadow-xs flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-blue-800">
+      <div className="bg-white px-4 py-3 rounded-xl border border-[#DCE2EC] shadow-2xs flex flex-col justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] leading-tight">
             En Uso / Rentadas
           </span>
-          <Building2 className="w-4 h-4 text-blue-600" />
+          <span className="w-7 h-7 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] flex items-center justify-center shrink-0">
+            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </div>
         <div>
-          <div className="text-2xl font-black text-blue-700 font-mono tracking-tight">
+          <div className="text-lg sm:text-xl font-bold text-[#1D2B4E] tracking-tight tabular-nums">
             {unidadesAlquiladas.toLocaleString('es-NI')}
           </div>
-          <span className="text-[11px] text-blue-600 font-medium">Activas en obra con clientes</span>
+          <span className="text-[11px] text-[#686B76] block truncate">Activas en obra con clientes</span>
         </div>
       </div>
 
       {/* 4. Reservadas (En cotizaciones / contratos) */}
-      <div className="bg-white p-4 rounded-2xl border border-amber-300 shadow-xs flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+      <div className="bg-white px-4 py-3 rounded-xl border border-[#DCE2EC] shadow-2xs flex flex-col justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] leading-tight">
             Reservadas
           </span>
-          <CalendarClock className="w-4 h-4 text-amber-600" />
+          <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 border border-amber-200/80 flex items-center justify-center shrink-0">
+            <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </div>
         <div>
-          <div className="text-2xl font-black text-amber-800 font-mono tracking-tight">
+          <div className="text-lg sm:text-xl font-bold text-amber-700 tracking-tight tabular-nums">
             {unidadesReservadas.toLocaleString('es-NI')}
           </div>
-          <span className="text-[11px] text-amber-700 font-medium">En cotización o por despachar</span>
+          <span className="text-[11px] text-[#686B76] block truncate">En cotización o por despachar</span>
         </div>
       </div>
 
       {/* 5. En Reparación / Mantenimiento */}
-      <div className="bg-white p-4 rounded-2xl border border-rose-200 shadow-xs flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-rose-800">
+      <div className="bg-white px-4 py-3 rounded-xl border border-[#DCE2EC] shadow-2xs flex flex-col justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] leading-tight">
             En Reparación / Taller
           </span>
-          <Wrench className="w-4 h-4 text-rose-500" />
+          <span className="w-7 h-7 rounded-lg bg-red-50 text-red-700 border border-red-200/80 flex items-center justify-center shrink-0">
+            <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </div>
         <div>
-          <div className="text-2xl font-black text-rose-700 font-mono tracking-tight">
+          <div className="text-lg sm:text-xl font-bold text-red-700 tracking-tight tabular-nums">
             {unidadesEnReparacion.toLocaleString('es-NI')}
           </div>
-          <span className="text-[11px] text-rose-600 font-medium">Mantenimiento preventivo o avería</span>
+          <span className="text-[11px] text-[#686B76] block truncate">Mantenimiento preventivo o avería</span>
         </div>
       </div>
 
       {/* 6. % Ocupación General */}
-      <div className="bg-white p-4 rounded-2xl border border-indigo-200 shadow-xs flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+      <div className="bg-white px-4 py-3 rounded-xl border border-[#DCE2EC] border-b-2 border-b-[#FDC62B] shadow-2xs flex flex-col justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] leading-tight">
             % Ocupación General
           </span>
-          <TrendingUp className="w-4 h-4 text-indigo-600" />
+          <span className="w-7 h-7 rounded-lg bg-[#FEF0C7] text-[#1D2B4E] flex items-center justify-center shrink-0">
+            <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </div>
         <div>
-          <div className="text-2xl font-black text-indigo-700 font-mono tracking-tight">
+          <div className="text-lg sm:text-xl font-bold text-[#1D2B4E] tracking-tight tabular-nums">
             {porcentajeOcupacion}%
           </div>
-          <span className="text-[11px] text-indigo-600 font-medium">
+          <span className="text-[11px] text-[#686B76] block truncate tabular-nums">
             {(unidadesAlquiladas + unidadesReservadas).toLocaleString('es-NI')} rentadas + reservadas
           </span>
         </div>

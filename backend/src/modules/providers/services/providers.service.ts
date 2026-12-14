@@ -33,6 +33,12 @@ export class ProvidersService {
       );
     }
 
+    const condicionPago = createDto.condicionPago?.trim() || 'CONTADO';
+    const plazoCreditoDias =
+      condicionPago === 'CREDITO'
+        ? Math.max(0, Number(createDto.plazoCreditoDias ?? 0))
+        : 0;
+
     return this.prisma.$transaction(async (tx) => {
       const proveedor = await tx.proveedor.create({
         data: {
@@ -45,8 +51,8 @@ export class ProvidersService {
           direccion: createDto.direccion?.trim() || null,
           contacto: createDto.contacto?.trim() || null,
           tipo: createDto.tipo ?? TipoProveedor.MAQUINARIA_EXTERNA,
-          condicionPago: createDto.condicionPago?.trim() || 'CONTADO',
-          plazoCreditoDias: createDto.plazoCreditoDias ?? 0,
+          condicionPago,
+          plazoCreditoDias,
           notas: createDto.notas?.trim() || null,
           activo: createDto.activo ?? true,
         },
@@ -136,6 +142,14 @@ export class ProvidersService {
             activo: true,
           },
         },
+        _count: {
+          select: {
+            equipos: true,
+            insumos: true,
+            comprasInsumos: true,
+            subarriendosProveedores: true,
+          },
+        },
       },
     });
 
@@ -205,7 +219,11 @@ export class ProvidersService {
             updateDto.condicionPago !== undefined
               ? updateDto.condicionPago?.trim() || 'CONTADO'
               : undefined,
-          plazoCreditoDias: updateDto.plazoCreditoDias,
+          plazoCreditoDias:
+            updateDto.condicionPago?.trim() === 'CONTADO' &&
+            updateDto.plazoCreditoDias === undefined
+              ? 0
+              : updateDto.plazoCreditoDias,
           notas:
             updateDto.notas !== undefined
               ? updateDto.notas?.trim() || null
@@ -228,11 +246,26 @@ export class ProvidersService {
   }
 
   async remove(id: string, empresaId: string, usuarioId?: string) {
-    const proveedor = await this.findOne(id, empresaId);
+    const proveedor: any = await this.findOne(id, empresaId);
 
-    // Si tiene equipos asignados, se desactiva lógicamente en lugar de romper integridad
-    if (proveedor.equipos?.length > 0) {
-      return this.update(id, { activo: false }, empresaId, usuarioId);
+    // Si tiene equipos, insumos, compras o subarriendos asociados, se desactiva lógicamente en lugar de romper integridad
+    const tieneRelaciones =
+      (proveedor.equipos?.length ?? 0) > 0 ||
+      (proveedor.insumos?.length ?? 0) > 0 ||
+      (proveedor._count?.equipos ?? 0) > 0 ||
+      (proveedor._count?.insumos ?? 0) > 0 ||
+      (proveedor._count?.comprasInsumos ?? 0) > 0 ||
+      (proveedor._count?.subarriendosProveedores ?? 0) > 0;
+
+    if (tieneRelaciones) {
+      const updated = await this.update(id, { activo: false }, empresaId, usuarioId);
+      return {
+        success: true,
+        softDeleted: true,
+        message:
+          'El proveedor tiene registros asociados (equipos, insumos, compras o subarriendos) y fue desactivado para conservar el historial.',
+        data: updated,
+      };
     }
 
     return this.prisma.$transaction(async (tx) => {

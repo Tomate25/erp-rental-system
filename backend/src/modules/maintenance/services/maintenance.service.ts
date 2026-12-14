@@ -276,10 +276,36 @@ export class MaintenanceService {
         },
       });
 
-      // Registrar consumos de insumos de bodega y descontar stock al completar
-      if (gastos && updateDto.estado === EstadoMantenimiento.COMPLETADO && tx.consumoInsumo && tx.insumo) {
+      // Registrar consumos de insumos de bodega y descontar stock SOLO en la transición hacia COMPLETADO (evita doble descuento)
+      if (
+        gastos &&
+        updateDto.estado === EstadoMantenimiento.COMPLETADO &&
+        existing.estado !== EstadoMantenimiento.COMPLETADO &&
+        tx.consumoInsumo &&
+        tx.insumo
+      ) {
         for (const gasto of gastos) {
           if (gasto.insumoId && gasto.cantidad && Number(gasto.cantidad) > 0) {
+            const insumoRecord = tx.insumo.findUnique
+              ? await tx.insumo.findUnique({
+                  where: { id: gasto.insumoId },
+                  select: { id: true, empresaId: true, nombre: true, stockActual: true },
+                })
+              : null;
+            if (insumoRecord) {
+              if (insumoRecord.empresaId && insumoRecord.empresaId !== empresaId) {
+                throw new NotFoundException(`El insumo ${gasto.insumoId} no pertenece a la empresa.`);
+              }
+              const stockAntCheck = Number(insumoRecord.stockActual || 0);
+              if (stockAntCheck < Number(gasto.cantidad)) {
+                throw new BadRequestException(
+                  `Stock insuficiente para el insumo "${insumoRecord.nombre || gasto.descripcion}" (disponible: ${stockAntCheck}, requerido: ${gasto.cantidad}).`,
+                );
+              }
+            }
+            const stockAnt = Number(insumoRecord?.stockActual || 0);
+            const stockNuev = Math.max(0, stockAnt - Number(gasto.cantidad));
+
             await tx.consumoInsumo.create({
               data: {
                 mantenimientoId: id,
@@ -289,14 +315,6 @@ export class MaintenanceService {
                 total: gasto.monto,
               },
             });
-            const insumoRecord = tx.insumo.findUnique
-              ? await tx.insumo.findUnique({
-                  where: { id: gasto.insumoId },
-                  select: { stockActual: true },
-                })
-              : null;
-            const stockAnt = Number(insumoRecord?.stockActual || 0);
-            const stockNuev = Math.max(0, stockAnt - Number(gasto.cantidad));
 
             await tx.insumo.update({
               where: { id: gasto.insumoId },
@@ -464,6 +482,50 @@ export class MaintenanceService {
       throw new ConflictException('Una reparación vinculada a un retorno no se puede eliminar.');
     }
     return this.prisma.$transaction(async (tx) => {
+      // Si se elimina una OT EN_PROCESO, liberar el equipo para que no quede atrapado en EN_MANTENIMIENTO
+      if (existing.estado === EstadoMantenimiento.EN_PROCESO && tx.equipo?.update) {
+        const equipoActual = existing.equipo;
+        const tipoControl = equipoActual?.tipoControl || TipoControlEquipo.SERIALIZADO;
+        if (tipoControl === TipoControlEquipo.POR_CANTIDAD) {
+          const cantDisp = equipoActual?.cantidadDisponible ?? 0;
+          await tx.equipo.update({
+            where: { id: existing.equipoId },
+            data: {
+              estado: cantDisp > 0 ? EstadoEquipo.DISPONIBLE : EstadoEquipo.DESPACHADO,
+            },
+          });
+        } else {
+          let estadoFinal: EstadoEquipo = EstadoEquipo.DISPONIBLE;
+          let contratoVivo: any = null;
+          if (tx.detalleContrato?.findFirst) {
+            contratoVivo = await tx.detalleContrato.findFirst({
+              where: {
+                equipoId: existing.equipoId,
+                contrato: {
+                  estado: {
+                    in: [EstadoContrato.SIN_ABRIR, EstadoContrato.ACTIVO, EstadoContrato.EN_DISPUTA],
+                  },
+                },
+              },
+              include: { contrato: true },
+            });
+            if (contratoVivo) {
+              estadoFinal =
+                contratoVivo.contrato.estado === EstadoContrato.ACTIVO
+                  ? EstadoEquipo.DESPACHADO
+                  : EstadoEquipo.RESERVADO;
+            }
+          }
+          await tx.equipo.update({
+            where: { id: existing.equipoId },
+            data: {
+              estado: estadoFinal,
+              ...(contratoVivo ? { cantidadDisponible: 0 } : {}),
+            },
+          });
+        }
+      }
+
       await tx.mantenimiento.delete({ where: { id: existing.id } });
       await recordAuditInTx(tx, {
         empresaId,

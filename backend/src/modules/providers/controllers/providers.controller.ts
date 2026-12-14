@@ -25,7 +25,15 @@ export class ProvidersController {
   constructor(private readonly providersService: ProvidersService) {}
 
   @Post()
-  @Roles('ADMIN', 'GERENTE', 'INVENTARIO', 'MANTENIMIENTO', 'COMERCIAL')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'INVENTARIO',
+    'MANTENIMIENTO',
+    'OPERACIONES',
+    'COMERCIAL',
+    'CONTABILIDAD',
+  )
   async create(
     @Body() createDto: CreateProviderDto,
     @GetUser('empresaId') empresaId: string,
@@ -48,10 +56,16 @@ export class ProvidersController {
     'ADMIN',
     'GERENTE',
     'COMERCIAL',
+    'VENDEDOR',
     'OPERACIONES',
     'FACTURACION',
     'INVENTARIO',
     'MANTENIMIENTO',
+    'CONTABILIDAD',
+    'BODEGA',
+    'LOGISTICA',
+    'SUPERVISOR',
+    'AUDITOR',
   )
   async findAll(
     @GetUser('empresaId') empresaId: string,
@@ -81,10 +95,16 @@ export class ProvidersController {
     'ADMIN',
     'GERENTE',
     'COMERCIAL',
+    'VENDEDOR',
     'OPERACIONES',
     'FACTURACION',
     'INVENTARIO',
     'MANTENIMIENTO',
+    'CONTABILIDAD',
+    'BODEGA',
+    'LOGISTICA',
+    'SUPERVISOR',
+    'AUDITOR',
   )
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
@@ -98,7 +118,15 @@ export class ProvidersController {
   }
 
   @Put(':id')
-  @Roles('ADMIN', 'GERENTE', 'INVENTARIO', 'MANTENIMIENTO')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'INVENTARIO',
+    'MANTENIMIENTO',
+    'OPERACIONES',
+    'COMERCIAL',
+    'CONTABILIDAD',
+  )
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateDto: UpdateProviderDto,

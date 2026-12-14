@@ -321,6 +321,10 @@ export class BillingService {
       const subtotal = roundMoney(conceptos.reduce((sum, concepto) => sum + Number(concepto.subtotal || 0), 0));
       const iva = roundMoney(conceptos.reduce((sum, concepto) => sum + Number(concepto.iva || 0), 0));
       const total = roundMoney(conceptos.reduce((sum, concepto) => sum + Number(concepto.monto || 0), 0));
+      const diasCredito =
+        Number((retorno.contrato?.cliente as any)?.diasCreditoPactados) > 0
+          ? Number((retorno.contrato?.cliente as any)?.diasCreditoPactados)
+          : 30;
       const factura = await tx.factura.create({
         data: {
           folio: await this.numberingService.next(tx, {
@@ -338,8 +342,8 @@ export class BillingService {
           detalleCargo: conceptos as Prisma.InputJsonValue,
           tipoFactura: TipoFactura.CARGO_DANOS,
           condicionPago: CondicionPagoFactura.CREDITO,
-          plazoCreditoDias: 30,
-          fechaVence: new Date(Date.now() + 30 * 86400000),
+          plazoCreditoDias: diasCredito,
+          fechaVence: new Date(Date.now() + diasCredito * 86400000),
           subtotal,
           iva,
           total,
@@ -527,16 +531,26 @@ export class BillingService {
       ) {
         const codigoContrato = await nextContractCode(tx, undefined, empId, sucursalId, usuarioId);
 
+        const fechaInicioContrato =
+          (cotizacion as any).fechaInicioRenta
+            ? new Date((cotizacion as any).fechaInicioRenta)
+            : new Date();
+        const fechaFinContrato =
+          (cotizacion as any).fechaFinRenta
+            ? new Date((cotizacion as any).fechaFinRenta)
+            : new Date(
+                fechaInicioContrato.getTime() +
+                  (cotizacion.validezDias || 30) * 24 * 60 * 60 * 1000,
+              );
+
         const contrato = await tx.contrato.create({
           data: {
             codigo: codigoContrato,
             sucursalId,
             clienteId: cotizacion.clienteId,
             cotizacionId: cotizacion.id,
-            fechaInicio: new Date(),
-            fechaFin: new Date(
-              Date.now() + (cotizacion.validezDias || 30) * 24 * 60 * 60 * 1000,
-            ),
+            fechaInicio: fechaInicioContrato,
+            fechaFin: fechaFinContrato,
             depositoGarantia: cotizacion.depositoGarantia || 0.0,
             condiciones:
               cotizacion.condiciones ||
@@ -898,6 +912,13 @@ export class BillingService {
         corte: true,
         devolucion: true,
         pagos: true,
+        reciboAplicaciones: {
+          include: {
+            reciboCaja: {
+              select: { estado: true },
+            },
+          },
+        },
       },
       orderBy: {
         fechaEmision: 'desc',
@@ -905,18 +926,72 @@ export class BillingService {
     });
 
     return facturas.map((factura) => {
-      const totalPagado = roundMoney(
-        (factura.pagos || []).reduce((acc, p) => acc + Number(p.monto), 0),
-      );
-      const saldoPendiente = roundMoney(
-        Math.max(0, Number(factura.total) - totalPagado),
-      );
+      const { totalPagado, saldoPendiente } = this.computeInvoiceSettlement(factura);
       return {
         ...factura,
         totalPagado,
         saldoPendiente,
       };
     });
+  }
+
+  /**
+   * Calcula total cobrado/acreditado y saldo pendiente real de una factura,
+   * reconciliando pagos directos de Caja (`pagos`), Recibos de Caja CxC vigentes
+   * (`reciboAplicaciones` no anulados) y Notas de Crédito aplicadas en `saldoPendiente`
+   * (solo para facturas a CRÉDITO, pues CONTADO nace con saldoPendiente=0 en BD).
+   */
+  private computeInvoiceSettlement(factura: {
+    total: unknown;
+    estado?: unknown;
+    estadoCxc?: unknown;
+    condicionPago?: unknown;
+    saldoPendiente?: unknown;
+    pagos?: Array<{ monto: unknown }>;
+    reciboAplicaciones?: Array<{
+      montoCapitalAplicado?: unknown;
+      reciboCaja?: { estado?: string | null } | null;
+    }>;
+  }): { totalPagado: number; saldoPendiente: number } {
+    const total = roundMoney(Number(factura.total || 0));
+    if (
+      factura.estado === EstadoFactura.CANCELADA ||
+      factura.estadoCxc === EstadoCxcFactura.ANULADA
+    ) {
+      return { totalPagado: 0, saldoPendiente: 0 };
+    }
+
+    const pagadoDirecto = roundMoney(
+      (factura.pagos || []).reduce(
+        (acc, p) => acc + roundMoney(Number(p.monto || 0)),
+        0,
+      ),
+    );
+    const pagadoRecibosCxc = roundMoney(
+      (factura.reciboAplicaciones || [])
+        .filter((app) => app.reciboCaja?.estado !== 'ANULADO')
+        .reduce(
+          (acc, app) => acc + roundMoney(Number(app.montoCapitalAplicado || 0)),
+          0,
+        ),
+    );
+
+    const cobradoSumado = roundMoney(pagadoDirecto + pagadoRecibosCxc);
+    let totalPagado = Math.min(total, cobradoSumado);
+
+    // En facturas a CRÉDITO, el saldoPendiente en BD refleja también Notas de Crédito CxC
+    if (
+      factura.condicionPago === CondicionPagoFactura.CREDITO &&
+      factura.saldoPendiente !== undefined &&
+      factura.saldoPendiente !== null
+    ) {
+      const saldoBd = roundMoney(Math.max(0, Number(factura.saldoPendiente)));
+      const cobradoPorSaldoBd = roundMoney(Math.max(0, total - saldoBd));
+      totalPagado = Math.min(total, Math.max(totalPagado, cobradoPorSaldoBd));
+    }
+
+    const saldoPendiente = roundMoney(Math.max(0, total - totalPagado));
+    return { totalPagado, saldoPendiente };
   }
 
   async registerPayment(
@@ -939,9 +1014,25 @@ export class BillingService {
 
       const factura = await tx.factura.findFirst({
         where: whereClause,
-        include: { pagos: true },
+        include: {
+          pagos: true,
+          reciboAplicaciones: {
+            include: {
+              reciboCaja: { select: { estado: true } },
+            },
+          },
+        },
       });
       if (!factura) throw new NotFoundException('Factura no encontrada');
+
+      if (
+        factura.estado === EstadoFactura.CANCELADA ||
+        factura.estadoCxc === EstadoCxcFactura.ANULADA
+      ) {
+        throw new BadRequestException(
+          'No se puede registrar un pago sobre una factura anulada o cancelada.',
+        );
+      }
 
       if (factura.estado === EstadoFactura.PAGADA) {
         throw new BadRequestException(
@@ -949,15 +1040,16 @@ export class BillingService {
         );
       }
 
-      const totalPagadoPreviamente = roundMoney(
-        factura.pagos.reduce(
-          (sum: number, p) => sum + roundMoney(Number(p.monto)),
-          0,
-        ),
-      );
-      const saldoPendiente = roundMoney(
-        Math.max(0, Number(factura.total) - totalPagadoPreviamente),
-      );
+      const {
+        totalPagado: totalPagadoPreviamente,
+        saldoPendiente,
+      } = this.computeInvoiceSettlement(factura);
+
+      if (saldoPendiente <= 0.009) {
+        throw new BadRequestException(
+          'Esta factura ya se encuentra totalmente pagada o acreditada en CxC.',
+        );
+      }
 
       if (monto > roundMoney(saldoPendiente + 0.009)) {
         throw new BadRequestException(
@@ -1071,19 +1163,33 @@ export class BillingService {
 
       const factura = await tx.factura.findFirst({
         where: whereClause,
-        include: { pagos: true },
+        include: {
+          pagos: true,
+          reciboAplicaciones: {
+            include: {
+              reciboCaja: { select: { estado: true } },
+            },
+          },
+        },
       });
       if (!factura) throw new NotFoundException('Factura no encontrada');
 
-      const totalPagado = roundMoney(
-        factura.pagos.reduce(
-          (sum: number, p) => sum + roundMoney(Number(p.monto)),
-          0,
-        ),
-      );
-      const saldoPendiente = roundMoney(
-        Math.max(0, Number(factura.total) - totalPagado),
-      );
+      if (
+        factura.estado === EstadoFactura.CANCELADA ||
+        factura.estadoCxc === EstadoCxcFactura.ANULADA
+      ) {
+        throw new BadRequestException(
+          'No se puede marcar como pagada una factura anulada o cancelada.',
+        );
+      }
+
+      if (factura.estado === EstadoFactura.PAGADA) {
+        throw new BadRequestException(
+          'Esta factura ya se encuentra marcada como pagada.',
+        );
+      }
+
+      const { saldoPendiente } = this.computeInvoiceSettlement(factura);
 
       let numeroReciboAuto: string | null = null;
       if (saldoPendiente > 0) {

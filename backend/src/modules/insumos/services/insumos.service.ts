@@ -200,6 +200,25 @@ export class InsumosService {
       }
     }
 
+    // Un cambio de existencias desde la ficha NO se sobrescribe en silencio:
+    // se registra como AJUSTE en el kardex (con asiento y auditoria).
+    const stockPrevio = Number(insumo.stockActual);
+    if (
+      updateDto.stockActual !== undefined &&
+      Math.abs(Number(updateDto.stockActual) - stockPrevio) > 0.004
+    ) {
+      await this.registrarMovimiento(
+        {
+          insumoId: id,
+          tipo: 'AJUSTE',
+          cantidad: Number(updateDto.stockActual),
+          motivo: 'Ajuste de existencias desde la ficha del insumo',
+        },
+        empresaId,
+        usuarioId,
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.insumo.update({
         where: { id },
@@ -207,9 +226,8 @@ export class InsumosService {
           ...(updateDto.nombre && { nombre: updateDto.nombre.trim() }),
           ...(updateDto.codigo !== undefined && { codigo: updateDto.codigo?.trim() || null }),
           ...(updateDto.descripcion !== undefined && { descripcion: updateDto.descripcion?.trim() || null }),
-          ...(updateDto.categoria && { categoria: updateDto.categoria }),
+          ...(updateDto.categoria?.trim() && { categoria: updateDto.categoria.trim().toUpperCase() }),
           ...(updateDto.unidadMedida && { unidadMedida: updateDto.unidadMedida }),
-          ...(updateDto.stockActual !== undefined && { stockActual: updateDto.stockActual }),
           ...(updateDto.stockMinimo !== undefined && { stockMinimo: updateDto.stockMinimo }),
           ...(updateDto.costoUnitario !== undefined && { costoUnitario: updateDto.costoUnitario }),
           ...(updateDto.costoIncluyeIva !== undefined && { costoIncluyeIva: updateDto.costoIncluyeIva }),
@@ -239,88 +257,34 @@ export class InsumosService {
     });
   }
 
+  /**
+   * Ajuste manual de stock desde la UI de bodega. Delega en `registrarMovimiento`
+   * para que TODO cambio de existencias quede en el kardex, con asiento contable
+   * y bajo bloqueo de fila (antes este camino no generaba asiento y cambiaba el
+   * costo unitario incluso en salidas).
+   */
   async ajustarStock(
     id: string,
     dto: AjustarStockDto,
     empresaId: string,
     usuarioId?: string,
   ) {
-    const insumo = await this.findOne(id, empresaId);
-    const stockActualNum = Number(insumo.stockActual);
-    const cantidadNum = Number(dto.cantidad);
-    let nuevoStock = stockActualNum;
-
-    if (dto.tipoAjuste === 'ENTRADA') {
-      nuevoStock = stockActualNum + cantidadNum;
-    } else if (dto.tipoAjuste === 'SALIDA') {
-      if (stockActualNum < cantidadNum) {
-        throw new BadRequestException(
-          `Stock insuficiente para salida. Stock actual: ${stockActualNum}, solicitado: ${cantidadNum}.`,
-        );
-      }
-      nuevoStock = stockActualNum - cantidadNum;
-    } else if (dto.tipoAjuste === 'AJUSTE_DIRECTO') {
-      nuevoStock = cantidadNum;
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.insumo.update({
-        where: { id },
-        data: {
-          stockActual: nuevoStock,
-          ...(dto.costoUnitario !== undefined && { costoUnitario: dto.costoUnitario }),
-        },
-        include: {
-          proveedor: { select: { id: true, nombre: true } },
-        },
-      });
-
-      const tipoMov =
-        dto.tipoAjuste === 'AJUSTE_DIRECTO'
-          ? TipoMovimientoInsumo.AJUSTE
-          : (dto.tipoAjuste as TipoMovimientoInsumo);
-      const costoUnit = dto.costoUnitario ?? Number(insumo.costoUnitario);
-      const costoTotal = Math.round(cantidadNum * costoUnit * 100) / 100;
-
-      if ((tx as any).insumoMovimiento) {
-        await (tx as any).insumoMovimiento.create({
-          data: {
-            empresaId,
-            insumoId: id,
-            tipo: tipoMov,
-            cantidad: cantidadNum,
-            stockAnterior: stockActualNum,
-            stockNuevo: nuevoStock,
-            costoUnitario: costoUnit,
-            costoTotal,
-            motivo: dto.motivo,
-            destino: dto.destino?.trim() || null,
-            referencia: dto.referencia?.trim() || null,
-            usuarioId: usuarioId || null,
-          },
-        });
-      }
-
-      await recordAuditInTx(tx, {
-        empresaId,
-        usuarioId,
-        accion: 'INSUMO_STOCK_AJUSTADO',
-        entidadTipo: 'INSUMO',
-        entidadId: id,
-        detalles: {
-          tipoAjuste: dto.tipoAjuste,
-          cantidad: cantidadNum,
-          stockAnterior: stockActualNum,
-          nuevoStock,
-          motivo: dto.motivo,
-          destino: dto.destino,
-          referencia: dto.referencia,
-          costoUnitario: dto.costoUnitario ?? Number(insumo.costoUnitario),
-        },
-      });
-
-      return updated;
-    });
+    const tipo: 'ENTRADA' | 'SALIDA' | 'AJUSTE' =
+      dto.tipoAjuste === 'AJUSTE_DIRECTO' ? 'AJUSTE' : dto.tipoAjuste;
+    const { insumo } = await this.registrarMovimiento(
+      {
+        insumoId: id,
+        tipo,
+        cantidad: dto.cantidad,
+        motivo: dto.motivo,
+        destino: dto.destino,
+        referencia: dto.referencia,
+        costoUnitario: dto.costoUnitario,
+      },
+      empresaId,
+      usuarioId,
+    );
+    return insumo;
   }
 
   async registrarMovimiento(
@@ -328,31 +292,48 @@ export class InsumosService {
     empresaId: string,
     usuarioId?: string,
   ) {
-    const insumo = await this.findOne(dto.insumoId, empresaId);
-    const stockActualNum = Number(insumo.stockActual);
-    const cantidadNum = Number(dto.cantidad);
-    let nuevoStock = stockActualNum;
-
-    if (dto.tipo === 'ENTRADA') {
-      nuevoStock = stockActualNum + cantidadNum;
-    } else if (dto.tipo === 'SALIDA') {
-      if (stockActualNum < cantidadNum) {
-        throw new BadRequestException(
-          `Stock insuficiente para salida. Stock actual en bodega: ${stockActualNum} ${insumo.unidadMedida}, solicitado: ${cantidadNum} ${insumo.unidadMedida}.`,
-        );
-      }
-      nuevoStock = stockActualNum - cantidadNum;
-    } else if (dto.tipo === 'AJUSTE') {
-      nuevoStock = cantidadNum;
-    }
-
-    const costoUnit =
-      dto.costoUnitario !== undefined
-        ? Number(dto.costoUnitario)
-        : Number(insumo.costoUnitario);
-    const costoTotal = Math.round(cantidadNum * costoUnit * 100) / 100;
+    // Existencia/tenant antes de abrir la transacción (404 limpio)
+    await this.findOne(dto.insumoId, empresaId);
+    const cantidadNum = Math.round(Number(dto.cantidad) * 100) / 100;
 
     return this.prisma.$transaction(async (tx) => {
+      // Bloqueo pesimista: serializa salidas/entradas concurrentes sobre el mismo insumo
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await (tx as any).$executeRaw`SELECT id FROM "insumos" WHERE id = ${dto.insumoId} FOR UPDATE`;
+      }
+      const insumo = await tx.insumo.findFirst({
+        where: { id: dto.insumoId, empresaId },
+      });
+      if (!insumo) throw new NotFoundException('Insumo no encontrado.');
+
+      const stockActualNum = Number(insumo.stockActual);
+      let nuevoStock = stockActualNum;
+
+      if (dto.tipo === 'ENTRADA') {
+        nuevoStock = Math.round((stockActualNum + cantidadNum) * 100) / 100;
+      } else if (dto.tipo === 'SALIDA') {
+        if (stockActualNum < cantidadNum) {
+          throw new BadRequestException(
+            `Stock insuficiente para salida. Stock actual en bodega: ${stockActualNum} ${insumo.unidadMedida}, solicitado: ${cantidadNum} ${insumo.unidadMedida}.`,
+          );
+        }
+        nuevoStock = Math.round((stockActualNum - cantidadNum) * 100) / 100;
+      } else if (dto.tipo === 'AJUSTE') {
+        nuevoStock = cantidadNum;
+      }
+
+      const costoUnit =
+        dto.costoUnitario !== undefined
+          ? Number(dto.costoUnitario)
+          : Number(insumo.costoUnitario);
+      // En un AJUSTE la "cantidad" es el conteo físico: el impacto monetario es la diferencia
+      const cantidadValorizada =
+        dto.tipo === 'AJUSTE'
+          ? Math.abs(nuevoStock - stockActualNum)
+          : cantidadNum;
+      const costoTotal =
+        Math.round(cantidadValorizada * costoUnit * 100) / 100;
+
       const updatedInsumo = await tx.insumo.update({
         where: { id: dto.insumoId },
         data: {
@@ -366,7 +347,6 @@ export class InsumosService {
           proveedor: { select: { id: true, nombre: true } },
         },
       });
-
       const movimiento = await (tx as any).insumoMovimiento.create({
         data: {
           empresaId,
@@ -403,7 +383,7 @@ export class InsumosService {
         usuarioId,
         accion: 'INSUMO_MOVIMIENTO_REGISTRADO',
         entidadTipo: 'INSUMO_MOVIMIENTO',
-        entidadId: movimiento.id,
+        entidadId: movimiento?.id ?? dto.insumoId,
         detalles: {
           insumoId: dto.insumoId,
           tipo: dto.tipo,
@@ -430,7 +410,7 @@ export class InsumosService {
             empresaId,
             tipoAsiento: 'DIARIO',
             origenModulo: 'OPERACIONES',
-            documentoReferencia: movimiento.id,
+            documentoReferencia: movimiento?.id ?? dto.insumoId,
             concepto: conceptoMov,
             creadoPorId: usuarioId,
             prefijoNumero: 'INS',
@@ -457,7 +437,7 @@ export class InsumosService {
             empresaId,
             tipoAsiento: 'DIARIO',
             origenModulo: 'OPERACIONES',
-            documentoReferencia: movimiento.id,
+            documentoReferencia: movimiento?.id ?? dto.insumoId,
             concepto: conceptoMov,
             creadoPorId: usuarioId,
             prefijoNumero: 'INS',
@@ -482,9 +462,9 @@ export class InsumosService {
           const esSobrante = deltaAjuste > 0;
           await registrarAsientoAutomaticoInTx(tx, {
             empresaId,
-            tipoAsiento: 'AJUSTE',
+            tipoAsiento: 'DIARIO',
             origenModulo: 'OPERACIONES',
-            documentoReferencia: movimiento.id,
+            documentoReferencia: movimiento?.id ?? dto.insumoId,
             concepto: conceptoMov,
             creadoPorId: usuarioId,
             prefijoNumero: 'INA',
@@ -568,8 +548,8 @@ export class InsumosService {
       (this.prisma as any).insumoMovimiento.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        take: query.limit ? Number(query.limit) : 50,
-        skip: query.offset ? Number(query.offset) : 0,
+        take: Math.min(Math.max(Number(query.limit) || 50, 1), 500),
+        skip: Math.max(Number(query.offset) || 0, 0),
         include: {
           insumo: {
             select: {
@@ -597,9 +577,10 @@ export class InsumosService {
   async remove(id: string, empresaId: string, usuarioId?: string) {
     const insumo = await this.findOne(id, empresaId);
 
-    const consumosCount = await this.prisma.consumoInsumo.count({
-      where: { insumoId: id },
-    });
+    const consumosCount =
+      (await this.prisma.consumoInsumo.count({ where: { insumoId: id } })) +
+      ((await (this.prisma as any).insumoMovimiento?.count?.({ where: { insumoId: id } })) ?? 0) +
+      ((await (this.prisma as any).compraInsumoItem?.count?.({ where: { insumoId: id } })) ?? 0);
 
     return this.prisma.$transaction(async (tx) => {
       if (consumosCount > 0) {
@@ -624,7 +605,7 @@ export class InsumosService {
           eliminado: false,
           activo: false,
           message:
-            'El insumo tiene consumos registrados en órdenes de mantenimiento. Ha sido desactivado para conservar la integridad histórica.',
+            'El insumo tiene historial (consumos de taller, kardex o compras). Ha sido desactivado para conservar la integridad histórica.',
         };
       }
 

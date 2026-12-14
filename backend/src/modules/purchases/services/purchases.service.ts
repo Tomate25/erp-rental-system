@@ -264,6 +264,9 @@ export class PurchasesService {
     const total = round2Accounting(subtotal + ivaTotal);
 
     const fechaCompra = dto.fechaCompra ? new Date(dto.fechaCompra) : new Date();
+    if (Number.isNaN(fechaCompra.getTime())) {
+      throw new BadRequestException('La fecha de compra no es válida.');
+    }
     const condicionPago = dto.condicionPago === 'CREDITO' ? 'CREDITO' : 'CONTADO';
     const plazoDias = condicionPago === 'CREDITO' ? Math.max(0, Number(dto.plazoCreditoDias || 0)) : 0;
     const fechaVencimiento =
@@ -373,7 +376,10 @@ export class PurchasesService {
   ) {
     const referenciaDoc = compra.numeroFactura || compra.codigo;
     for (const item of compra.items) {
-      const insumo = insumoMap.get(item.insumoId);
+      const insumo =
+        (await tx.insumo.findFirst?.({
+          where: { id: item.insumoId, empresaId },
+        })) || insumoMap.get(item.insumoId);
       if (!insumo) continue;
       const stockAnterior = Number(insumo.stockActual || 0);
       const cant = Number(item.cantidad);
@@ -388,6 +394,14 @@ export class PurchasesService {
             ? { proveedorId: compra.proveedorId }
             : {}),
         },
+      });
+
+      // Mantener el mapa sincronizado en memoria si un mismo insumo aparece en más de una línea
+      insumoMap.set(item.insumoId, {
+        ...insumo,
+        stockActual: stockNuevo,
+        costoUnitario: Number(item.costoUnitario),
+        proveedorId: insumo.proveedorId || compra.proveedorId || null,
       });
 
       const mov = await tx.insumoMovimiento.create({
@@ -535,9 +549,12 @@ export class PurchasesService {
     if (compra.estado === EstadoCompraInsumo.ANULADA) {
       throw new BadRequestException('Esta compra ya se encuentra anulada.');
     }
-    if (compra.condicionPago === 'CREDITO' && Number(compra.montoPagado || 0) > 0) {
+    if (
+      (compra.pagos?.length ?? 0) > 0 ||
+      (compra.condicionPago === 'CREDITO' && Number(compra.montoPagado || 0) > 0)
+    ) {
       throw new BadRequestException(
-        'No se puede anular una compra a crédito que ya tiene abonos registrados.',
+        'No se puede anular una compra que ya tiene pagos o abonos registrados.',
       );
     }
 
@@ -579,11 +596,66 @@ export class PurchasesService {
             },
           });
         }
+
+        // Asiento contable de reversión para anular el efecto en inventario, IVA y CxP/Tesorería
+        const total = round2Accounting(Number(compra.total || 0));
+        const subtotal = round2Accounting(Number(compra.subtotal || 0));
+        const ivaTotal = round2Accounting(Number(compra.ivaTotal || 0));
+        if (total > 0) {
+          const esCredito = compra.condicionPago === 'CREDITO';
+          const cuentaReversoDebe = esCredito
+            ? BM_CUENTAS.PROVEEDORES_OTROS
+            : this.resolverCuentaPago(compra.cuentaPagoCodigo, compra.metodoPago);
+          const concepto = `Reversión por anulación de compra ${compra.codigo} - ${compra.proveedorNombre}`;
+
+          await registrarAsientoAutomaticoInTx(tx, {
+            empresaId,
+            sucursalId: compra.sucursalId || null,
+            fecha: new Date(),
+            tipoAsiento: 'DIARIO',
+            origenModulo: 'OPERACIONES',
+            documentoReferencia: `ANUL-${compra.id}`,
+            concepto,
+            creadoPorId: usuarioId,
+            prefijoNumero: 'ANL',
+            partidas: [
+              {
+                cuentaCodigo: cuentaReversoDebe.codigo,
+                cuentaNombre: cuentaReversoDebe.nombre,
+                debe: total,
+                haber: 0,
+                conceptoLinea: concepto,
+              },
+              {
+                cuentaCodigo: BM_CUENTAS.INVENTARIO_INSUMOS_TALLER.codigo,
+                cuentaNombre: BM_CUENTAS.INVENTARIO_INSUMOS_TALLER.nombre,
+                debe: 0,
+                haber: subtotal,
+                conceptoLinea: concepto,
+              },
+              ...(ivaTotal > 0
+                ? [
+                    {
+                      cuentaCodigo: BM_CUENTAS.IVA_PAGADOS_COMPRAS.codigo,
+                      cuentaNombre: BM_CUENTAS.IVA_PAGADOS_COMPRAS.nombre,
+                      debe: 0,
+                      haber: ivaTotal,
+                      conceptoLinea: `Reversión IVA acreditable compra ${compra.codigo}`,
+                    },
+                  ]
+                : []),
+            ],
+          });
+        }
       }
 
       const updated = await tx.compraInsumo.update({
         where: { id: compra.id },
-        data: { estado: EstadoCompraInsumo.ANULADA },
+        data: {
+          estado: EstadoCompraInsumo.ANULADA,
+          montoPagado: 0,
+          estadoPago: EstadoPagoCompra.PENDIENTE,
+        },
       });
 
       await recordAuditInTx(tx, {
@@ -605,30 +677,48 @@ export class PurchasesService {
     empresaId: string,
     usuarioId?: string,
   ) {
-    const compra = await this.findOneCompraInsumo(id, empresaId);
-    if (compra.estado !== EstadoCompraInsumo.RECIBIDA) {
-      throw new BadRequestException('Solo se pueden registrar pagos a compras recibidas.');
+    const monto = round2Accounting(Number(dto.monto));
+    if (!Number.isFinite(monto) || monto <= 0) {
+      throw new BadRequestException('El monto del abono debe ser mayor a cero.');
     }
-    const total = round2Accounting(Number(compra.total));
-    const pagadoActual = round2Accounting(Number(compra.montoPagado || 0));
-    const saldoPendiente = round2Accounting(total - pagadoActual);
-    if (saldoPendiente <= 0) {
-      throw new BadRequestException('Esta compra ya está totalmente pagada.');
-    }
-    const monto = round2Accounting(dto.monto);
-    if (monto > saldoPendiente + 0.01) {
-      throw new BadRequestException(
-        `El monto del abono (${monto}) excede el saldo pendiente (${saldoPendiente}).`,
-      );
+    const fechaPago = dto.fechaPago ? new Date(dto.fechaPago) : new Date();
+    if (Number.isNaN(fechaPago.getTime())) {
+      throw new BadRequestException('La fecha de pago no es válida.');
     }
 
     const metodoPago = dto.metodoPago || 'TRANSFERENCIA';
     const cuentaPago = this.resolverCuentaPago(dto.cuentaPagoCodigo, metodoPago);
-    const fechaPago = dto.fechaPago ? new Date(dto.fechaPago) : new Date();
-    const nuevoPagado = round2Accounting(pagadoActual + monto);
-    const nuevoEstadoPago = this.resolverEstadoPago(nuevoPagado, total);
 
     return this.prisma.$transaction(async (tx) => {
+      const compra = await tx.compraInsumo.findFirst({
+        where: { id, empresaId },
+        include: {
+          proveedor: { select: { id: true, nombre: true, telefono: true } },
+          items: { include: { insumo: true } },
+          pagos: { orderBy: { fechaPago: 'desc' } },
+        },
+      });
+      if (!compra) {
+        throw new NotFoundException('Compra de insumos no encontrada.');
+      }
+      if (compra.estado !== EstadoCompraInsumo.RECIBIDA) {
+        throw new BadRequestException('Solo se pueden registrar pagos a compras recibidas.');
+      }
+      const total = round2Accounting(Number(compra.total));
+      const pagadoActual = round2Accounting(Number(compra.montoPagado || 0));
+      const saldoPendiente = round2Accounting(total - pagadoActual);
+      if (saldoPendiente <= 0) {
+        throw new BadRequestException('Esta compra ya está totalmente pagada.');
+      }
+      if (monto > saldoPendiente + 0.01) {
+        throw new BadRequestException(
+          `El monto del abono (${monto}) excede el saldo pendiente (${saldoPendiente}).`,
+        );
+      }
+
+      const nuevoPagado = Math.min(total, round2Accounting(pagadoActual + monto));
+      const nuevoEstadoPago = this.resolverEstadoPago(nuevoPagado, total);
+
       const pago = await tx.pagoCompra.create({
         data: {
           empresaId,
@@ -731,6 +821,7 @@ export class PurchasesService {
           OR: [
             { codigo: { contains: q, mode: 'insensitive' } },
             { modelo: { contains: q, mode: 'insensitive' } },
+            { descripcion: { contains: q, mode: 'insensitive' } },
             { numeroSerie: { contains: q, mode: 'insensitive' } },
             { proveedorNombre: { contains: q, mode: 'insensitive' } },
           ],
@@ -748,6 +839,7 @@ export class PurchasesService {
         { proveedorNombre: { contains: q, mode: 'insensitive' } },
         { referenciaDocumento: { contains: q, mode: 'insensitive' } },
         { equipo: { modelo: { contains: q, mode: 'insensitive' } } },
+        { equipo: { descripcion: { contains: q, mode: 'insensitive' } } },
         { equipo: { codigo: { contains: q, mode: 'insensitive' } } },
       ];
     }
@@ -787,6 +879,7 @@ export class PurchasesService {
         where: {
           empresaId,
           estado: { not: 'BAJA' },
+          OR: [{ origenEquipo: OrigenEquipo.PROVEEDOR }, { proveedorId: { not: null } }],
         },
         orderBy: [{ origenEquipo: 'desc' }, { modelo: 'asc' }, { codigo: 'asc' }],
         select: {
@@ -864,6 +957,11 @@ export class PurchasesService {
       if (!equipo) {
         throw new NotFoundException(
           'El equipo especificado no existe en el inventario de la empresa.',
+        );
+      }
+      if (equipo.origenEquipo === OrigenEquipo.PROPIO && !equipo.proveedorId) {
+        throw new BadRequestException(
+          'El equipo seleccionado pertenece a la flota propia de la empresa y no puede registrarse como maquinaria de proveedor. Seleccione un equipo externo o registre uno nuevo.',
         );
       }
     } else if (!dto.nuevoEquipo?.modelo?.trim()) {
@@ -955,6 +1053,17 @@ export class PurchasesService {
         const precioRentaDia = round2Accounting(
           Number(dto.nuevoEquipo.precioRentaDia ?? tarifaProveedor),
         );
+        const precioRentaHora =
+          dto.nuevoEquipo.precioRentaHora !== undefined &&
+          dto.nuevoEquipo.precioRentaHora !== null
+            ? round2Accounting(Number(dto.nuevoEquipo.precioRentaHora))
+            : precioRentaDia > 0
+              ? round2Accounting(precioRentaDia / 8)
+              : null;
+        const precioDiaB = precioRentaDia > 0 ? round2Accounting(precioRentaDia * 0.85) : null;
+        const precioDiaC = precioRentaDia > 0 ? round2Accounting(precioRentaDia * 0.75) : null;
+        const precioHoraB = precioRentaHora ? round2Accounting(precioRentaHora * 0.85) : null;
+        const precioHoraC = precioRentaHora ? round2Accounting(precioRentaHora * 0.75) : null;
 
         equipo = await tx.equipo.create({
           data: {
@@ -964,16 +1073,19 @@ export class PurchasesService {
             marcaId: marca.id,
             codigo: dto.nuevoEquipo.codigo?.trim() || null,
             modelo: dto.nuevoEquipo.modelo.trim(),
+            descripcion: dto.nuevoEquipo.modelo.trim(),
             numeroSerie: dto.nuevoEquipo.numeroSerie?.trim() || null,
             tipoControl: cantidadUnidades > 1 ? 'POR_CANTIDAD' : 'SERIALIZADO',
             estado: 'DISPONIBLE',
             cantidadTotal: cantidadUnidades,
             cantidadDisponible: cantidadUnidades,
             precioRentaDia,
-            precioRentaHora:
-              dto.nuevoEquipo.precioRentaHora !== undefined
-                ? round2Accounting(Number(dto.nuevoEquipo.precioRentaHora))
-                : null,
+            precioDiaB,
+            precioDiaC,
+            precioRentaHora,
+            precioHoraB,
+            precioHoraC,
+            modalidadRenta: 'DIA_Y_HORA',
             origenEquipo: OrigenEquipo.PROVEEDOR,
             proveedorId,
             proveedorNombre,
@@ -1033,6 +1145,45 @@ export class PurchasesService {
         },
       });
 
+      if (montoEstimado > 0) {
+        const conceptoSub = `Subarriendo maquinaria externa ${codigo} (${proveedorNombre}) - ${equipo.modelo || 'Maquinaria'}`;
+        const asientoSub = await registrarAsientoAutomaticoInTx(tx, {
+          empresaId,
+          sucursalId: equipo.sucursalId || null,
+          fecha: fechaInicio,
+          tipoAsiento: 'DIARIO',
+          origenModulo: 'OPERACIONES',
+          documentoReferencia: subarriendo.id,
+          concepto: conceptoSub,
+          creadoPorId: usuarioId,
+          prefijoNumero: 'SUB',
+          partidas: [
+            {
+              cuentaCodigo: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.codigo,
+              cuentaNombre: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.nombre,
+              debe: montoEstimado,
+              haber: 0,
+              conceptoLinea: conceptoSub,
+            },
+            {
+              cuentaCodigo: BM_CUENTAS.PROVEEDORES_OTROS.codigo,
+              cuentaNombre: BM_CUENTAS.PROVEEDORES_OTROS.nombre,
+              debe: 0,
+              haber: montoEstimado,
+              conceptoLinea: `Cuenta por pagar subarriendo ${codigo}`,
+            },
+          ],
+        });
+
+        if (asientoSub?.id) {
+          await tx.subarriendoProveedor.update({
+            where: { id: subarriendo.id },
+            data: { asientoId: asientoSub.id },
+          });
+          (subarriendo as any).asientoId = asientoSub.id;
+        }
+      }
+
       await recordAuditInTx(tx, {
         empresaId,
         usuarioId,
@@ -1074,14 +1225,33 @@ export class PurchasesService {
     const fechaDevolucionReal = dto.fechaDevolucionReal
       ? new Date(dto.fechaDevolucionReal)
       : new Date();
+    if (Number.isNaN(fechaDevolucionReal.getTime())) {
+      throw new BadRequestException('La fecha real de devolución no es válida.');
+    }
+    if (sub.fechaInicio) {
+      const inicioDia = new Date(sub.fechaInicio).toISOString().slice(0, 10);
+      const devDia = fechaDevolucionReal.toISOString().slice(0, 10);
+      if (devDia < inicioDia) {
+        throw new BadRequestException(
+          'La fecha real de devolución no puede ser anterior a la fecha de inicio del subarriendo.',
+        );
+      }
+    }
+
     const montoFinal =
       dto.montoFinal !== undefined
         ? round2Accounting(dto.montoFinal)
         : round2Accounting(Number(sub.montoEstimado));
-    const nuevoEstadoPago = this.resolverEstadoPago(
-      Number(sub.montoPagado || 0),
-      montoFinal,
-    );
+    const montoPagadoActual = round2Accounting(Number(sub.montoPagado || 0));
+    if (montoFinal < 0) {
+      throw new BadRequestException('El monto final no puede ser negativo.');
+    }
+    if (montoFinal + 0.01 < montoPagadoActual) {
+      throw new BadRequestException(
+        `El monto final (${montoFinal}) no puede ser menor al monto ya pagado (${montoPagadoActual}).`,
+      );
+    }
+    const nuevoEstadoPago = this.resolverEstadoPago(montoPagadoActual, montoFinal);
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.subarriendoProveedor.update({
@@ -1109,6 +1279,59 @@ export class PurchasesService {
           pagos: true,
         },
       });
+
+      const diferenciaMonto = round2Accounting(
+        montoFinal - round2Accounting(Number(sub.montoEstimado || 0)),
+      );
+      if (sub.asientoId && Math.abs(diferenciaMonto) >= 0.01) {
+        const conceptoAjuste = `Ajuste cierre subarriendo ${sub.codigo} (${sub.proveedorNombre})`;
+        const absDiff = round2Accounting(Math.abs(diferenciaMonto));
+        await registrarAsientoAutomaticoInTx(tx, {
+          empresaId,
+          sucursalId: sub.sucursalId || null,
+          fecha: fechaDevolucionReal,
+          tipoAsiento: 'DIARIO',
+          origenModulo: 'OPERACIONES',
+          documentoReferencia: `AJU-${sub.id}`,
+          concepto: conceptoAjuste,
+          creadoPorId: usuarioId,
+          prefijoNumero: 'AJS',
+          partidas:
+            diferenciaMonto > 0
+              ? [
+                  {
+                    cuentaCodigo: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.codigo,
+                    cuentaNombre: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.nombre,
+                    debe: absDiff,
+                    haber: 0,
+                    conceptoLinea: conceptoAjuste,
+                  },
+                  {
+                    cuentaCodigo: BM_CUENTAS.PROVEEDORES_OTROS.codigo,
+                    cuentaNombre: BM_CUENTAS.PROVEEDORES_OTROS.nombre,
+                    debe: 0,
+                    haber: absDiff,
+                    conceptoLinea: conceptoAjuste,
+                  },
+                ]
+              : [
+                  {
+                    cuentaCodigo: BM_CUENTAS.PROVEEDORES_OTROS.codigo,
+                    cuentaNombre: BM_CUENTAS.PROVEEDORES_OTROS.nombre,
+                    debe: absDiff,
+                    haber: 0,
+                    conceptoLinea: conceptoAjuste,
+                  },
+                  {
+                    cuentaCodigo: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.codigo,
+                    cuentaNombre: BM_CUENTAS.COSTO_SUBARRIENDO_MAQUINARIA.nombre,
+                    debe: 0,
+                    haber: absDiff,
+                    conceptoLinea: conceptoAjuste,
+                  },
+                ],
+        });
+      }
 
       if (dto.deshabilitarParaRenta !== false) {
         const otrosActivos = await tx.subarriendoProveedor.count({
@@ -1151,37 +1374,45 @@ export class PurchasesService {
     empresaId: string,
     usuarioId?: string,
   ) {
-    const sub = await this.prisma.subarriendoProveedor.findFirst({
-      where: { id, empresaId },
-      include: { equipo: { select: { codigo: true, modelo: true } } },
-    });
-    if (!sub) {
-      throw new NotFoundException('Período de subarriendo no encontrado.');
+    const monto = round2Accounting(Number(dto.monto));
+    if (!Number.isFinite(monto) || monto <= 0) {
+      throw new BadRequestException('El monto del pago debe ser mayor a cero.');
     }
-    if (sub.estado === EstadoSubarriendoProveedor.CANCELADO) {
-      throw new BadRequestException('No se pueden registrar pagos a un subarriendo cancelado.');
-    }
-
-    const totalBase = round2Accounting(Number(sub.montoFinal ?? sub.montoEstimado ?? 0));
-    const pagadoActual = round2Accounting(Number(sub.montoPagado || 0));
-    const saldoPendiente = round2Accounting(totalBase - pagadoActual);
-    if (saldoPendiente <= 0) {
-      throw new BadRequestException('Este subarriendo ya está completamente pagado.');
-    }
-    const monto = round2Accounting(dto.monto);
-    if (monto > saldoPendiente + 0.01) {
-      throw new BadRequestException(
-        `El monto del pago (${monto}) excede el saldo pendiente (${saldoPendiente}).`,
-      );
+    const fechaPago = dto.fechaPago ? new Date(dto.fechaPago) : new Date();
+    if (Number.isNaN(fechaPago.getTime())) {
+      throw new BadRequestException('La fecha de pago no es válida.');
     }
 
     const metodoPago = dto.metodoPago || 'TRANSFERENCIA';
     const cuentaPago = this.resolverCuentaPago(dto.cuentaPagoCodigo, metodoPago);
-    const fechaPago = dto.fechaPago ? new Date(dto.fechaPago) : new Date();
-    const nuevoPagado = round2Accounting(pagadoActual + monto);
-    const nuevoEstadoPago = this.resolverEstadoPago(nuevoPagado, totalBase);
 
     return this.prisma.$transaction(async (tx) => {
+      const sub = await tx.subarriendoProveedor.findFirst({
+        where: { id, empresaId },
+        include: { equipo: { select: { codigo: true, modelo: true } } },
+      });
+      if (!sub) {
+        throw new NotFoundException('Período de subarriendo no encontrado.');
+      }
+      if (sub.estado === EstadoSubarriendoProveedor.CANCELADO) {
+        throw new BadRequestException('No se pueden registrar pagos a un subarriendo cancelado.');
+      }
+
+      const totalBase = round2Accounting(Number(sub.montoFinal ?? sub.montoEstimado ?? 0));
+      const pagadoActual = round2Accounting(Number(sub.montoPagado || 0));
+      const saldoPendiente = round2Accounting(totalBase - pagadoActual);
+      if (saldoPendiente <= 0) {
+        throw new BadRequestException('Este subarriendo ya está completamente pagado.');
+      }
+      if (monto > saldoPendiente + 0.01) {
+        throw new BadRequestException(
+          `El monto del pago (${monto}) excede el saldo pendiente (${saldoPendiente}).`,
+        );
+      }
+
+      const nuevoPagado = Math.min(totalBase, round2Accounting(pagadoActual + monto));
+      const nuevoEstadoPago = this.resolverEstadoPago(nuevoPagado, totalBase);
+
       const pago = await tx.pagoCompra.create({
         data: {
           empresaId,

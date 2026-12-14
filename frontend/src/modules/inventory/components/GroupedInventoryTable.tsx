@@ -5,6 +5,7 @@ import type {
   SerialUnitItem,
 } from '../types/grouped-inventory.types';
 import { StatusChips } from './StatusChips';
+import { OccupancyBar } from './OccupancyBar';
 import { OrigenProveedorNota } from './OrigenEquipoFields';
 import {
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   Plus,
   Maximize2,
   Sliders,
+  Tag,
 } from 'lucide-react';
 
 export type GroupedSortField = 'nombre' | 'total' | 'ocupacion';
@@ -42,6 +44,12 @@ interface GroupedInventoryTableProps {
   onRetry?: () => void;
   className?: string;
 }
+
+const formatCordobas = (amount: number): string =>
+  `C$ ${amount.toLocaleString('es-NI', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 
 export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
   products,
@@ -78,46 +86,60 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
 
   const getSortIcon = (field: GroupedSortField) => {
     if (sortField !== field) {
-      return <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 opacity-60 group-hover:opacity-100" />;
+      return <ArrowUpDown className="w-3.5 h-3.5 text-[#686B76] opacity-60 group-hover:opacity-100" />;
     }
     return sortDirection === 'asc' ? (
-      <ArrowUp className="w-3.5 h-3.5 text-blue-600" />
+      <ArrowUp className="w-3.5 h-3.5 text-[#1D2B4E]" />
     ) : (
-      <ArrowDown className="w-3.5 h-3.5 text-blue-600" />
+      <ArrowDown className="w-3.5 h-3.5 text-[#1D2B4E]" />
     );
   };
 
   const getUnitStatusBadge = (estado: string) => {
     switch (estado) {
       case 'DISPONIBLE':
-        return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
       case 'ALQUILADO':
-        return 'bg-blue-50 text-blue-800 border-blue-200';
+        return 'bg-[#EEF2F8] text-[#1D2B4E] border-[#DCE2EC]';
       case 'RESERVADO':
-        return 'bg-amber-50 text-amber-900 border-amber-200';
+        return 'bg-amber-50 text-amber-700 border-amber-200';
       case 'EN_REPARACION':
-        return 'bg-rose-50 text-rose-800 border-rose-200';
+        return 'bg-red-50 text-red-700 border-red-200';
       case 'BAJA':
-        return 'bg-slate-100 text-slate-600 border-slate-200';
+        return 'bg-[#F8FAFC] text-[#686B76] border-[#DCE2EC]';
       default:
-        return 'bg-slate-100 text-slate-600 border-slate-200';
+        return 'bg-[#F8FAFC] text-[#686B76] border-[#DCE2EC]';
     }
+  };
+
+  const renderTariffSummary = (p: GroupedProduct) => {
+    const priceA = p.tarifa === 'HORA' && p.precioHoraA ? p.precioHoraA : p.precioDiaA || 0;
+    const priceB = p.tarifa === 'HORA' ? p.precioHoraB : p.precioDiaB;
+    const priceC = p.tarifa === 'HORA' ? p.precioHoraC : p.precioDiaC;
+
+    return (
+      <p className="text-[11px] font-mono text-[#4A5568] tabular-nums leading-snug">
+        <span>A {formatCordobas(Number(priceA))}</span>
+        {priceB != null && <span> · B {formatCordobas(Number(priceB))}</span>}
+        {priceC != null && <span> · C {formatCordobas(Number(priceC))}</span>}
+      </p>
+    );
   };
 
   // Estado de error
   if (error) {
     return (
-      <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center space-y-3">
-        <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-full flex items-center justify-center mx-auto">
-          <AlertTriangle className="w-6 h-6" />
+      <div className="bg-white rounded-xl border border-red-200 p-8 text-center space-y-3 shadow-2xs">
+        <div className="w-11 h-11 bg-red-50 text-red-700 border border-red-200 rounded-xl flex items-center justify-center mx-auto">
+          <AlertTriangle className="w-5 h-5" />
         </div>
-        <h3 className="text-base font-bold text-slate-900">Error al cargar inventario</h3>
-        <p className="text-xs text-slate-500 max-w-md mx-auto">{error}</p>
+        <h3 className="text-sm font-bold text-[#1D2B4E]">Error al cargar inventario</h3>
+        <p className="text-xs text-[#686B76] max-w-md mx-auto">{error}</p>
         {onRetry && (
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-colors focus:ring-2 focus:ring-rose-500"
+            className="btn-precision-primary text-xs py-2 px-4 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Reintentar
           </button>
@@ -129,16 +151,16 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
   // Estado de carga Skeleton
   if (isLoading) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
+      <div className="bg-white rounded-xl border border-[#DCE2EC] p-4 space-y-3 shadow-2xs">
         {[1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="animate-pulse flex items-center justify-between py-3 border-b border-slate-100">
-            <div className="space-y-2 w-1/3">
-              <div className="h-4 bg-slate-200 rounded w-3/4" />
-              <div className="h-3 bg-slate-100 rounded w-1/2" />
+          <div key={i} className="animate-pulse flex items-center justify-between gap-4 py-2.5 border-b border-[#E5E8EE] last:border-b-0">
+            <div className="space-y-2 flex-1">
+              <div className="h-3.5 bg-[#EEF2F8] rounded w-2/3" />
+              <div className="h-2.5 bg-[#F4F6F9] rounded w-1/3" />
             </div>
-            <div className="h-6 bg-slate-200 rounded w-20" />
-            <div className="h-6 bg-slate-100 rounded w-28" />
-            <div className="h-3 bg-slate-200 rounded w-36" />
+            <div className="h-5 bg-[#EEF2F8] rounded w-16" />
+            <div className="h-5 bg-[#F4F6F9] rounded w-28 hidden sm:block" />
+            <div className="h-3 bg-[#EEF2F8] rounded w-32 hidden md:block" />
           </div>
         ))}
       </div>
@@ -148,12 +170,12 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
   // Estado vacío
   if (products.length === 0) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3">
-        <div className="w-12 h-12 bg-slate-100 text-slate-400 rounded-full flex items-center justify-center mx-auto">
-          <Search className="w-6 h-6" />
+      <div className="bg-white rounded-xl border border-[#DCE2EC] p-10 text-center space-y-3 shadow-2xs">
+        <div className="w-11 h-11 bg-[#EEF2F8] text-[#1D2B4E] rounded-xl flex items-center justify-center mx-auto">
+          <Search className="w-5 h-5" />
         </div>
-        <h3 className="text-base font-bold text-slate-800">No hay artículos con estos filtros</h3>
-        <p className="text-xs text-slate-500 max-w-sm mx-auto">
+        <h3 className="text-sm font-bold text-[#1D2B4E]">No hay artículos con estos filtros</h3>
+        <p className="text-xs text-[#686B76] max-w-sm mx-auto">
           Verifica los términos de búsqueda, la familia o el estado seleccionado para encontrar equipos.
         </p>
       </div>
@@ -161,52 +183,52 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
   }
 
   return (
-    <div className={`space-y-4 ${className}`}>
+    <div className={`space-y-3 ${className}`}>
       {/* ============================================================== */}
       {/* VISTA ESCRITORIO (md y superior): TABLA CON ROWS EXPANDIBLES */}
       {/* ============================================================== */}
-      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="hidden md:block bg-white rounded-xl border border-[#DCE2EC] shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th scope="col" className="py-3.5 px-4 w-12 text-center">
+              <tr className="bg-[#F8FAFC] border-b border-[#E5E8EE] text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
+                <th scope="col" className="py-2.5 px-3 w-11 text-center">
                   <span className="sr-only">Expandir / Colapsar</span>
                 </th>
-                <th scope="col" className="py-3.5 px-4">
+                <th scope="col" className="py-2.5 px-4">
                   <button
                     type="button"
                     onClick={() => onSortChange('nombre')}
-                    className="group inline-flex items-center gap-1.5 font-bold hover:text-slate-900 focus:outline-none"
+                    className="group inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider hover:text-[#1D2B4E] focus:outline-none cursor-pointer"
                   >
                     <span>Producto Normalizado</span>
                     {getSortIcon('nombre')}
                   </button>
                 </th>
-                <th scope="col" className="py-3.5 px-3">
+                <th scope="col" className="py-2.5 px-3">
                   Familia
                 </th>
-                <th scope="col" className="py-3.5 px-3">
+                <th scope="col" className="py-2.5 px-3">
                   Tarifa
                 </th>
-                <th scope="col" className="py-3.5 px-3">
+                <th scope="col" className="py-2.5 px-3 text-right">
                   <button
                     type="button"
                     onClick={() => onSortChange('total')}
-                    className="group inline-flex items-center gap-1.5 font-bold hover:text-slate-900 focus:outline-none"
+                    className="group inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider hover:text-[#1D2B4E] focus:outline-none cursor-pointer ml-auto"
                   >
                     <span>Total</span>
                     {getSortIcon('total')}
                   </button>
                 </th>
-                <th scope="col" className="py-3.5 px-3">
+                <th scope="col" className="py-2.5 px-3">
                   Desglose por Estado
                 </th>
-                <th scope="col" className="py-3.5 px-4 min-w-[200px]">
+                <th scope="col" className="py-2.5 px-4 min-w-[200px]">
                   <button
                     type="button"
                     onClick={() => onSortChange('ocupacion')}
-                    className="group inline-flex items-center gap-1.5 font-bold hover:text-slate-900 focus:outline-none"
+                    className="group inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider hover:text-[#1D2B4E] focus:outline-none cursor-pointer"
                   >
                     <span>% Ocupación / Ocupadas</span>
                     {getSortIcon('ocupacion')}
@@ -214,7 +236,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-[#E5E8EE] text-xs">
               {products.map((p) => {
                 const isExpanded = expandedProductIds.has(p.productoId);
                 const unitsData = expandedUnitsMap[p.productoId];
@@ -224,48 +246,55 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                   <React.Fragment key={p.productoId}>
                     {/* Fila Principal del Producto */}
                     <tr
-                      className={`hover:bg-slate-50/70 transition-colors ${
-                        isExpanded ? 'bg-blue-50/20' : ''
+                      className={`hover:bg-[#F8FAFC] transition-colors ${
+                        isExpanded ? 'bg-[#EEF2F8]/45' : ''
                       }`}
                     >
-                      <td className="py-3 px-3 text-center">
+                      <td className="py-2.5 px-3 text-center">
                         <button
                           type="button"
                           onClick={() => handleRowToggle(p.productoId)}
                           aria-expanded={isExpanded}
                           aria-controls={`units-detail-${p.productoId}`}
-                          className="p-1 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          className={`p-1 rounded-lg transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDC62B] ${
+                            isExpanded
+                              ? 'bg-[#1D2B4E] text-white'
+                              : 'text-[#686B76] hover:text-[#1D2B4E] hover:bg-[#EEF2F8]'
+                          }`}
                           title={isExpanded ? 'Colapsar unidades' : 'Expandir unidades'}
                         >
                           {isExpanded ? (
-                            <ChevronDown className="w-4 h-4 text-blue-600" />
+                            <ChevronDown className="w-4 h-4" />
                           ) : (
                             <ChevronRight className="w-4 h-4" />
                           )}
                         </button>
                       </td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex flex-col">
-                            <span className="text-xs font-bold text-slate-900">{p.nombre}</span>
+
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-col min-w-0">
+                            <span className="text-xs font-semibold text-[#1D2B4E] leading-snug">
+                              {p.nombre}
+                            </span>
                             {(p.incluyeProveedor || p.tieneNoPromovible) && (
-                              <div className="mt-0.5 flex flex-wrap gap-1 items-center">
+                              <div className="mt-1 flex flex-wrap gap-1 items-center">
                                 {p.incluyeProveedor && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-950 border border-amber-300">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-600 inline-block shrink-0" />
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block shrink-0" />
                                     Incluye equipo de proveedor
                                   </span>
                                 )}
                                 {p.tieneNoPromovible && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#F8FAFC] text-[#4A5568] border border-[#DCE2EC]">
                                     Hay unidades no promovibles
                                   </span>
                                 )}
                               </div>
                             )}
-                            <span className="text-[11px] text-slate-500 font-normal">
-                              {p.marca !== 'N/D' ? p.marca : ''}{' '}
-                              {p.tipoControl === 'SERIALIZADO' ? '(Serializado)' : '(Por cantidad)'}
+                            <span className="text-[11px] text-[#686B76] mt-0.5">
+                              {p.marca !== 'N/D' ? `${p.marca} · ` : ''}
+                              {p.tipoControl === 'SERIALIZADO' ? 'Serializado' : 'Por cantidad'}
                             </span>
                           </div>
                           {onOpenBreakdownModal && (
@@ -275,30 +304,30 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                 e.stopPropagation();
                                 onOpenBreakdownModal(p);
                               }}
-                              className="p-1 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg text-[#686B76] hover:text-[#1D2B4E] hover:bg-[#EEF2F8] transition-colors cursor-pointer shrink-0"
                               title="Ver pantalla completa de desglose"
+                              aria-label={`Ver desglose completo de ${p.nombre}`}
                             >
                               <Maximize2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-slate-600 font-medium">{p.familia}</td>
-                      <td className="py-3 px-3">
+
+                      <td className="py-2.5 px-3 text-[#4A5568] font-medium">{p.familia}</td>
+
+                      <td className="py-2.5 px-3">
                         <div className="flex flex-col gap-1 items-start">
-                          <span className="text-[11px] font-semibold text-slate-600">
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
+                              p.tarifa === 'HORA'
+                                ? 'bg-[#FEF0C7] text-[#1D2B4E] border-[#FDC62B]/60'
+                                : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC]'
+                            }`}
+                          >
                             {p.tarifa === 'HORA' ? 'Por hora' : 'Por día'}
                           </span>
-                          <p className="text-[10px] font-mono text-slate-600 mt-0.5">
-                            A C${(p.tarifa === 'HORA' && p.precioHoraA ? p.precioHoraA : (p.precioDiaA || 0)).toLocaleString('es-NI')}
-                            {((p.tarifa === 'HORA' ? p.precioHoraB : p.precioDiaB) != null) && (
-                              <> · B C${Number(p.tarifa === 'HORA' ? p.precioHoraB : p.precioDiaB).toLocaleString('es-NI')}</>
-                            )}
-                            {((p.tarifa === 'HORA' ? p.precioHoraC : p.precioDiaC) != null) && (
-                              <> · C C${Number(p.tarifa === 'HORA' ? p.precioHoraC : p.precioDiaC).toLocaleString('es-NI')}</>
-                            )}
-                          </p>
-
+                          {renderTariffSummary(p)}
                           {onOpenPricingModal && (
                             <button
                               type="button"
@@ -306,45 +335,56 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                 e.stopPropagation();
                                 onOpenPricingModal(p);
                               }}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#EEF2F8] hover:bg-[#1D2B4E] text-[#1D2B4E] hover:text-white border border-[#DCE2EC] transition-colors cursor-pointer"
                               title="Modificar Precios A, B y C"
                             >
+                              <Tag className="w-2.5 h-2.5" aria-hidden="true" />
                               <span>Precios A/B/C</span>
                             </button>
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 font-mono font-bold text-slate-900 text-sm">
+
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#1D2B4E] text-sm tabular-nums">
                         {p.total.toLocaleString('es-NI')}
                       </td>
-                      <td className="py-3 px-3">
+
+                      <td className="py-2.5 px-3">
                         <StatusChips counts={p.porEstado} compact={true} />
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-700">
-                        <span className="font-semibold">{p.porcentajeOcupacion}%</span>
-                        <span className="block text-[10px] text-slate-500">ocupación</span>
+
+                      <td className="py-2.5 px-4">
+                        <OccupancyBar
+                          counts={p.porEstado}
+                          total={p.total}
+                          rentedPercentage={p.porcentajeOcupacion}
+                        />
                       </td>
                     </tr>
 
                     {/* Subfila Expandida */}
                     {isExpanded && (
-                      <tr id={`units-detail-${p.productoId}`} className="bg-slate-50/50">
-                        <td colSpan={7} className="p-4 pl-12 border-t border-slate-100">
+                      <tr id={`units-detail-${p.productoId}`} className="bg-[#F4F6F9]/75">
+                        <td colSpan={7} className="p-4 pl-10 border-t border-[#E5E8EE]">
                           {isLoadingUnits ? (
-                            <div className="py-4 text-center text-slate-400 text-xs animate-pulse">
+                            <div className="py-4 text-center text-[#686B76] text-xs animate-pulse">
                               Consultando inventario de {p.nombre}...
                             </div>
                           ) : !unitsData ? (
-                            <div className="py-3 text-center text-slate-400 text-xs italic">
+                            <div className="py-3 text-center text-[#686B76] text-xs italic">
                               No hay registros de unidades disponibles para este producto.
                             </div>
                           ) : unitsData.tipoControl === 'SERIALIZADO' ? (
                             /* Subtabla para Equipos con Serie */
-                            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-                              <div className="px-3.5 py-2 bg-slate-100/70 border-b border-slate-200 text-[11px] font-bold text-slate-600 flex items-center justify-between">
-                                <span>Unidades serializadas de {p.nombre} ({unitsData.unidades.length})</span>
+                            <div className="bg-white rounded-xl border border-[#DCE2EC] overflow-hidden shadow-2xs">
+                              <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E5E8EE] text-xs font-semibold text-[#1D2B4E] flex flex-wrap items-center justify-between gap-2">
+                                <span className="tabular-nums">
+                                  Unidades serializadas de {p.nombre} ({unitsData.unidades.length})
+                                </span>
                                 <div className="flex items-center gap-2">
-                                  <span className="text-[10px] text-slate-400 font-normal hidden sm:inline">Haz clic en una unidad para ver detalles</span>
+                                  <span className="text-[11px] text-[#686B76] font-normal hidden lg:inline">
+                                    Haz clic en una unidad para ver detalles
+                                  </span>
                                   {onOpenBreakdownModal && (
                                     <button
                                       type="button"
@@ -352,7 +392,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                         e.stopPropagation();
                                         onOpenBreakdownModal(p);
                                       }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-200/80 hover:bg-slate-300 text-slate-700 text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] text-[11px] font-semibold rounded-lg transition-colors cursor-pointer"
                                       title="Abrir desglose en pantalla completa"
                                     >
                                       <Maximize2 className="w-3.5 h-3.5" />
@@ -366,7 +406,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                         e.stopPropagation();
                                         onAddSerialUnit(p);
                                       }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold rounded-lg transition-colors shadow-2xs cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#1D2B4E] hover:bg-[#14203C] text-white text-[11px] font-semibold rounded-lg transition-colors shadow-2xs cursor-pointer"
                                       title="Agregar nueva unidad con número de serie a este producto"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
@@ -375,85 +415,88 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                   )}
                                 </div>
                               </div>
-                              <table className="w-full text-left text-xs">
-                                <thead>
-                                  <tr className="bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase border-b border-slate-200">
-                                    <th scope="col" className="py-2 px-3">Código</th>
-                                    <th scope="col" className="py-2 px-3">Marca / Modelo</th>
-                                    <th scope="col" className="py-2 px-3">Serie</th>
-                                    <th scope="col" className="py-2 px-3">Estado</th>
-                                    <th scope="col" className="py-2 px-3">Cliente / Asignación</th>
-                                    <th scope="col" className="py-2 px-3">Contrato</th>
-                                    <th scope="col" className="py-2 px-3">F. Devolución</th>
-                                    <th scope="col" className="py-2 px-2 text-center">Acción</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {unitsData.unidades.map((unit) => (
-                                    <tr
-                                      key={unit.id}
-                                      onClick={() => onSelectUnit(unit)}
-                                      className="hover:bg-blue-50/40 cursor-pointer transition-colors"
-                                    >
-                                      <td className="py-2.5 px-3 font-mono font-bold text-blue-700">
-                                        {unit.codigo}
-                                        <OrigenProveedorNota
-                                          origenEquipo={unit.origenEquipo}
-                                          proveedorNombre={unit.proveedorNombre}
-                                          precioProveedor={unit.precioProveedor}
-                                          disponibleParaRenta={unit.disponibleParaRenta}
-                                        />
-                                      </td>
-                                      <td className="py-2.5 px-3 text-slate-800">
-                                        {unit.marca} {unit.modelo ? `· ${unit.modelo}` : ''}
-                                      </td>
-                                      <td className="py-2.5 px-3 font-mono text-slate-600">
-                                        {unit.serie || 'S/N'}
-                                      </td>
-                                      <td className="py-2.5 px-3">
-                                        <span
-                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getUnitStatusBadge(
-                                            unit.estado
-                                          )}`}
-                                        >
-                                          {unit.estado}
-                                        </span>
-                                      </td>
-                                      <td className="py-2.5 px-3 font-medium text-slate-800">
-                                        {unit.clienteAsignado || (
-                                          <span className="text-slate-400 italic">En Bodega</span>
-                                        )}
-                                      </td>
-                                      <td className="py-2.5 px-3 font-mono text-slate-700">
-                                        {unit.contratoNumero ? `#${unit.contratoNumero}` : '---'}
-                                      </td>
-                                      <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]">
-                                        {unit.fechaDevolucion || '---'}
-                                      </td>
-                                      <td className="py-2.5 px-2 text-center">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onSelectUnit(unit);
-                                          }}
-                                          className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
-                                          title="Ver detalle"
-                                        >
-                                          <Info className="w-4 h-4" />
-                                        </button>
-                                      </td>
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                  <thead>
+                                    <tr className="bg-[#F8FAFC] text-[11px] font-semibold text-[#686B76] uppercase tracking-wider border-b border-[#E5E8EE]">
+                                      <th scope="col" className="py-2 px-3">Código</th>
+                                      <th scope="col" className="py-2 px-3">Marca / Modelo</th>
+                                      <th scope="col" className="py-2 px-3">Serie</th>
+                                      <th scope="col" className="py-2 px-3">Estado</th>
+                                      <th scope="col" className="py-2 px-3">Cliente / Asignación</th>
+                                      <th scope="col" className="py-2 px-3">Contrato</th>
+                                      <th scope="col" className="py-2 px-3">F. Devolución</th>
+                                      <th scope="col" className="py-2 px-2 text-center">Acción</th>
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#E5E8EE]">
+                                    {unitsData.unidades.map((unit) => (
+                                      <tr
+                                        key={unit.id}
+                                        onClick={() => onSelectUnit(unit)}
+                                        className="hover:bg-[#EEF2F8]/45 cursor-pointer transition-colors"
+                                      >
+                                        <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-[#1D2B4E]">
+                                          {unit.codigo}
+                                          <OrigenProveedorNota
+                                            origenEquipo={unit.origenEquipo}
+                                            proveedorNombre={unit.proveedorNombre}
+                                            precioProveedor={unit.precioProveedor}
+                                            disponibleParaRenta={unit.disponibleParaRenta}
+                                          />
+                                        </td>
+                                        <td className="py-2.5 px-3 text-[#1D2B4E]">
+                                          {unit.marca} {unit.modelo ? `· ${unit.modelo}` : ''}
+                                        </td>
+                                        <td className="py-2.5 px-3 font-mono text-[11px] text-[#686B76]">
+                                          {unit.serie || 'S/N'}
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          <span
+                                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${getUnitStatusBadge(
+                                              unit.estado
+                                            )}`}
+                                          >
+                                            {unit.estado}
+                                          </span>
+                                        </td>
+                                        <td className="py-2.5 px-3 font-medium text-[#1D2B4E]">
+                                          {unit.clienteAsignado || (
+                                            <span className="text-[#686B76] italic font-normal">En Bodega</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2.5 px-3 font-mono text-[11px] text-[#4A5568]">
+                                          {unit.contratoNumero ? `#${unit.contratoNumero}` : '---'}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-[#686B76] font-mono text-[11px] tabular-nums">
+                                          {unit.fechaDevolucion || '---'}
+                                        </td>
+                                        <td className="py-2.5 px-2 text-center">
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onSelectUnit(unit);
+                                            }}
+                                            className="p-1 rounded-lg text-[#686B76] hover:text-[#1D2B4E] hover:bg-[#EEF2F8] cursor-pointer"
+                                            title="Ver detalle"
+                                            aria-label={`Ver detalle de unidad ${unit.codigo}`}
+                                          >
+                                            <Info className="w-4 h-4" />
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
                             </div>
                           ) : (
                             /* Desglose para Artículos por Cantidad */
-                            <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
-                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-2">
-                                <div className="flex items-center gap-3">
-                                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                            <div className="bg-white rounded-xl border border-[#DCE2EC] p-4 space-y-3 shadow-2xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#E5E8EE] pb-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-semibold text-[#1D2B4E] uppercase tracking-wider">
                                     Desglose de Lote: {p.nombre}
                                   </span>
                                   {onOpenBreakdownModal && (
@@ -463,7 +506,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                         e.stopPropagation();
                                         onOpenBreakdownModal(p);
                                       }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-200/80 hover:bg-slate-300 text-slate-700 text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] text-[11px] font-semibold rounded-lg transition-colors cursor-pointer"
                                       title="Abrir desglose en pantalla completa"
                                     >
                                       <Maximize2 className="w-3.5 h-3.5" />
@@ -477,22 +520,28 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                         e.stopPropagation();
                                         onAdjustQuantity(p);
                                       }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg transition-colors shadow-2xs cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#FDC62B] hover:bg-[#EAB308] text-[#1D2B4E] text-[11px] font-bold rounded-lg transition-colors shadow-2xs cursor-pointer"
                                       title="Ajustar inventario por cantidad (compras, reposición, bajas)"
                                     >
-                                      <Plus className="w-3.5 h-3.5" />
+                                      <Sliders className="w-3.5 h-3.5" />
                                       <span>Ajustar cantidad</span>
                                     </button>
                                   )}
                                 </div>
                                 <StatusChips counts={unitsData.desglose.porEstado} />
                               </div>
+
                               {unitsData.desglose.lotes && unitsData.desglose.lotes.length > 0 && (
                                 <div className="space-y-1.5">
                                   {unitsData.desglose.lotes.map((lote) => (
-                                    <div key={lote.id} className="flex items-start justify-between gap-2">
+                                    <div
+                                      key={lote.id}
+                                      className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E5E8EE]"
+                                    >
                                       <div>
-                                        <span className="font-mono font-bold text-slate-800">{lote.codigo}</span>
+                                        <span className="font-mono text-[11px] font-semibold text-[#1D2B4E]">
+                                          {lote.codigo}
+                                        </span>
                                         {lote.origenEquipo === 'PROVEEDOR' ? (
                                           <OrigenProveedorNota
                                             origenEquipo={lote.origenEquipo}
@@ -501,7 +550,9 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                             disponibleParaRenta={lote.disponibleParaRenta}
                                           />
                                         ) : (
-                                          <span className="block text-[10px] text-slate-500">Propio (flota BM)</span>
+                                          <span className="block text-[11px] text-[#686B76]">
+                                            Propio (flota BM)
+                                          </span>
                                         )}
                                       </div>
                                       <button
@@ -520,7 +571,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                             disponibleParaRenta: lote.disponibleParaRenta,
                                           })
                                         }
-                                        className="text-[11px] font-bold text-blue-700 hover:underline shrink-0"
+                                        className="text-[11px] font-semibold text-[#1D2B4E] hover:underline shrink-0 cursor-pointer"
                                       >
                                         Editar origen
                                       </button>
@@ -530,7 +581,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                               )}
 
                               <div>
-                                <span className="text-[11px] font-semibold text-slate-500 uppercase block mb-1.5">
+                                <span className="text-[11px] font-semibold text-[#686B76] uppercase tracking-wider block mb-2 tabular-nums">
                                   Asignaciones activas por cliente ({unitsData.desglose.porCliente.length}):
                                 </span>
                                 {unitsData.desglose.porCliente.length > 0 ? (
@@ -547,32 +598,41 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                           className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
                                             isReservado
                                               ? 'bg-amber-50/70 border-amber-200'
-                                              : 'bg-blue-50/50 border-blue-200'
+                                              : 'bg-[#EEF2F8]/60 border-[#DCE2EC]'
                                           }`}
                                         >
                                           <div className="flex items-center justify-between gap-1.5">
-                                            <span className="font-bold text-slate-900 truncate" title={c.clienteNombre}>
+                                            <span
+                                              className="font-semibold text-[#1D2B4E] truncate"
+                                              title={c.clienteNombre}
+                                            >
                                               {c.clienteNombre}
                                             </span>
-                                            <span className={`font-mono font-black text-xs shrink-0 ${isReservado ? 'text-amber-900' : 'text-blue-700'}`}>
-                                              {c.cantidad} u.
+                                            <span
+                                              className={`font-mono font-bold text-xs tabular-nums shrink-0 ${
+                                                isReservado ? 'text-amber-700' : 'text-[#1D2B4E]'
+                                              }`}
+                                            >
+                                              {c.cantidad.toLocaleString('es-NI')} u.
                                             </span>
                                           </div>
-                                          <div className="flex items-center justify-between text-[11px]">
-                                            <span className="font-mono text-slate-600 truncate">
-                                              {c.contratoNumero?.startsWith('COT-') ? `Cotización ${c.contratoNumero}` : `Contrato #${c.contratoNumero}`}
+                                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                                            <span className="font-mono text-[#686B76] truncate">
+                                              {c.contratoNumero?.startsWith('COT-')
+                                                ? `Cotización ${c.contratoNumero}`
+                                                : `Contrato #${c.contratoNumero}`}
                                             </span>
                                             <span
-                                              className={`px-1.5 py-0.2 rounded text-[9px] font-black uppercase border shrink-0 ${
+                                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase border shrink-0 ${
                                                 isReservado
-                                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                                  : 'bg-blue-100 text-blue-900 border-blue-300'
+                                                  ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                                  : 'bg-white text-[#1D2B4E] border-[#DCE2EC]'
                                               }`}
                                             >
                                               {isReservado ? 'Reservado' : 'En Obra'}
                                             </span>
                                           </div>
-                                          <div className="text-[10px] text-slate-500">
+                                          <div className="text-[11px] text-[#686B76] tabular-nums">
                                             Dev: {c.fechaDevolucion || 'Indefinido'}
                                           </div>
                                         </div>
@@ -580,7 +640,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                     })}
                                   </div>
                                 ) : (
-                                  <p className="text-xs text-slate-400 italic">
+                                  <p className="text-xs text-[#686B76] italic">
                                     Todo el stock se encuentra actualmente en bodega o sin contratos vigentes.
                                   </p>
                                 )}
@@ -610,40 +670,76 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
           return (
             <div
               key={p.productoId}
-              className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3"
+              className="bg-white rounded-xl border border-[#DCE2EC] p-4 shadow-2xs space-y-3"
             >
               {/* Encabezado tarjeta */}
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 leading-tight">{p.nombre}</h4>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="text-xs text-slate-500">{p.familia}</span>
-                    <span className="text-slate-300">·</span>
-                    {p.tarifa === 'HORA' ? (
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
-                        Por hora
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
-                        Por día
-                      </span>
-                    )}
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1D2B4E] leading-snug">{p.nombre}</h4>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    <span className="text-xs text-[#686B76]">{p.familia}</span>
+                    <span className="text-[#DCE2EC]" aria-hidden="true">·</span>
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border ${
+                        p.tarifa === 'HORA'
+                          ? 'bg-[#FEF0C7] text-[#1D2B4E] border-[#FDC62B]/60'
+                          : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC]'
+                      }`}
+                    >
+                      {p.tarifa === 'HORA' ? 'Por hora' : 'Por día'}
+                    </span>
                   </div>
+                  {(p.incluyeProveedor || p.tieneNoPromovible) && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {p.incluyeProveedor && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block shrink-0" />
+                          Incluye equipo de proveedor
+                        </span>
+                      )}
+                      {p.tieneNoPromovible && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#F8FAFC] text-[#4A5568] border border-[#DCE2EC]">
+                          Hay unidades no promovibles
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="text-right">
-                  <span className="text-base font-black font-mono text-slate-900">
-                    {p.total}
+                <div className="text-right shrink-0 bg-[#F8FAFC] border border-[#E5E8EE] rounded-lg px-2.5 py-1.5">
+                  <span className="text-base font-bold font-mono text-[#1D2B4E] tabular-nums block leading-none">
+                    {p.total.toLocaleString('es-NI')}
                   </span>
-                  <span className="text-[10px] text-slate-400 block uppercase">Total u.</span>
+                  <span className="text-[10px] font-semibold text-[#686B76] uppercase tracking-wider mt-0.5 block">
+                    Total u.
+                  </span>
                 </div>
               </div>
 
-              {/* Chips y Barra */}
+              {/* Tarifas en C$ + botón precios */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5E8EE]">
+                {renderTariffSummary(p)}
+                {onOpenPricingModal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPricingModal(p)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#EEF2F8] hover:bg-[#1D2B4E] text-[#1D2B4E] hover:text-white border border-[#DCE2EC] transition-colors cursor-pointer"
+                  >
+                    <Tag className="w-3 h-3" aria-hidden="true" />
+                    <span>Precios A/B/C</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Chips y Barra de Ocupación */}
               <StatusChips counts={p.porEstado} compact={true} />
-              <p className="text-[11px] text-slate-600">Ocupación {p.porcentajeOcupacion}%</p>
+              <OccupancyBar
+                counts={p.porEstado}
+                total={p.total}
+                rentedPercentage={p.porcentajeOcupacion}
+              />
 
               {/* Botones de acción en móvil */}
-              <div className="flex items-center gap-2 mt-2">
+              <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -653,16 +749,16 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                       handleRowToggle(p.productoId);
                     }
                   }}
-                  className="flex-1 py-2.5 px-3 bg-blue-50/80 hover:bg-blue-100 text-blue-800 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 border border-blue-200 transition-colors shadow-2xs cursor-pointer"
+                  className="flex-1 py-2 px-3 bg-[#EEF2F8] hover:bg-[#DCE2EC]/70 text-[#1D2B4E] text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 border border-[#DCE2EC] transition-colors cursor-pointer"
                 >
-                  <Maximize2 className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Ver desglose de unidades</span>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Ver desglose</span>
                 </button>
                 {p.tipoControl === 'POR_CANTIDAD' && onAdjustQuantity && (
                   <button
                     type="button"
                     onClick={() => onAdjustQuantity(p)}
-                    className="py-2.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-xl flex items-center justify-center gap-1 border border-amber-200 transition-colors cursor-pointer"
+                    className="py-2 px-3 bg-[#FDC62B] hover:bg-[#EAB308] text-[#1D2B4E] text-xs font-bold rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
                     title="Ajustar cantidad de lote"
                   >
                     <Sliders className="w-3.5 h-3.5" />
@@ -673,7 +769,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                   <button
                     type="button"
                     onClick={() => onAddSerialUnit(p)}
-                    className="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    className="py-2 px-3 bg-[#1D2B4E] hover:bg-[#14203C] text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
                     title="Agregar unidad serializada"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -684,15 +780,17 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
 
               {/* Detalle desplegado en móvil */}
               {isExpanded && (
-                <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
+                <div className="mt-3 pt-3 border-t border-[#E5E8EE] space-y-2">
                   {isLoadingUnits ? (
-                    <div className="text-center text-xs text-slate-400 py-2">Cargando...</div>
+                    <div className="text-center text-xs text-[#686B76] py-2">Cargando...</div>
                   ) : !unitsData ? (
-                    <div className="text-center text-xs text-slate-400 py-2 italic">Sin datos</div>
+                    <div className="text-center text-xs text-[#686B76] py-2 italic">Sin datos</div>
                   ) : unitsData.tipoControl === 'SERIALIZADO' ? (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between pb-1">
-                        <span className="text-[11px] font-bold text-slate-700">Unidades con serie ({unitsData.unidades.length})</span>
+                        <span className="text-[11px] font-semibold text-[#1D2B4E] tabular-nums">
+                          Unidades con serie ({unitsData.unidades.length})
+                        </span>
                         {onAddSerialUnit && (
                           <button
                             type="button"
@@ -700,7 +798,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                               e.stopPropagation();
                               onAddSerialUnit(p);
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-600 text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#1D2B4E] text-white text-[10px] font-semibold rounded-lg cursor-pointer"
                           >
                             <Plus className="w-3 h-3" /> Unidad
                           </button>
@@ -710,22 +808,24 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                         <div
                           key={u.id}
                           onClick={() => onSelectUnit(u)}
-                          className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between text-xs cursor-pointer"
+                          className="bg-[#F8FAFC] p-2.5 rounded-xl border border-[#DCE2EC] flex items-center justify-between gap-2 text-xs cursor-pointer"
                         >
-                          <div>
-                            <span className="font-mono font-bold text-blue-700 block">{u.codigo}</span>
+                          <div className="min-w-0">
+                            <span className="font-mono font-semibold text-[#1D2B4E] block">
+                              {u.codigo}
+                            </span>
                             <OrigenProveedorNota
                               origenEquipo={u.origenEquipo}
                               proveedorNombre={u.proveedorNombre}
                               precioProveedor={u.precioProveedor}
                               disponibleParaRenta={u.disponibleParaRenta}
                             />
-                            <span className="text-slate-600 text-[11px]">
+                            <span className="text-[#686B76] text-[11px]">
                               {u.clienteAsignado ? `Rentado a: ${u.clienteAsignado}` : 'En bodega'}
                             </span>
                           </div>
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getUnitStatusBadge(
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${getUnitStatusBadge(
                               u.estado
                             )}`}
                           >
@@ -737,7 +837,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                   ) : (
                     <div className="space-y-2 text-xs">
                       <div className="flex items-center justify-between pb-1">
-                        <span className="text-[11px] font-bold text-slate-700">Lote por cantidad</span>
+                        <span className="text-[11px] font-semibold text-[#1D2B4E]">Lote por cantidad</span>
                         {onAdjustQuantity && (
                           <button
                             type="button"
@@ -745,17 +845,19 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                               e.stopPropagation();
                               onAdjustQuantity(p);
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-600 text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FDC62B] text-[#1D2B4E] text-[10px] font-bold rounded-lg cursor-pointer"
                           >
-                            <Plus className="w-3 h-3" /> Ajustar
+                            <Sliders className="w-3 h-3" /> Ajustar
                           </button>
                         )}
                       </div>
                       {unitsData.desglose.lotes?.map((lote) => (
-                        <div key={lote.id} className="bg-white p-2 rounded-lg border border-slate-200">
+                        <div key={lote.id} className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#DCE2EC]">
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <span className="font-mono font-bold text-slate-800">{lote.codigo}</span>
+                              <span className="font-mono text-[11px] font-semibold text-[#1D2B4E]">
+                                {lote.codigo}
+                              </span>
                               {lote.origenEquipo === 'PROVEEDOR' ? (
                                 <OrigenProveedorNota
                                   origenEquipo={lote.origenEquipo}
@@ -764,7 +866,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                   disponibleParaRenta={lote.disponibleParaRenta}
                                 />
                               ) : (
-                                <span className="block text-[10px] text-slate-500">Propio (flota BM)</span>
+                                <span className="block text-[11px] text-[#686B76]">Propio (flota BM)</span>
                               )}
                             </div>
                             <button
@@ -783,7 +885,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                   disponibleParaRenta: lote.disponibleParaRenta,
                                 })
                               }
-                              className="text-[11px] font-bold text-blue-700"
+                              className="text-[11px] font-semibold text-[#1D2B4E] hover:underline cursor-pointer"
                             >
                               Editar origen
                             </button>
@@ -791,13 +893,17 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                         </div>
                       ))}
                       {unitsData.desglose.porCliente.map((c, idx) => (
-                        <div key={idx} className="bg-slate-50 p-2 rounded-lg border border-slate-200">
-                          <div className="flex justify-between font-bold text-slate-800">
-                            <span>{c.clienteNombre}</span>
-                            <span className="font-mono text-blue-700">{c.cantidad} u.</span>
+                        <div key={idx} className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#DCE2EC]">
+                          <div className="flex justify-between font-semibold text-[#1D2B4E]">
+                            <span className="truncate">{c.clienteNombre}</span>
+                            <span className="font-mono tabular-nums shrink-0">
+                              {c.cantidad.toLocaleString('es-NI')} u.
+                            </span>
                           </div>
-                          <span className="text-[11px] text-slate-500">
-                            {c.contratoNumero?.startsWith('COT-') ? `Cotización ${c.contratoNumero}` : `Contrato #${c.contratoNumero}`}
+                          <span className="text-[11px] text-[#686B76]">
+                            {c.contratoNumero?.startsWith('COT-')
+                              ? `Cotización ${c.contratoNumero}`
+                              : `Contrato #${c.contratoNumero}`}
                           </span>
                         </div>
                       ))}

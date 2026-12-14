@@ -1,6 +1,13 @@
 import React from 'react';
 import type { KpiTramoItem, MonedaTipo } from '../types/cxc.types';
-import { DollarSign, AlertCircle, Clock, CheckCircle2, TrendingUp, AlertTriangle } from 'lucide-react';
+import {
+  DollarSign,
+  AlertCircle,
+  Clock,
+  CheckCircle2,
+  TrendingUp,
+  AlertTriangle,
+} from 'lucide-react';
 
 interface CxcKpiCardsProps {
   kpis: KpiTramoItem[];
@@ -21,73 +28,98 @@ export const CxcKpiCards: React.FC<CxcKpiCardsProps> = ({
   tipoCambioBcn,
   avisoFaltaTasaBcn,
 }) => {
-  const getIconForTramo = (id: string) => {
+  const getTramoStyle = (id: string) => {
     switch (id) {
       case 'corriente':
-        return <CheckCircle2 className="w-5 h-5 text-emerald-600" />;
+        return {
+          icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />,
+          bar: 'bg-emerald-500',
+          accent: 'border-t-emerald-500',
+          pctText: 'text-emerald-700',
+        };
       case '1_30':
-        return <Clock className="w-5 h-5 text-[#1A73E8]" />;
+        return {
+          icon: <Clock className="w-4 h-4 text-[#1D2B4E] shrink-0" />,
+          bar: 'bg-[#1D2B4E]',
+          accent: 'border-t-[#1D2B4E]',
+          pctText: 'text-[#1D2B4E]',
+        };
       case '31_60':
-        return <AlertCircle className="w-5 h-5 text-amber-600" />;
+        return {
+          icon: <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />,
+          bar: 'bg-amber-500',
+          accent: 'border-t-amber-500',
+          pctText: 'text-amber-700',
+        };
       case '61_90':
-        return <AlertTriangle className="w-5 h-5 text-orange-600" />;
+        return {
+          icon: <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />,
+          bar: 'bg-amber-600',
+          accent: 'border-t-amber-600',
+          pctText: 'text-amber-800',
+        };
       case '90_mas':
-        return <AlertCircle className="w-5 h-5 text-rose-600" />;
+        return {
+          icon: <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />,
+          bar: 'bg-red-600',
+          accent: 'border-t-red-600',
+          pctText: 'text-red-700',
+        };
       default:
-        return <TrendingUp className="w-5 h-5 text-gray-500" />;
-    }
-  };
-
-  const getBorderColorForTramo = (id: string) => {
-    switch (id) {
-      case 'corriente':
-        return 'border-emerald-200 bg-emerald-50/70 text-emerald-950';
-      case '1_30':
-        return 'border-blue-200 bg-blue-50/70 text-blue-950';
-      case '31_60':
-        return 'border-amber-200 bg-amber-50/70 text-amber-950';
-      case '61_90':
-        return 'border-orange-200 bg-orange-50/70 text-orange-950';
-      case '90_mas':
-        return 'border-rose-200 bg-rose-50/70 text-rose-950';
-      default:
-        return 'border-[#E5E8EE] bg-white text-[#1B1D22]';
+        return {
+          icon: <TrendingUp className="w-4 h-4 text-[#686B76] shrink-0" />,
+          bar: 'bg-[#4A5568]',
+          accent: 'border-t-[#4A5568]',
+          pctText: 'text-[#1D2B4E]',
+        };
     }
   };
 
   const formatMonto = (valor: number) => {
     const symbol = moneda === 'USD' ? '$' : 'C$';
-    return `${symbol} ${valor.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `${symbol} ${valor.toLocaleString('es-NI', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   };
 
   return (
-    <div className="space-y-4 mb-6">
-      {/* Barra superior de Tipo de Cambio BCN y Switcher Moneda */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-white rounded-2xl border border-[#E5E8EE] shadow-xs">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs font-semibold">
-            <DollarSign className="w-3.5 h-3.5 text-amber-600" />
-            <span>TC Oficial BCN:</span>
-            <span className="font-extrabold text-sm text-[#1B1D22]">1 USD = {tipoCambioBcn.toFixed(4)} NIO</span>
+    <div className="space-y-3">
+      {/* Barra superior: TC Oficial BCN y selector de moneda */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-2.5 bg-white rounded-xl border border-[#DCE2EC] shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#FDC62B] shrink-0" />
+            <DollarSign className="w-3.5 h-3.5 text-[#1D2B4E] shrink-0" />
+            <span className="font-medium text-[#686B76]">TC Oficial BCN:</span>
+            <span className="font-semibold text-[#1D2B4E] tabular-nums">
+              1 USD = {tipoCambioBcn.toFixed(4)} NIO
+            </span>
           </div>
           {avisoFaltaTasaBcn && (
-            <span className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200 font-medium">
+            <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-md border border-amber-200 font-medium">
               (Tasa referencial BCN más reciente)
             </span>
           )}
         </div>
 
         {/* Toggle Moneda 1 Clic */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-[#747780] font-bold">Moneda de visualización:</span>
-          <div className="inline-flex p-1 bg-[#F4F6F9] rounded-xl border border-[#E5E8EE]">
+        <div className="flex items-center justify-between sm:justify-end gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] hidden md:inline">
+            Visualización:
+          </span>
+          <div
+            className="inline-flex w-full sm:w-auto p-0.5 bg-[#F4F6F9] rounded-lg border border-[#DCE2EC]"
+            role="group"
+            aria-label="Moneda de visualización"
+          >
             <button
               type="button"
               onClick={() => onMonedaChange('NIO')}
-              className={`px-3 py-1 text-xs font-extrabold rounded-lg transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 moneda === 'NIO'
-                  ? 'bg-[#1A73E8] text-white shadow-xs'
-                  : 'text-[#747780] hover:text-[#1B1D22]'
+                  ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                  : 'text-[#686B76] hover:text-[#1D2B4E]'
               }`}
             >
               C$ Córdobas
@@ -95,10 +127,10 @@ export const CxcKpiCards: React.FC<CxcKpiCardsProps> = ({
             <button
               type="button"
               onClick={() => onMonedaChange('USD')}
-              className={`px-3 py-1 text-xs font-extrabold rounded-lg transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-initial px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 moneda === 'USD'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-[#747780] hover:text-[#1B1D22]'
+                  ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                  : 'text-[#686B76] hover:text-[#1D2B4E]'
               }`}
             >
               $ Dólares (USD)
@@ -107,45 +139,69 @@ export const CxcKpiCards: React.FC<CxcKpiCardsProps> = ({
         </div>
       </div>
 
-      {/* Grid de Tarjetas KPI por Rango */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        {kpis.map((kpi) => (
-          <div
-            key={kpi.tramoId}
-            className={`p-4 rounded-2xl border transition-all hover:shadow-sm ${getBorderColorForTramo(kpi.tramoId)}`}
-          >
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[11px] font-black uppercase tracking-wider">{kpi.nombre}</span>
-              {getIconForTramo(kpi.tramoId)}
-            </div>
-            <div className="text-base font-black truncate tracking-tight text-[#1B1D22]">{formatMonto(kpi.montoVisualizado)}</div>
-            <div className="flex items-center justify-between mt-2 pt-2 border-t border-black/5 text-[11px]">
-              <span className="font-extrabold">{kpi.porcentaje.toFixed(1)}%</span>
-              <span className="text-[#747780] font-medium">{kpi.cantidadDocumentos} doc(s)</span>
-            </div>
-            {/* Barra de progreso */}
-            <div className="w-full bg-black/10 h-1.5 rounded-full overflow-hidden mt-1.5">
-              <div
-                className="h-full bg-current opacity-70 rounded-full"
-                style={{ width: `${Math.min(100, Math.max(0, kpi.porcentaje))}%` }}
-              />
-            </div>
-          </div>
-        ))}
+      {/* Grid compacto de KPIs por Tramo + Total Cartera */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+        {kpis.map((kpi) => {
+          const style = getTramoStyle(kpi.tramoId);
+          return (
+            <div
+              key={kpi.tramoId}
+              className={`px-3.5 py-3 rounded-xl bg-white border border-[#DCE2EC] border-t-2 ${style.accent} shadow-2xs hover:border-[#1D2B4E]/35 transition-colors`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] truncate">
+                  {kpi.nombre}
+                </span>
+                {style.icon}
+              </div>
 
-        {/* Tarjeta Total Cartera - Brand Blue corporativo (sin color negro) */}
-        <div className="p-4 rounded-2xl bg-gradient-to-br from-[#1A73E8] to-[#1557B0] text-white col-span-2 md:col-span-3 lg:col-span-1 shadow-sm border border-[#1A73E8]">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[11px] font-black uppercase tracking-wider text-blue-100">Total Cartera</span>
-            <TrendingUp className="w-5 h-5 text-white" />
+              <div
+                className="mt-1.5 text-base sm:text-lg font-bold tracking-tight text-[#1D2B4E] tabular-nums truncate"
+                title={formatMonto(kpi.montoVisualizado)}
+              >
+                {formatMonto(kpi.montoVisualizado)}
+              </div>
+
+              <div className="flex items-center justify-between gap-1 mt-2 pt-2 border-t border-[#E5E8EE] text-[11px] tabular-nums">
+                <span className={`font-semibold ${style.pctText}`}>
+                  {kpi.porcentaje.toFixed(1)}%
+                </span>
+                <span className="text-[#686B76]">{kpi.cantidadDocumentos} doc(s)</span>
+              </div>
+
+              <div className="w-full bg-[#EEF2F8] h-1 rounded-full overflow-hidden mt-1.5">
+                <div
+                  className={`h-full rounded-full transition-all ${style.bar}`}
+                  style={{ width: `${Math.min(100, Math.max(0, kpi.porcentaje))}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
+
+        {/* Tarjeta Total Cartera — BM Navy corporativo con acento Gold */}
+        <div className="px-3.5 py-3 rounded-xl bg-[#1D2B4E] text-white border border-[#1D2B4E] shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 truncate">
+              Total Cartera
+            </span>
+            <TrendingUp className="w-4 h-4 text-[#FDC62B] shrink-0" />
           </div>
-          <div className="text-base font-black truncate text-white tracking-tight">{formatMonto(totalCartera)}</div>
-          <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/20 text-[11px] text-blue-100">
-            <span className="font-extrabold text-white">100.0%</span>
-            <span>{totalDocumentos} documentos</span>
+
+          <div
+            className="mt-1.5 text-base sm:text-lg font-bold tracking-tight text-white tabular-nums truncate"
+            title={formatMonto(totalCartera)}
+          >
+            {formatMonto(totalCartera)}
           </div>
-          <div className="w-full bg-white/20 h-1.5 rounded-full overflow-hidden mt-1.5">
-            <div className="h-full bg-white rounded-full w-full" />
+
+          <div className="flex items-center justify-between gap-1 mt-2 pt-2 border-t border-white/15 text-[11px] tabular-nums">
+            <span className="font-semibold text-[#FDC62B]">100.0%</span>
+            <span className="text-slate-200">{totalDocumentos} documentos</span>
+          </div>
+
+          <div className="w-full bg-white/15 h-1 rounded-full overflow-hidden mt-1.5">
+            <div className="h-full bg-[#FDC62B] rounded-full w-full" />
           </div>
         </div>
       </div>

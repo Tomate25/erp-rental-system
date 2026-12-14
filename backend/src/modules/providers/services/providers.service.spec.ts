@@ -212,6 +212,29 @@ describe('ProvidersService', () => {
       expect(prisma.proveedor.delete).not.toHaveBeenCalled();
     });
 
+    it('desactiva lógicamente si tiene compras o subarriendos asociados aunque no tenga equipos', async () => {
+      prisma.proveedor.findFirst.mockResolvedValue({
+        id: 'prov-2',
+        empresaId,
+        equipos: [],
+        insumos: [],
+        _count: { equipos: 0, insumos: 0, comprasInsumos: 2, subarriendosProveedores: 0 },
+      });
+      prisma.proveedor.update.mockResolvedValue({ id: 'prov-2', activo: false });
+
+      const res: any = await service.remove('prov-2', empresaId, usuarioId);
+
+      expect(res.success).toBe(true);
+      expect(res.softDeleted).toBe(true);
+      expect(prisma.proveedor.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'prov-2' },
+          data: expect.objectContaining({ activo: false }),
+        }),
+      );
+      expect(prisma.proveedor.delete).not.toHaveBeenCalled();
+    });
+
     it('elimina físicamente si no tiene equipos asociados', async () => {
       prisma.proveedor.findFirst.mockResolvedValue({
         id: 'prov-1',

@@ -21,7 +21,7 @@ export class BillingController {
   constructor(private readonly billingService: BillingService) {}
 
   @Get('pending-quotations')
-  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL', 'CONTABILIDAD')
   async getPendingQuotations(@GetUser('empresaId') empresaId: string) {
     const data = await this.billingService.getPendingQuotations(empresaId);
     return {
@@ -31,7 +31,7 @@ export class BillingController {
   }
 
   @Get('pending-cortes')
-  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL', 'CONTABILIDAD')
   async getPendingCortes(@GetUser('empresaId') empresaId: string) {
     const data = await this.billingService.getPendingCortes(empresaId);
     return {
@@ -41,7 +41,7 @@ export class BillingController {
   }
 
   @Get('contract-cortes')
-  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'COMERCIAL', 'CONTABILIDAD')
   async getContractCortes(@GetUser('empresaId') empresaId: string) {
     const data = await this.billingService.getContractCortes(empresaId);
     return { success: true, data };
@@ -101,7 +101,7 @@ export class BillingController {
   }
 
   @Get('damage-returns')
-  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'MANTENIMIENTO', 'OPERACIONES')
+  @Roles('ADMIN', 'GERENTE', 'FACTURACION', 'MANTENIMIENTO', 'OPERACIONES', 'CONTABILIDAD', 'COMERCIAL')
   async getDamageReturns(@GetUser('empresaId') empresaId: string) {
     const data = await this.billingService.getDamageReturns(empresaId);
     return { success: true, data };

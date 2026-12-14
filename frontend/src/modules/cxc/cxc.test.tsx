@@ -3,8 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { CxcKpiCards } from './components/CxcKpiCards';
 import { EstadoCuentaTab } from './components/EstadoCuentaTab';
 import { cxcApi } from './services/cxc.api';
-import { buildTodosEstadosCuentaWorkbook } from './services/export-estado-cuenta.service';
-import type { KpiTramoItem, TodosEstadosCuentaResponse } from './types/cxc.types';
+import {
+  buildAntiguedadCarteraWorkbook,
+  buildTodosEstadosCuentaWorkbook,
+} from './services/export-estado-cuenta.service';
+import { CxcClientPicker } from './components/CxcClientPicker';
+import type { AntiguedadResponse, KpiTramoItem, TodosEstadosCuentaResponse } from './types/cxc.types';
 
 describe('CxC Frontend Module - Unit Tests', () => {
   const mockKpis: KpiTramoItem[] = [
@@ -169,5 +173,93 @@ describe('CxC Frontend Module - Unit Tests', () => {
     expect(sheetNames).toContain('Resumen Estados Cuenta');
     expect(sheetNames).toContain('Detalle Movimientos');
     expect(sheetNames).toContain('Cliente Activo S.A.');
+  });
+
+  it('6. genera libro Excel (.xlsx) de Antigüedad de Cartera con 3 hojas y auto-filtros', async () => {
+    const mockAntiguedad: AntiguedadResponse = {
+      parametrosActivos: {
+        empresaId: 'emp-1',
+        sucursalId: 'TODAS',
+        vendedorId: 'TODOS',
+        tipoCliente: 'TODOS',
+        monedaOriginal: 'TODAS',
+        monedaVisualizacion: 'NIO',
+        fechaCorte: '2026-12-12',
+        criterioFecha: 'VENCIMIENTO',
+        tipoCambioBcn: 36.6243,
+        avisoFaltaTasaBcn: false,
+      },
+      resumenGlobal: {
+        totalCarteraCordobas: 15000,
+        totalCarteraVisualizada: 15000,
+        totalClientes: 1,
+        totalDocumentos: 1,
+      },
+      tramosDefinidos: [
+        { id: 'corriente', nombre: 'Corriente', min: 0, max: 0 },
+        { id: '1_30', nombre: '1-30 días', min: 1, max: 30 },
+      ],
+      kpisPorTramo: mockKpis.slice(0, 2),
+      clientes: [
+        {
+          clienteId: 'cli-1',
+          clienteNombre: 'Constructora BM S.A.',
+          clienteRuc: 'J03100001',
+          totalDocumentos: 1,
+          saldoTotalCordobas: 15000,
+          saldoTotalVisualizado: 15000,
+          tramos: { corriente: 0, '1_30': 15000 },
+          porcentajeTotal: 100,
+          documentos: [
+            {
+              id: 'fac-1',
+              tipoDocumento: 'FACTURA',
+              folio: 'FAC-001',
+              clienteId: 'cli-1',
+              clienteNombre: 'Constructora BM S.A.',
+              clienteRuc: 'J03100001',
+              fechaEmision: '2026-11-10',
+              fechaVence: '2026-11-25',
+              monedaOriginal: 'NIO',
+              montoOriginal: 15000,
+              tipoCambioEmision: 1,
+              saldoPendienteCordobas: 15000,
+              saldoPendienteVisualizado: 15000,
+              diasMora: 17,
+              tramoId: '1_30',
+              tramoNombre: '1-30 días',
+              estado: 'PENDIENTE',
+            },
+          ],
+        },
+      ],
+    };
+
+    const wb = await buildAntiguedadCarteraWorkbook({
+      data: mockAntiguedad,
+      clientes: mockAntiguedad.clientes,
+      documentos: mockAntiguedad.clientes[0].documentos,
+      moneda: 'NIO',
+    });
+
+    const names = wb.worksheets.map((w) => w.name);
+    expect(names).toEqual(['Cartera por Cliente', 'Detalle Documentos', 'Resumen por Tramo']);
+    expect(wb.getWorksheet('Cartera por Cliente')?.autoFilter).toBeDefined();
+    expect(wb.getWorksheet('Detalle Documentos')?.autoFilter).toBeDefined();
+    expect(wb.getWorksheet('Resumen por Tramo')?.autoFilter).toBeDefined();
+  });
+
+  it('7. renderiza CxcClientPicker como botón buscador AJAX interactivo en lugar de select nativo', () => {
+    const html = renderToStaticMarkup(
+      <CxcClientPicker
+        clientes={[{ id: 'cli-1', nombre: 'Constructora Norte', rfc: 'J03100001', saldoPendiente: 5000 }]}
+        value="cli-1"
+        onChange={() => undefined}
+      />,
+    );
+    expect(html).not.toContain('<select');
+    expect(html).toContain('Constructora Norte');
+    expect(html).toContain('J03100001');
+    expect(html).toContain('Cambiar');
   });
 });

@@ -310,6 +310,14 @@ export class InventoryService {
       cantidadDisponible,
     } = createEquipmentDto;
 
+    const totalNuevo = cantidadTotal !== undefined ? cantidadTotal : 1;
+    const dispNueva = cantidadDisponible !== undefined ? cantidadDisponible : totalNuevo;
+    if (totalNuevo < 0 || dispNueva < 0 || dispNueva > totalNuevo) {
+      throw new BadRequestException(
+        'La cantidad disponible no puede ser negativa ni mayor que la cantidad total del equipo.',
+      );
+    }
+
     // 1. Validar sucursal
     const sucursalExists = await this.prisma.sucursal.findFirst({
       where: { id: sucursalId, empresaId },
@@ -769,6 +777,14 @@ export class InventoryService {
       );
     }
 
+    const totalEfectivo = cantidadTotal !== undefined ? cantidadTotal : existente.cantidadTotal;
+    const dispEfectiva = cantidadDisponible !== undefined ? cantidadDisponible : existente.cantidadDisponible;
+    if (totalEfectivo < 0 || dispEfectiva < 0 || dispEfectiva > totalEfectivo) {
+      throw new BadRequestException(
+        'La cantidad disponible no puede ser negativa ni mayor que la cantidad total del equipo.',
+      );
+    }
+
     if (sucursalId) {
       const sucursalExists = await this.prisma.sucursal.findFirst({
         where: { id: sucursalId, empresaId },
@@ -953,9 +969,27 @@ export class InventoryService {
       );
     }
 
-    const contratoDetalleCount = await this.prisma.detalleContrato.count({
-      where: { equipoId: id },
-    });
+    // Cualquier historial (contratos, cotizaciones, despachos, devoluciones, taller, reservas,
+    // horometro, promociones, subarriendos) impide el borrado fisico: se da de BAJA.
+    // Antes solo se miraban contratos y las cotizaciones se borraban en cascada.
+    const modelosConHistorial = [
+      'detalleContrato',
+      'detalleCotizacion',
+      'detalleDespacho',
+      'detalleDevolucion',
+      'mantenimiento',
+      'reserva',
+      'lecturaHorometro',
+      'promocionItem',
+      'subarriendoProveedor',
+    ];
+    const conteos = await Promise.all(
+      modelosConHistorial.map(async (modelo) => {
+        const delegate = (this.prisma as any)[modelo];
+        return delegate?.count ? Number(await delegate.count({ where: { equipoId: id } })) : 0;
+      }),
+    );
+    const contratoDetalleCount = conteos.reduce((a, b) => a + b, 0);
 
     if (contratoDetalleCount > 0) {
       return this.prisma.$transaction(async (tx) => {
@@ -973,13 +1007,13 @@ export class InventoryService {
             codigo: equipo.codigo,
             modelo: equipo.modelo,
             estadoAnterior: equipo.estado,
-            motivo: 'Equipo con historial contractual',
+            motivo: 'Equipo con historial operativo',
           },
         });
         return {
           success: true,
           message:
-            'El equipo tiene historial de contratos. Se ha cambiado su estado a "BAJA" para preservar el historial.',
+            'El equipo tiene historial (contratos, cotizaciones, despachos, taller u otros). Se ha cambiado su estado a "BAJA" para preservar el historial.',
           bajaAutomatica: true,
         };
       });
@@ -1042,7 +1076,7 @@ export class InventoryService {
   ) {
     const parsedName = nombre.trim();
     const exists = await this.prisma.categoria.findFirst({
-      where: { nombre: parsedName },
+      where: { nombre: { equals: parsedName, mode: 'insensitive' } },
     });
     if (exists) return exists;
     return this.prisma.categoria.create({
@@ -1075,12 +1109,15 @@ export class InventoryService {
   }
 
   async removeCategory(id: string) {
-    const count = await this.prisma.equipo.count({
-      where: { categoriaId: id },
-    });
-    if (count > 0) {
+    const [equiposCount, productosCount] = await Promise.all([
+      this.prisma.equipo.count({ where: { categoriaId: id } }),
+      (this.prisma as any).producto?.count
+        ? this.prisma.producto.count({ where: { categoriaId: id } })
+        : 0,
+    ]);
+    if (equiposCount > 0 || productosCount > 0) {
       throw new BadRequestException(
-        'No se puede eliminar la categoría porque tiene equipos asociados en el inventario.',
+        'No se puede eliminar la categoría porque tiene equipos o productos asociados en el inventario.',
       );
     }
     await this.prisma.categoria.delete({ where: { id } });
@@ -1088,12 +1125,15 @@ export class InventoryService {
   }
 
   async removeSubcategory(id: string) {
-    const count = await this.prisma.equipo.count({
-      where: { subcategoriaId: id },
-    });
-    if (count > 0) {
+    const [equiposCount, productosCount] = await Promise.all([
+      this.prisma.equipo.count({ where: { subcategoriaId: id } }),
+      (this.prisma as any).producto?.count
+        ? this.prisma.producto.count({ where: { subcategoriaId: id } })
+        : 0,
+    ]);
+    if (equiposCount > 0 || productosCount > 0) {
       throw new BadRequestException(
-        'No se puede eliminar la subcategoría porque tiene equipos asociados en el inventario.',
+        'No se puede eliminar la subcategoría porque tiene equipos o productos asociados en el inventario.',
       );
     }
     await this.prisma.subcategoria.delete({ where: { id } });
@@ -1103,17 +1143,22 @@ export class InventoryService {
   async createBrand(nombre: string) {
     const parsedName = nombre.trim();
     const exists = await this.prisma.marca.findFirst({
-      where: { nombre: parsedName },
+      where: { nombre: { equals: parsedName, mode: 'insensitive' } },
     });
     if (exists) return exists;
     return this.prisma.marca.create({ data: { nombre: parsedName } });
   }
 
   async removeBrand(id: string) {
-    const count = await this.prisma.equipo.count({ where: { marcaId: id } });
-    if (count > 0) {
+    const [equiposCount, productosCount] = await Promise.all([
+      this.prisma.equipo.count({ where: { marcaId: id } }),
+      (this.prisma as any).producto?.count
+        ? this.prisma.producto.count({ where: { marcaId: id } })
+        : 0,
+    ]);
+    if (equiposCount > 0 || productosCount > 0) {
       throw new BadRequestException(
-        'No se puede eliminar la marca porque tiene equipos asociados en el inventario.',
+        'No se puede eliminar la marca porque tiene equipos o productos asociados en el inventario.',
       );
     }
     await this.prisma.marca.delete({ where: { id } });

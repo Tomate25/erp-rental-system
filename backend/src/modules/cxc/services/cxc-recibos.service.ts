@@ -76,7 +76,9 @@ export class CxcRecibosService {
   async crearReciboCaja(empresaId: string, usuarioId: string, dto: CreateReciboCajaDto) {
     const config = await this.configService.getConfiguracion(empresaId);
     const cliente = await this.prisma.cliente.findUnique({ where: { id: dto.clienteId } });
-    if (!cliente) throw new NotFoundException('Cliente no encontrado');
+    if (!cliente || ((cliente as any).empresaId && (cliente as any).empresaId !== empresaId)) {
+      throw new NotFoundException('Cliente no encontrado');
+    }
 
     // 0. Resolver sucursal de manera robusta (UUID o código)
     let sucursalIdResuelto = dto.sucursalId;
@@ -153,58 +155,126 @@ export class CxcRecibosService {
     }> = [];
 
     if (dto.aplicarAutoFifo || !dto.aplicaciones || dto.aplicaciones.length === 0) {
-      // Obtener facturas pendientes ordenadas por fechaVence asc
-      const facturasPendientes = await this.prisma.factura.findMany({
-        where: {
-          clienteId: dto.clienteId,
-          condicionPago: 'CREDITO',
-          estado: { notIn: ['PAGADA', 'CANCELADA'] },
-          estadoCxc: { in: ['PENDIENTE', 'PARCIAL'] },
-          saldoPendiente: { gt: 0.01 },
-        },
-        orderBy: { fechaVence: 'asc' },
-      });
+      // Obtener documentos pendientes (Facturas, Notas de Débito y Cuotas de Arreglo) en orden FIFO
+      const [facturasPendientes, notasPendientes, cuotasPendientes] = await Promise.all([
+        this.prisma.factura.findMany({
+          where: {
+            empresaId,
+            clienteId: dto.clienteId,
+            condicionPago: 'CREDITO',
+            estado: { notIn: ['PAGADA', 'CANCELADA'] },
+            estadoCxc: { in: ['PENDIENTE', 'PARCIAL'] },
+            saldoPendiente: { gt: 0.01 },
+          },
+          orderBy: { fechaVence: 'asc' },
+        }),
+        (this.prisma as any).notaDebito?.findMany?.({
+          where: {
+            empresaId,
+            clienteId: dto.clienteId,
+            tipoNota: 'DEBITO',
+            condicionPago: 'CREDITO',
+            estado: { in: ['PENDIENTE', 'PARCIAL'] },
+            saldoPendiente: { gt: 0.01 },
+          },
+          orderBy: { fechaVence: 'asc' },
+        }) ?? Promise.resolve([]),
+        (this.prisma as any).arregloPagoCuota?.findMany?.({
+          where: {
+            estado: { in: ['PENDIENTE', 'PARCIAL', 'VENCIDA'] },
+            saldoCuota: { gt: 0.01 },
+            arreglo: {
+              empresaId,
+              clienteId: dto.clienteId,
+              estado: { in: ['FORMALIZADO', 'VIGENTE', 'INCUMPLIDO'] },
+            },
+          },
+          include: { arreglo: { select: { numeroArreglo: true } } },
+          orderBy: { fechaVencimiento: 'asc' },
+        }) ?? Promise.resolve([]),
+      ]);
+
+      const colaFifo: Array<{
+        tipoDocumento: 'FACTURA' | 'NOTA_DEBITO' | 'CUOTA_ARREGLO';
+        id: string;
+        folio: string;
+        saldo: number;
+        fechaOrden: number;
+      }> = [
+        ...facturasPendientes.map((f: any) => ({
+          tipoDocumento: 'FACTURA' as const,
+          id: f.id,
+          folio: f.folio,
+          saldo: Number(f.saldoPendiente),
+          fechaOrden: new Date(f.fechaVence || f.fechaEmision || 0).getTime(),
+        })),
+        ...(notasPendientes || []).map((nd: any) => ({
+          tipoDocumento: 'NOTA_DEBITO' as const,
+          id: nd.id,
+          folio: nd.numeroNota,
+          saldo: Number(nd.saldoPendiente),
+          fechaOrden: new Date(nd.fechaVence || nd.fechaEmision || 0).getTime(),
+        })),
+        ...(cuotasPendientes || []).map((c: any) => ({
+          tipoDocumento: 'CUOTA_ARREGLO' as const,
+          id: c.id,
+          folio: `${c.arreglo?.numeroArreglo || 'ARR'} (Cuota ${c.numeroCuota})`,
+          saldo: Number(c.saldoCuota),
+          fechaOrden: new Date(c.fechaVencimiento || 0).getTime(),
+        })),
+      ].sort((a, b) => a.fechaOrden - b.fechaOrden);
 
       let saldoDisponibleParaAplicar = totalLiquidado;
       let retIrPendiente = montoRetIr;
       let retImiPendiente = montoRetImi;
 
-      for (const f of facturasPendientes) {
-        if (saldoDisponibleParaAplicar <= 0) break;
+      for (const doc of colaFifo) {
+        if (saldoDisponibleParaAplicar <= 0.009) break;
 
-        const saldoFac = Number(f.saldoPendiente);
-        const aPagar = Math.min(saldoFac, saldoDisponibleParaAplicar);
+        const saldoDoc = doc.saldo;
+        const aPagar = Math.round(Math.min(saldoDoc, saldoDisponibleParaAplicar) * 100) / 100;
 
-        // Distribuir retenciones proporcionalmente
-        const retIrFac = Math.min(aPagar * 0.02, retIrPendiente);
-        const retImiFac = Math.min(aPagar * 0.01, retImiPendiente);
-        retIrPendiente -= retIrFac;
-        retImiPendiente -= retImiFac;
+        // Distribuir retenciones proporcionalmente sobre facturas
+        let retIrDoc = 0;
+        let retImiDoc = 0;
+        if (doc.tipoDocumento === 'FACTURA') {
+          retIrDoc = Math.min(aPagar * 0.02, retIrPendiente);
+          retImiDoc = Math.min(aPagar * 0.01, retImiPendiente);
+          retIrPendiente = Math.max(0, retIrPendiente - retIrDoc);
+          retImiPendiente = Math.max(0, retImiPendiente - retImiDoc);
+        }
 
-        const saldoRestante = Math.max(0, saldoFac - aPagar);
+        const saldoRestante = Math.max(0, Math.round((saldoDoc - aPagar) * 100) / 100);
         aplicacionesAProcesar.push({
-          tipoDocumento: 'FACTURA',
-          documentoId: f.id,
-          folio: f.folio,
+          tipoDocumento: doc.tipoDocumento,
+          documentoId: doc.id,
+          folio: doc.folio,
           montoAplicar: aPagar,
-          retencionIr: Math.round(retIrFac * 100) / 100,
-          retencionImi: Math.round(retImiFac * 100) / 100,
-          saldoAnterior: saldoFac,
-          saldoRestante: Math.round(saldoRestante * 100) / 100,
-          cancelaTotal: saldoRestante <= 0,
+          retencionIr: Math.round(retIrDoc * 100) / 100,
+          retencionImi: Math.round(retImiDoc * 100) / 100,
+          saldoAnterior: saldoDoc,
+          saldoRestante,
+          cancelaTotal: saldoRestante <= 0.01,
         });
 
-        saldoDisponibleParaAplicar -= aPagar;
+        saldoDisponibleParaAplicar = Math.round((saldoDisponibleParaAplicar - aPagar) * 100) / 100;
       }
     } else {
       // Aplicación manual/seleccionada por el usuario
       for (const app of dto.aplicaciones) {
         if (app.tipoDocumento === 'FACTURA') {
           const fac = await this.prisma.factura.findUnique({ where: { id: app.documentoId } });
-          if (!fac) throw new NotFoundException(`Factura ${app.documentoId} no encontrada`);
+          if (
+            !fac ||
+            ((fac as any).empresaId && (fac as any).empresaId !== empresaId) ||
+            ((fac as any).clienteId && (fac as any).clienteId !== dto.clienteId)
+          ) {
+            throw new NotFoundException(`Factura ${app.documentoId} no encontrada para este cliente`);
+          }
           const saldoFac = Number(fac.saldoPendiente);
-          const montoApp = Math.min(saldoFac, Number(app.montoAplicar));
-          const saldoRestante = Math.max(0, saldoFac - montoApp);
+          const montoApp = Math.round(Math.min(saldoFac, Number(app.montoAplicar)) * 100) / 100;
+          if (montoApp <= 0) continue;
+          const saldoRestante = Math.max(0, Math.round((saldoFac - montoApp) * 100) / 100);
 
           aplicacionesAProcesar.push({
             tipoDocumento: 'FACTURA',
@@ -214,15 +284,22 @@ export class CxcRecibosService {
             retencionIr: Number(app.retencionIr || 0),
             retencionImi: Number(app.retencionImi || 0),
             saldoAnterior: saldoFac,
-            saldoRestante: Math.round(saldoRestante * 100) / 100,
-            cancelaTotal: saldoRestante <= 0,
+            saldoRestante,
+            cancelaTotal: saldoRestante <= 0.01,
           });
         } else if (app.tipoDocumento === 'NOTA_DEBITO') {
           const nd = await this.prisma.notaDebito.findUnique({ where: { id: app.documentoId } });
-          if (!nd) throw new NotFoundException(`Nota de débito ${app.documentoId} no encontrada`);
+          if (
+            !nd ||
+            ((nd as any).empresaId && (nd as any).empresaId !== empresaId) ||
+            ((nd as any).clienteId && (nd as any).clienteId !== dto.clienteId)
+          ) {
+            throw new NotFoundException(`Nota de débito ${app.documentoId} no encontrada para este cliente`);
+          }
           const saldoNd = Number(nd.saldoPendiente);
-          const montoApp = Math.min(saldoNd, Number(app.montoAplicar));
-          const saldoRestante = Math.max(0, saldoNd - montoApp);
+          const montoApp = Math.round(Math.min(saldoNd, Number(app.montoAplicar)) * 100) / 100;
+          if (montoApp <= 0) continue;
+          const saldoRestante = Math.max(0, Math.round((saldoNd - montoApp) * 100) / 100);
 
           aplicacionesAProcesar.push({
             tipoDocumento: 'NOTA_DEBITO',
@@ -232,18 +309,25 @@ export class CxcRecibosService {
             retencionIr: 0,
             retencionImi: 0,
             saldoAnterior: saldoNd,
-            saldoRestante: Math.round(saldoRestante * 100) / 100,
-            cancelaTotal: saldoRestante <= 0,
+            saldoRestante,
+            cancelaTotal: saldoRestante <= 0.01,
           });
         } else if (app.tipoDocumento === 'CUOTA_ARREGLO') {
           const cuota = await this.prisma.arregloPagoCuota.findUnique({
             where: { id: app.documentoId },
             include: { arreglo: true },
           });
-          if (!cuota) throw new NotFoundException(`Cuota ${app.documentoId} no encontrada`);
+          if (
+            !cuota ||
+            (cuota.arreglo?.empresaId && cuota.arreglo.empresaId !== empresaId) ||
+            (cuota.arreglo?.clienteId && cuota.arreglo.clienteId !== dto.clienteId)
+          ) {
+            throw new NotFoundException(`Cuota ${app.documentoId} no encontrada para este cliente`);
+          }
           const saldoCuota = Number(cuota.saldoCuota);
-          const montoApp = Math.min(saldoCuota, Number(app.montoAplicar));
-          const saldoRestante = Math.max(0, saldoCuota - montoApp);
+          const montoApp = Math.round(Math.min(saldoCuota, Number(app.montoAplicar)) * 100) / 100;
+          if (montoApp <= 0) continue;
+          const saldoRestante = Math.max(0, Math.round((saldoCuota - montoApp) * 100) / 100);
 
           aplicacionesAProcesar.push({
             tipoDocumento: 'CUOTA_ARREGLO',
@@ -253,16 +337,21 @@ export class CxcRecibosService {
             retencionIr: 0,
             retencionImi: 0,
             saldoAnterior: saldoCuota,
-            saldoRestante: Math.round(saldoRestante * 100) / 100,
-            cancelaTotal: saldoRestante <= 0,
+            saldoRestante,
+            cancelaTotal: saldoRestante <= 0.01,
           });
         }
       }
     }
 
-    // 4. Calcular total aplicado y sobrepago (anticipo)
-    const totalAplicado = aplicacionesAProcesar.reduce((s, a) => s + a.montoAplicar, 0);
-    const montoExcedenteAnticipo = Math.max(0, totalLiquidado - totalAplicado);
+    // 4. Calcular total aplicado y sobrepago (anticipo) con validación de cuadre contable
+    const totalAplicado = Math.round(aplicacionesAProcesar.reduce((s, a) => s + a.montoAplicar, 0) * 100) / 100;
+    if (totalAplicado > totalLiquidado + 0.01) {
+      throw new BadRequestException(
+        `El monto aplicado a documentos (C$ ${totalAplicado.toFixed(2)}) excede el importe total liquidado del recibo (C$ ${totalLiquidado.toFixed(2)}).`,
+      );
+    }
+    const montoExcedenteAnticipo = Math.max(0, Math.round((totalLiquidado - totalAplicado) * 100) / 100);
 
     // 5. Redactar concepto automático profesional
     let conceptoRedactado = dto.concepto?.trim() || '';
@@ -386,14 +475,32 @@ export class CxcRecibosService {
             },
           });
 
-          await tx.arregloPagoCuota.update({
+          const cuotaActualizada = await tx.arregloPagoCuota.update({
             where: { id: app.documentoId },
             data: {
               saldoCuota: app.saldoRestante,
-              estado: app.saldoRestante <= 0 ? 'PAGADA' : 'PARCIAL',
-              fechaPagoTotal: app.saldoRestante <= 0 ? new Date() : undefined,
+              estado: app.saldoRestante <= 0.01 ? 'PAGADA' : 'PARCIAL',
+              fechaPagoTotal: app.saldoRestante <= 0.01 ? new Date() : undefined,
             },
           });
+
+          // Sincronizar saldo pendiente y estado del Arreglo de Pago padre
+          if (cuotaActualizada?.arregloId && tx.arregloPagoCuota?.findMany && tx.arregloPago?.update) {
+            const cuotasArr = await tx.arregloPagoCuota.findMany({
+              where: { arregloId: cuotaActualizada.arregloId },
+              select: { saldoCuota: true },
+            });
+            const saldoArr = Math.round(
+              cuotasArr.reduce((sum: number, c: any) => sum + Number(c.saldoCuota || 0), 0) * 100,
+            ) / 100;
+            await tx.arregloPago.update({
+              where: { id: cuotaActualizada.arregloId },
+              data: {
+                saldoPendiente: Math.max(0, saldoArr),
+                estado: saldoArr <= 0.01 ? 'FINALIZADO' : 'VIGENTE',
+              },
+            });
+          }
         }
       }
 
@@ -465,6 +572,18 @@ export class CxcRecibosService {
           debe: montoRetImi,
           haber: 0,
           conceptoLinea: `Ret. IMI 1% const. ${dto.noConstanciaRetencionImi}`,
+          clienteId: dto.clienteId,
+        });
+      }
+
+      // Debe: Otras retenciones a favor (evita descuadre contable cuando otrasRet > 0)
+      if (otrasRet > 0) {
+        lineasAsiento.push({
+          cuentaCodigo: config.cuentaRetencionIrFavor || '110703',
+          cuentaNombre: 'OTRAS RETENCIONES A FAVOR',
+          debe: otrasRet,
+          haber: 0,
+          conceptoLinea: `Otras retenciones Recibo ${numeroRecibo}`,
           clienteId: dto.clienteId,
         });
       }
@@ -551,8 +670,12 @@ export class CxcRecibosService {
       },
     });
 
-    if (!recibo) throw new NotFoundException('Recibo de caja no encontrado');
+    if (!recibo || (recibo.empresaId && recibo.empresaId !== empresaId)) {
+      throw new NotFoundException('Recibo de caja no encontrado');
+    }
     if (recibo.estado === 'ANULADO') throw new BadRequestException('El recibo de caja ya fue anulado previamente.');
+
+    const config = await this.configService.getConfiguracion(empresaId);
 
     // Verificar si el anticipo generado ya fue consumido
     if (recibo.anticiposGenerados && recibo.anticiposGenerados.length > 0) {
@@ -596,15 +719,35 @@ export class CxcRecibosService {
         } else if (app.tipoDocumento === 'CUOTA_ARREGLO' && app.cuotaArregloId) {
           const cuota = await tx.arregloPagoCuota.findUnique({ where: { id: app.cuotaArregloId } });
           if (cuota) {
-            const saldoRestaurado = Number(cuota.saldoCuota) + Number(app.montoCapitalAplicado);
+            const saldoRestaurado = Math.min(
+              Number(cuota.totalCuota),
+              Math.round((Number(cuota.saldoCuota) + Number(app.montoCapitalAplicado)) * 100) / 100,
+            );
             await tx.arregloPagoCuota.update({
               where: { id: app.cuotaArregloId },
               data: {
                 saldoCuota: saldoRestaurado,
-                estado: 'PENDIENTE',
+                estado: saldoRestaurado >= Number(cuota.totalCuota) - 0.01 ? 'PENDIENTE' : 'PARCIAL',
                 fechaPagoTotal: null,
               },
             });
+
+            if (cuota.arregloId && tx.arregloPagoCuota?.findMany && tx.arregloPago?.update) {
+              const cuotasArr = await tx.arregloPagoCuota.findMany({
+                where: { arregloId: cuota.arregloId },
+                select: { saldoCuota: true },
+              });
+              const saldoArr = Math.round(
+                cuotasArr.reduce((sum: number, c: any) => sum + Number(c.saldoCuota || 0), 0) * 100,
+              ) / 100;
+              await tx.arregloPago.update({
+                where: { id: cuota.arregloId },
+                data: {
+                  saldoPendiente: Math.max(0, saldoArr),
+                  estado: 'VIGENTE',
+                },
+              });
+            }
           }
         }
       }
@@ -630,7 +773,7 @@ export class CxcRecibosService {
         },
       });
 
-      // 4. Crear Asiento de Reversión
+      // 4. Crear Asiento de Reversión (respetando exactamente el banco y las cuentas CxC configuradas)
       const numeroAsiento = await this.numberingService.next(tx, {
         empresaId,
         sucursalId: recibo.sucursalId,
@@ -638,12 +781,13 @@ export class CxcRecibosService {
         documentoId: recibo.id,
         usuarioId,
       });
-      const cuentaCajaBanco = recibo.metodoPago === 'EFECTIVO' ? '110101' : '110201';
-      const montoEfectivo = Number(recibo.montoEfectivoBancos);
-      const montoRetIr = Number(recibo.montoRetencionIr);
-      const montoRetImi = Number(recibo.montoRetencionImi);
-      const totalAplicado = Number(recibo.totalAplicadoDocumentos);
-      const montoExcedente = Number(recibo.montoExcedenteAnticipo);
+      const cuentaDestinoReverso = resolverCuentaBancariaOCaja(recibo.banco, recibo.metodoPago);
+      const montoEfectivo = Number(recibo.montoEfectivoBancos || 0);
+      const montoRetIr = Number(recibo.montoRetencionIr || 0);
+      const montoRetImi = Number(recibo.montoRetencionImi || 0);
+      const otrasRet = Number((recibo as any).otrasRetenciones || 0);
+      const totalAplicado = Number(recibo.totalAplicadoDocumentos || 0);
+      const montoExcedente = Number(recibo.montoExcedenteAnticipo || 0);
 
       const lineasReversion: Array<{
         cuentaCodigo: string;
@@ -654,10 +798,10 @@ export class CxcRecibosService {
         clienteId?: string;
       }> = [];
 
-      // Debe: Clientes 110301 (restitución de cuenta por cobrar)
+      // Debe: Clientes (restitución de cuenta por cobrar)
       if (totalAplicado > 0) {
         lineasReversion.push({
-          cuentaCodigo: '110301',
+          cuentaCodigo: config.cuentaMayorClientes || '110301',
           cuentaNombre: 'CUENTAS POR COBRAR CLIENTES',
           debe: totalAplicado,
           haber: 0,
@@ -666,10 +810,10 @@ export class CxcRecibosService {
         });
       }
 
-      // Debe: Anticipos 210409 (reversión de anticipo)
+      // Debe: Anticipos (reversión de anticipo)
       if (montoExcedente > 0) {
         lineasReversion.push({
-          cuentaCodigo: '210409',
+          cuentaCodigo: config.cuentaAnticiposClientes || '210409',
           cuentaNombre: 'OTROS',
           debe: montoExcedente,
           haber: 0,
@@ -678,14 +822,11 @@ export class CxcRecibosService {
         });
       }
 
-      // Haber: Caja/Banco
+      // Haber: Caja/Banco exacto donde ingresó el recibo original
       if (montoEfectivo > 0) {
         lineasReversion.push({
-          cuentaCodigo: cuentaCajaBanco,
-          cuentaNombre:
-            recibo.metodoPago === 'EFECTIVO'
-              ? 'CAJA GENERAL'
-              : 'LA FISE 750-100-489',
+          cuentaCodigo: cuentaDestinoReverso.codigo,
+          cuentaNombre: cuentaDestinoReverso.nombre,
           debe: 0,
           haber: montoEfectivo,
           conceptoLinea: `Reversión cobro Recibo ${recibo.numeroRecibo}`,
@@ -695,7 +836,7 @@ export class CxcRecibosService {
       // Haber: Retención IR
       if (montoRetIr > 0) {
         lineasReversion.push({
-          cuentaCodigo: '110703',
+          cuentaCodigo: config.cuentaRetencionIrFavor || '110703',
           cuentaNombre: 'RETENCIONES A CTA DE IR ANUAL',
           debe: 0,
           haber: montoRetIr,
@@ -707,11 +848,23 @@ export class CxcRecibosService {
       // Haber: Retención IMI
       if (montoRetImi > 0) {
         lineasReversion.push({
-          cuentaCodigo: '110705',
+          cuentaCodigo: config.cuentaRetencionImiFavor || '110705',
           cuentaNombre: 'RETENCIONES ANTICIPOS ALMA',
           debe: 0,
           haber: montoRetImi,
           conceptoLinea: `Reversión Ret. IMI Recibo ${recibo.numeroRecibo}`,
+          clienteId: recibo.clienteId,
+        });
+      }
+
+      // Haber: Otras retenciones
+      if (otrasRet > 0) {
+        lineasReversion.push({
+          cuentaCodigo: config.cuentaRetencionIrFavor || '110703',
+          cuentaNombre: 'OTRAS RETENCIONES A FAVOR',
+          debe: 0,
+          haber: otrasRet,
+          conceptoLinea: `Reversión otras retenciones Recibo ${recibo.numeroRecibo}`,
           clienteId: recibo.clienteId,
         });
       }
@@ -809,7 +962,11 @@ export class CxcRecibosService {
   }
 
   async obtenerReciboPorId(empresaId: string, id: string) {
-    return this.getReciboPorId(id);
+    const recibo = await this.getReciboPorId(id);
+    if (recibo.empresaId && recibo.empresaId !== empresaId) {
+      throw new NotFoundException('Recibo de caja no encontrado');
+    }
+    return recibo;
   }
 
   async crearRecibo(empresaId: string, dto: CreateReciboCajaDto, usuarioId?: string) {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useId } from 'react';
 import type {
   GroupedProduct,
   ProductUnitsResponse,
@@ -7,6 +7,7 @@ import type {
 import { StatusChips } from './StatusChips';
 import { OrigenProveedorNota } from './OrigenEquipoFields';
 import { OccupancyBar } from './OccupancyBar';
+import { formatCurrency } from '../../../shared/utils/formatters';
 import {
   X,
   Plus,
@@ -21,6 +22,7 @@ import {
   Calendar,
   Info,
   Tag,
+  ChevronRight,
 } from 'lucide-react';
 
 export interface ProductBreakdownModalProps {
@@ -35,6 +37,9 @@ export interface ProductBreakdownModalProps {
   onOpenPricingModal?: (product: GroupedProduct) => void;
 }
 
+const inputCls =
+  'w-full text-sm sm:text-xs px-3 py-2 rounded-lg border border-[#DCE2EC] bg-white text-[#1D2B4E] placeholder:text-[#686B76] focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] transition-colors';
+
 export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
   product,
   unitsData,
@@ -46,26 +51,26 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
   onAdjustQuantity,
   onOpenPricingModal,
 }) => {
+  const titleId = useId();
   const [filterQuery, setFilterQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape') {
         onClose();
       }
     };
-    if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = 'hidden';
-    }
+    window.addEventListener('keydown', handleKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevOverflow;
     };
   }, [isOpen, onClose]);
 
-  // Reset filters when product changes
   useEffect(() => {
     setFilterQuery('');
     setStatusFilter('ALL');
@@ -94,68 +99,89 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
   if (!isOpen || !product) return null;
 
   const isSerialized = product.tipoControl === 'SERIALIZADO';
+  const isHourly = product.tarifa === 'HORA';
 
-  const getUnitStatusBadge = (estado: string) => {
+  const priceA = isHourly && product.precioHoraA ? product.precioHoraA : product.precioDiaA || 0;
+  const priceBRaw = isHourly ? product.precioHoraB : product.precioDiaB;
+  const priceCRaw = isHourly ? product.precioHoraC : product.precioDiaC;
+
+  const getUnitStatusMeta = (estado: string) => {
     switch (estado) {
       case 'DISPONIBLE':
-        return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+        return {
+          label: 'Disponible',
+          badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          dot: 'bg-emerald-600',
+        };
       case 'ALQUILADO':
-        return 'bg-blue-50 text-blue-800 border-blue-200';
+        return {
+          label: 'Alquilado',
+          badge: 'bg-[#EEF2F8] text-[#1D2B4E] border-[#DCE2EC]',
+          dot: 'bg-[#1D2B4E]',
+        };
       case 'RESERVADO':
-        return 'bg-amber-50 text-amber-900 border-amber-200';
+        return {
+          label: 'Reservado',
+          badge: 'bg-amber-50 text-amber-700 border-amber-200',
+          dot: 'bg-amber-500',
+        };
       case 'EN_REPARACION':
-        return 'bg-rose-50 text-rose-800 border-rose-200';
+        return {
+          label: 'En reparación',
+          badge: 'bg-red-50 text-red-700 border-red-200',
+          dot: 'bg-red-600',
+        };
       case 'BAJA':
-        return 'bg-slate-100 text-slate-700 border-slate-300';
+        return {
+          label: 'De baja',
+          badge: 'bg-[#F4F6F9] text-[#686B76] border-[#DCE2EC]',
+          dot: 'bg-[#686B76]',
+        };
       default:
-        return 'bg-slate-100 text-slate-700 border-slate-200';
+        return {
+          label: estado,
+          badge: 'bg-[#F4F6F9] text-[#686B76] border-[#DCE2EC]',
+          dot: 'bg-[#686B76]',
+        };
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-[#1D2B4E]/55 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="breakdown-modal-title"
+      aria-labelledby={titleId}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
-        {/* ENCABEZADO */}
-        <div className="p-4 sm:p-6 border-b border-slate-200 bg-slate-50/80 flex items-start justify-between gap-3 shrink-0">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                  isSerialized
-                    ? 'bg-blue-100 text-blue-800 border-blue-200'
-                    : 'bg-amber-100 text-amber-800 border-amber-200'
-                }`}
-              >
-                {isSerialized ? 'Control Serializado (1 u./serie)' : 'Control por Cantidad (Lote masivo)'}
+      <div className="bg-white rounded-t-2xl sm:rounded-xl border border-[#DCE2EC] shadow-xl w-full sm:max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+        {/* ENCABEZADO BM NAVY + BORDE GOLD */}
+        <div className="px-4 sm:px-5 py-3.5 bg-[#1D2B4E] border-b-2 border-[#FDC62B] text-white flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider bg-[#FDC62B] text-[#1D2B4E]">
+                {isSerialized ? 'Serializado (1 u./serie)' : 'Por Cantidad (Lote)'}
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-slate-700">
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white/10 text-white/90 border border-white/15">
                 {product.familia}
               </span>
               {product.marca && product.marca !== 'N/D' && (
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white/10 text-white/85 border border-white/15">
                   {product.marca}
                 </span>
               )}
-              {product.tarifa === 'HORA' ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                  <Clock className="w-3 h-3" /> Tarifa por Hora
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-300">
-                  <Layers className="w-3 h-3 text-slate-400" /> Tarifa por Día
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white/10 text-[#FDC62B] border border-white/15">
+                {isHourly ? <Clock className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
+                <span>{isHourly ? 'Tarifa por Hora' : 'Tarifa por Día'}</span>
+              </span>
             </div>
 
-            <h2 id="breakdown-modal-title" className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+            <h2 id={titleId} className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
               {product.nombre}
             </h2>
-            <p className="text-xs text-slate-500 font-medium">
+            <p className="text-[11px] text-white/75">
               Desglose completo de existencias, asignaciones operativas en obra y trazabilidad de flota.
             </p>
           </div>
@@ -163,42 +189,42 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/80 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 transition-colors shrink-0"
             aria-label="Cerrar desglose"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* CUERPO DEL MODAL (SCROLLABLE) */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1 text-slate-800 text-xs">
-          {/* BARRA DE ESTADÍSTICAS Y RESUMEN KPI */}
-          <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-3">
+        {/* CUERPO SCROLLABLE */}
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-5 flex-1 text-xs text-[#1D2B4E] bg-[#F4F6F9]/40">
+          {/* RESUMEN DE FLOTA Y TARIFAS VIGENTES */}
+          <section className="bg-white rounded-xl border border-[#DCE2EC] p-4 space-y-3.5 shadow-2xs">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="p-3 bg-blue-600 text-white rounded-2xl shadow-xs">
+                <div className="w-10 h-10 bg-[#EEF2F8] border border-[#DCE2EC] text-[#1D2B4E] rounded-xl flex items-center justify-center shrink-0">
                   <Package className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] block">
                     Total en Flota
                   </span>
-                  <div className="text-xl font-black font-mono text-slate-900">
-                    {product.total.toLocaleString('es-NI')} <span className="text-xs font-normal text-slate-500">unidades</span>
+                  <div className="text-lg sm:text-xl font-bold text-[#1D2B4E] tabular-nums tracking-tight">
+                    {product.total.toLocaleString('es-NI')}{' '}
+                    <span className="text-xs font-medium text-[#686B76]">unidades</span>
                   </div>
                 </div>
               </div>
 
-              {/* Botones de acción principales integrados */}
               <div className="flex flex-wrap items-center gap-2">
                 {onOpenPricingModal && (
                   <button
                     type="button"
                     onClick={() => onOpenPricingModal(product)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold rounded-xl shadow-2xs transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F4F6F9] text-[#1D2B4E] border border-[#DCE2EC] text-xs font-semibold rounded-lg transition-colors"
                     title="Configurar y editar tarifas A, B y C"
                   >
-                    <Tag className="w-4 h-4 text-blue-600" />
+                    <Tag className="w-3.5 h-3.5 text-[#1D2B4E]" />
                     <span>Tarifas A/B/C</span>
                   </button>
                 )}
@@ -208,10 +234,10 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onAddSerialUnit(product)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#1D2B4E] hover:bg-[#14203C] text-white text-xs font-semibold rounded-lg transition-colors"
                     >
-                      <Plus className="w-4 h-4" />
-                      <span>Agregar Unidad Serializada</span>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar Unidad</span>
                     </button>
                   )
                 ) : (
@@ -219,9 +245,9 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onAdjustQuantity(product)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#FDC62B] hover:bg-[#EAB308] text-[#1D2B4E] text-xs font-bold rounded-lg transition-colors"
                     >
-                      <Sliders className="w-4 h-4" />
+                      <Sliders className="w-3.5 h-3.5" />
                       <span>Ajustar Stock / Lote</span>
                     </button>
                   )
@@ -229,32 +255,39 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
               </div>
             </div>
 
-            {/* Fila de Tarifas Vigentes A, B y C */}
-            <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3 bg-white/70 p-2.5 rounded-xl border border-slate-200/60">
-              <div className="flex items-center gap-2">
-                <Tag className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="text-[11px] font-black uppercase text-slate-700 tracking-wider">
-                  Tarifas Activas ({product.tarifa === 'HORA' ? 'C$/hr' : 'C$/día'}):
-                </span>
+            {/* Tarifas Vigentes A, B y C */}
+            <div className="pt-3 border-t border-[#E5E8EE] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
+                <Tag className="w-3.5 h-3.5 text-[#1D2B4E] shrink-0" />
+                <span>Tarifas Activas ({isHourly ? 'C$/hr' : 'C$/día'})</span>
               </div>
-              <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
-                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-bold" title="Precio A">
-                  Precio A: C${(product.tarifa === 'HORA' && product.precioHoraA ? product.precioHoraA : (product.precioDiaA || 0)).toLocaleString('es-NI')}
+              <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                <span
+                  className="px-2.5 py-1 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] text-[11px] font-semibold font-mono tabular-nums text-center"
+                  title="Precio A (Regular)"
+                >
+                  A: {formatCurrency(priceA)}
                 </span>
-                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold" title="Precio B">
-                  Precio B: {((product.tarifa === 'HORA' ? product.precioHoraB : product.precioDiaB) !== null && (product.tarifa === 'HORA' ? product.precioHoraB : product.precioDiaB) !== undefined) ? `C$${Number(product.tarifa === 'HORA' ? product.precioHoraB : product.precioDiaB).toLocaleString('es-NI')}` : 'Sin definir'}
+                <span
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold font-mono tabular-nums text-center"
+                  title="Precio B (> 8 días)"
+                >
+                  B: {priceBRaw !== null && priceBRaw !== undefined ? formatCurrency(Number(priceBRaw)) : 'Sin definir'}
                 </span>
-                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold" title="Precio C">
-                  Precio C: {((product.tarifa === 'HORA' ? product.precioHoraC : product.precioDiaC) !== null && (product.tarifa === 'HORA' ? product.precioHoraC : product.precioDiaC) !== undefined) ? `C$${Number(product.tarifa === 'HORA' ? product.precioHoraC : product.precioDiaC).toLocaleString('es-NI')}` : 'Sin definir'}
+                <span
+                  className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold font-mono tabular-nums text-center"
+                  title="Precio C (Especial)"
+                >
+                  C: {priceCRaw !== null && priceCRaw !== undefined ? formatCurrency(Number(priceCRaw)) : 'Sin definir'}
                 </span>
               </div>
             </div>
 
-            {/* Chips por estado y barra de ocupación */}
-            <div className="pt-2 border-t border-slate-200/80 space-y-2">
+            {/* Chips y barra de ocupación */}
+            <div className="pt-3 border-t border-[#E5E8EE] space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <StatusChips counts={product.porEstado} compact={false} />
-                <span className="text-xs font-bold text-slate-600">
+                <span className="text-xs font-semibold text-[#1D2B4E] tabular-nums">
                   {product.porcentajeOcupacion}% ocupación activa
                 </span>
               </div>
@@ -264,46 +297,46 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                 rentedPercentage={product.porcentajeRentado}
               />
             </div>
-          </div>
+          </section>
 
-          {/* DESGLOSE ESPECÍFICO SEGÚN TIPO DE CONTROL */}
+          {/* DESGLOSE POR TIPO DE CONTROL */}
           {isLoadingUnits ? (
-            <div className="py-12 text-center text-slate-400 space-y-2 animate-pulse">
-              <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+            <div className="py-12 text-center text-[#686B76] bg-white rounded-xl border border-[#DCE2EC] space-y-2.5">
+              <div className="w-7 h-7 border-2 border-[#1D2B4E] border-t-transparent rounded-full animate-spin mx-auto" />
               <p className="text-xs font-medium">Cargando inventario detallado de {product.nombre}...</p>
             </div>
           ) : isSerialized ? (
-            /* ============================================================== */
-            /* 1. SECCIÓN: EQUIPOS SERIALIZADOS */
-            /* ============================================================== */
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-black text-slate-900">
-                    Listado de Unidades Físicas ({unitsData?.tipoControl === 'SERIALIZADO' ? unitsData.unidades.length : 0})
+            /* 1. EQUIPOS SERIALIZADOS */
+            <section className="space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#1D2B4E] tabular-nums">
+                    Listado de Unidades Físicas (
+                    {unitsData?.tipoControl === 'SERIALIZADO' ? unitsData.unidades.length : 0})
                   </h3>
-                  <span className="text-[11px] text-slate-500">
-                    Selecciona cualquier unidad para ver su ficha técnica e historial.
-                  </span>
+                  <p className="text-[11px] text-[#686B76]">
+                    Selecciona una unidad para consultar su ficha técnica e historial operativo.
+                  </p>
                 </div>
 
-                {/* Filtros de unidades */}
-                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                  <div className="relative flex-1 sm:w-48">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                {/* Filtros */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative sm:w-52">
+                    <Search className="w-3.5 h-3.5 text-[#686B76] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
-                      placeholder="Buscar código o serie..."
+                      placeholder="Buscar código, serie o cliente..."
                       value={filterQuery}
                       onChange={(e) => setFilterQuery(e.target.value)}
-                      className="w-full text-xs pl-8 pr-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className={`${inputCls} pl-8`}
                     />
                   </div>
 
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
-                    className="text-xs py-1.5 px-2 bg-slate-50 border border-slate-200 rounded-xl font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className={`${inputCls} sm:w-44 font-medium`}
+                    aria-label="Filtrar unidades por estado"
                   >
                     <option value="ALL">Todos los estados</option>
                     <option value="DISPONIBLE">Disponibles</option>
@@ -317,257 +350,298 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
 
               {filteredSerialUnits.length > 0 ? (
                 <>
-                  {/* Vista tabla en pantallas medianas y grandes */}
-                  <div className="hidden sm:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                          <th className="py-2.5 px-3">Código</th>
-                          <th className="py-2.5 px-3">Serie</th>
-                          <th className="py-2.5 px-3">Origen</th>
-                          <th className="py-2.5 px-3">Estado</th>
-                          <th className="py-2.5 px-3">Ubicación / Asignación</th>
-                          <th className="py-2.5 px-3">Contrato #</th>
-                          <th className="py-2.5 px-3">F. Devolución</th>
-                          <th className="py-2.5 px-2 text-center">Ficha</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {filteredSerialUnits.map((u) => (
-                          <tr
-                            key={u.id}
-                            onClick={() => onSelectUnit(u)}
-                            className="hover:bg-blue-50/50 cursor-pointer transition-colors"
-                          >
-                            <td className="py-2.5 px-3 font-mono font-bold text-blue-700">
+                  {/* Tabla escritorio */}
+                  <div className="hidden md:block bg-white rounded-xl border border-[#DCE2EC] overflow-hidden shadow-2xs">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-[#F8FAFC] border-b border-[#E5E8EE] text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
+                            <th scope="col" className="py-2.5 px-3.5">Código</th>
+                            <th scope="col" className="py-2.5 px-3.5">Serie</th>
+                            <th scope="col" className="py-2.5 px-3.5">Origen</th>
+                            <th scope="col" className="py-2.5 px-3.5 text-center">Estado</th>
+                            <th scope="col" className="py-2.5 px-3.5">Ubicación / Asignación</th>
+                            <th scope="col" className="py-2.5 px-3.5">Contrato</th>
+                            <th scope="col" className="py-2.5 px-3.5">Devolución</th>
+                            <th scope="col" className="py-2.5 px-3 text-right">Ficha</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E8EE]">
+                          {filteredSerialUnits.map((u) => {
+                            const statusMeta = getUnitStatusMeta(u.estado);
+                            return (
+                              <tr
+                                key={u.id}
+                                onClick={() => onSelectUnit(u)}
+                                className="hover:bg-[#F8FAFC] cursor-pointer transition-colors"
+                              >
+                                <td className="py-2.5 px-3.5 font-mono font-semibold text-[#1D2B4E] tabular-nums">
+                                  {u.codigo}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#4A5568] tabular-nums">
+                                  {u.serie || 'S/N'}
+                                </td>
+                                <td className="py-2.5 px-3.5">
+                                  {u.origenEquipo === 'PROVEEDOR' ? (
+                                    <OrigenProveedorNota
+                                      origenEquipo={u.origenEquipo}
+                                      proveedorNombre={u.proveedorNombre}
+                                      precioProveedor={u.precioProveedor}
+                                      disponibleParaRenta={u.disponibleParaRenta}
+                                    />
+                                  ) : (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#F4F6F9] text-[#4A5568] border border-[#DCE2EC]">
+                                      Propio (BM)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3.5 text-center">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusMeta.badge}`}
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dot}`} />
+                                    {statusMeta.label}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3.5">
+                                  {u.clienteAsignado ? (
+                                    <span className="inline-flex items-center gap-1.5 text-[#1D2B4E] font-semibold">
+                                      <User className="w-3.5 h-3.5 text-[#686B76] shrink-0" />
+                                      <span className="truncate max-w-[180px]" title={u.clienteAsignado}>
+                                        {u.clienteAsignado}
+                                      </span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                      <span>Bodega Central</span>
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono text-[11px] font-semibold text-[#1D2B4E] tabular-nums">
+                                  {u.contratoNumero ? `#${u.contratoNumero}` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#686B76] tabular-nums">
+                                  {u.fechaDevolucion || '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectUnit(u);
+                                    }}
+                                    className="p-1.5 rounded-lg text-[#686B76] hover:text-[#1D2B4E] hover:bg-[#EEF2F8] transition-colors"
+                                    title="Ver Ficha Técnica"
+                                    aria-label={`Ver ficha técnica de ${u.codigo}`}
+                                  >
+                                    <Info className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Tarjetas móvil */}
+                  <div className="md:hidden space-y-2.5">
+                    {filteredSerialUnits.map((u) => {
+                      const statusMeta = getUnitStatusMeta(u.estado);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => onSelectUnit(u)}
+                          className="w-full text-left bg-white p-3.5 rounded-xl border border-[#DCE2EC] hover:border-[#1D2B4E]/40 active:bg-[#F8FAFC] transition-colors space-y-2.5 shadow-2xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-[#1D2B4E] text-sm tabular-nums">
                               {u.codigo}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono text-slate-700">
-                              {u.serie || 'S/N'}
-                            </td>
-                            <td className="py-2.5 px-3 text-slate-700">
-                              {u.origenEquipo === 'PROVEEDOR' ? (
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusMeta.badge}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dot}`} />
+                              {statusMeta.label}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5 text-[11px]">
+                            <div>
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block">
+                                Serie
+                              </span>
+                              <span className="font-mono font-semibold text-[#1D2B4E] tabular-nums">
+                                {u.serie || 'S/N'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block">
+                                Ubicación
+                              </span>
+                              <span className="font-medium text-[#1D2B4E] truncate block">
+                                {u.clienteAsignado || 'Bodega Central'}
+                              </span>
+                            </div>
+
+                            {u.contratoNumero && (
+                              <div>
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block">
+                                  Contrato
+                                </span>
+                                <span className="font-mono font-semibold text-[#1D2B4E] tabular-nums">
+                                  #{u.contratoNumero}
+                                </span>
+                              </div>
+                            )}
+                            {u.fechaDevolucion && (
+                              <div>
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block">
+                                  Devolución
+                                </span>
+                                <span className="font-mono text-[#4A5568] tabular-nums">
+                                  {u.fechaDevolucion}
+                                </span>
+                              </div>
+                            )}
+
+                            {u.origenEquipo === 'PROVEEDOR' && (
+                              <div className="col-span-2 pt-1 border-t border-[#E5E8EE]">
                                 <OrigenProveedorNota
                                   origenEquipo={u.origenEquipo}
                                   proveedorNombre={u.proveedorNombre}
                                   precioProveedor={u.precioProveedor}
                                   disponibleParaRenta={u.disponibleParaRenta}
                                 />
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                                  Propio (BM)
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getUnitStatusBadge(
-                                  u.estado
-                                )}`}
-                              >
-                                {u.estado}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 font-medium text-slate-800">
-                              {u.clienteAsignado ? (
-                                <span className="flex items-center gap-1 text-slate-900 font-bold">
-                                  <User className="w-3 h-3 text-blue-600" />
-                                  {u.clienteAsignado}
-                                </span>
-                              ) : (
-                                <span className="text-emerald-700 font-medium flex items-center gap-1">
-                                  <ShieldCheck className="w-3 h-3 text-emerald-600" /> Bodega Central
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono text-slate-700">
-                              {u.contratoNumero ? `#${u.contratoNumero}` : '---'}
-                            </td>
-                            <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]">
-                              {u.fechaDevolucion || '---'}
-                            </td>
-                            <td className="py-2.5 px-2 text-center">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectUnit(u);
-                                }}
-                                className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-                                title="Ver Ficha Técnica"
-                              >
-                                <Info className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                              </div>
+                            )}
+                          </div>
 
-                  {/* Vista tarjetas en teléfonos móviles */}
-                  <div className="sm:hidden space-y-2.5">
-                    {filteredSerialUnits.map((u) => (
-                      <div
-                        key={u.id}
-                        onClick={() => onSelectUnit(u)}
-                        className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2 cursor-pointer active:bg-blue-50"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-bold text-blue-700 text-sm">{u.codigo}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getUnitStatusBadge(
-                              u.estado
-                            )}`}
-                          >
-                            {u.estado}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                          <div>
-                            <span className="text-slate-400 block">Serie:</span>
-                            <span className="font-mono font-bold text-slate-800">{u.serie || 'S/N'}</span>
+                          <div className="pt-2 border-t border-[#E5E8EE] flex items-center justify-between text-[11px] font-semibold text-[#1D2B4E]">
+                            <span>Ver ficha técnica</span>
+                            <ChevronRight className="w-3.5 h-3.5 text-[#686B76]" />
                           </div>
-                          <div>
-                            <span className="text-slate-400 block">Ubicación:</span>
-                            <span className="font-medium text-slate-800 truncate block">
-                              {u.clienteAsignado || 'En Bodega'}
-                            </span>
-                          </div>
-                          {u.origenEquipo === 'PROVEEDOR' && (
-                            <div className="col-span-2">
-                              <OrigenProveedorNota
-                                origenEquipo={u.origenEquipo}
-                                proveedorNombre={u.proveedorNombre}
-                                precioProveedor={u.precioProveedor}
-                                disponibleParaRenta={u.disponibleParaRenta}
-                              />
-                            </div>
-                          )}
-                          {u.contratoNumero && (
-                            <div>
-                              <span className="text-slate-400 block">Contrato:</span>
-                              <span className="font-mono font-bold text-blue-700">#{u.contratoNumero}</span>
-                            </div>
-                          )}
-                          {u.fechaDevolucion && (
-                            <div>
-                              <span className="text-slate-400 block">Devolución:</span>
-                              <span className="font-mono text-slate-700">{u.fechaDevolucion}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                        </button>
+                      );
+                    })}
                   </div>
                 </>
               ) : (
-                <div className="p-8 text-center text-slate-400 bg-slate-50 rounded-2xl border border-slate-200">
+                <div className="p-8 text-center text-[#686B76] bg-white rounded-xl border border-[#DCE2EC]">
                   No se encontraron unidades con los filtros seleccionados.
                 </div>
               )}
-            </div>
+            </section>
           ) : (
-            /* ============================================================== */
-            /* 2. SECCIÓN: ARTÍCULOS POR CANTIDAD (LOTES / ENCOFRADOS) */
-            /* ============================================================== */
+            /* 2. ARTÍCULOS POR CANTIDAD (LOTES) */
             <div className="space-y-5">
-              {/* Desglose de Existencias por Estado */}
-              <div className="space-y-2">
-                <h3 className="text-sm font-black text-slate-900">
-                  Desglose de Stock del Lote
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="bg-emerald-50/70 border border-emerald-200 p-3.5 rounded-2xl">
-                    <span className="text-[10px] font-bold text-emerald-800 uppercase block">
-                      En Bodega (Disponibles)
+              {/* KPIs compactos de existencias */}
+              <section className="space-y-2.5">
+                <h3 className="text-sm font-semibold text-[#1D2B4E]">Desglose de Stock del Lote</h3>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-white border border-emerald-200 px-3.5 py-3 rounded-xl">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 block">
+                      En Bodega
                     </span>
-                    <span className="text-xl font-black font-mono text-emerald-800">
+                    <span className="text-lg font-bold font-mono text-emerald-700 tabular-nums block mt-0.5">
                       {(product.porEstado.DISPONIBLE || 0).toLocaleString('es-NI')}
                     </span>
-                    <span className="text-[10px] text-emerald-700 block mt-0.5">Listos para despachar</span>
+                    <span className="text-[11px] text-[#686B76] block">Listos para despachar</span>
                   </div>
 
-                  <div className="bg-blue-50/70 border border-blue-200 p-3.5 rounded-2xl">
-                    <span className="text-[10px] font-bold text-blue-800 uppercase block">
-                      En Obra (Alquilados)
+                  <div className="bg-white border border-[#DCE2EC] px-3.5 py-3 rounded-xl">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#1D2B4E] block">
+                      En Obra
                     </span>
-                    <span className="text-xl font-black font-mono text-blue-800">
+                    <span className="text-lg font-bold font-mono text-[#1D2B4E] tabular-nums block mt-0.5">
                       {(product.porEstado.ALQUILADO || 0).toLocaleString('es-NI')}
                     </span>
-                    <span className="text-[10px] text-blue-700 block mt-0.5">En manos de clientes</span>
+                    <span className="text-[11px] text-[#686B76] block">Alquilados en obra</span>
                   </div>
 
-                  <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-2xl">
-                    <span className="text-[10px] font-bold text-amber-900 uppercase block">
+                  <div className="bg-white border border-amber-200 px-3.5 py-3 rounded-xl">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-700 block">
                       Reservados
                     </span>
-                    <span className="text-xl font-black font-mono text-amber-900">
+                    <span className="text-lg font-bold font-mono text-amber-700 tabular-nums block mt-0.5">
                       {(product.porEstado.RESERVADO || 0).toLocaleString('es-NI')}
                     </span>
-                    <span className="text-[10px] text-amber-800 block mt-0.5">En cotización o contrato</span>
+                    <span className="text-[11px] text-[#686B76] block">Cotización o contrato</span>
                   </div>
 
-                  <div className="bg-rose-50/70 border border-rose-200 p-3.5 rounded-2xl">
-                    <span className="text-[10px] font-bold text-rose-800 uppercase block">
-                      En Mantenimiento
+                  <div className="bg-white border border-red-200 px-3.5 py-3 rounded-xl">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-red-700 block">
+                      Mantenimiento
                     </span>
-                    <span className="text-xl font-black font-mono text-rose-800">
+                    <span className="text-lg font-bold font-mono text-red-700 tabular-nums block mt-0.5">
                       {(product.porEstado.EN_REPARACION || 0).toLocaleString('es-NI')}
                     </span>
-                    <span className="text-[10px] text-rose-700 block mt-0.5">Revisión o limpieza</span>
+                    <span className="text-[11px] text-[#686B76] block">Revisión o limpieza</span>
                   </div>
                 </div>
-              </div>
+              </section>
 
-              {unitsData?.tipoControl === 'POR_CANTIDAD' && unitsData.desglose.lotes && unitsData.desglose.lotes.length > 0 && (
-                <div className="space-y-1.5">
-                  <h3 className="text-sm font-black text-slate-900">Origen del lote</h3>
-                  {unitsData.desglose.lotes.map((lote) => (
-                    <div key={lote.id} className="flex items-start justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2">
-                      <div>
-                        <span className="font-mono font-bold text-slate-800 text-xs">{lote.codigo}</span>
-                        {lote.origenEquipo === 'PROVEEDOR' ? (
-                          <OrigenProveedorNota
-                            origenEquipo={lote.origenEquipo}
-                            proveedorNombre={lote.proveedorNombre}
-                            precioProveedor={lote.precioProveedor}
-                            disponibleParaRenta={lote.disponibleParaRenta}
-                          />
-                        ) : (
-                          <span className="block text-[10px] text-slate-500">Propio (flota BM)</span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectUnit({
-                            id: lote.id,
-                            codigo: lote.codigo,
-                            marca: product.marca,
-                            modelo: product.nombre,
-                            serie: 'S/N',
-                            estado: 'DISPONIBLE',
-                            origenEquipo: lote.origenEquipo,
-                            proveedorNombre: lote.proveedorNombre,
-                            precioProveedor: lote.precioProveedor,
-                            disponibleParaRenta: lote.disponibleParaRenta,
-                          })
-                        }
-                        className="text-[11px] font-bold text-blue-700"
-                      >
-                        Editar origen
-                      </button>
+              {/* Origen del lote */}
+              {unitsData?.tipoControl === 'POR_CANTIDAD' &&
+                unitsData.desglose.lotes &&
+                unitsData.desglose.lotes.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-[#1D2B4E]">Origen del Lote</h3>
+                    <div className="space-y-2">
+                      {unitsData.desglose.lotes.map((lote) => (
+                        <div
+                          key={lote.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-[#DCE2EC] rounded-xl px-3.5 py-2.5"
+                        >
+                          <div>
+                            <span className="font-mono font-semibold text-[#1D2B4E] text-xs tabular-nums">
+                              {lote.codigo}
+                            </span>
+                            {lote.origenEquipo === 'PROVEEDOR' ? (
+                              <OrigenProveedorNota
+                                origenEquipo={lote.origenEquipo}
+                                proveedorNombre={lote.proveedorNombre}
+                                precioProveedor={lote.precioProveedor}
+                                disponibleParaRenta={lote.disponibleParaRenta}
+                              />
+                            ) : (
+                              <span className="block text-[11px] text-[#686B76]">Propio (flota BM)</span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectUnit({
+                                id: lote.id,
+                                codigo: lote.codigo,
+                                marca: product.marca,
+                                modelo: product.nombre,
+                                serie: 'S/N',
+                                estado: 'DISPONIBLE',
+                                origenEquipo: lote.origenEquipo,
+                                proveedorNombre: lote.proveedorNombre,
+                                precioProveedor: lote.precioProveedor,
+                                disponibleParaRenta: lote.disponibleParaRenta,
+                              })
+                            }
+                            className="inline-flex items-center justify-center px-3 py-1.5 text-[11px] font-semibold text-[#1D2B4E] bg-[#EEF2F8] hover:bg-[#DCE2EC]/70 rounded-lg border border-[#DCE2EC] transition-colors self-start sm:self-center"
+                          >
+                            Editar origen
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
+                  </section>
+                )}
 
               {/* Asignaciones activas por cliente */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-blue-600" />
+              <section className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-[#E5E8EE] pb-2">
+                  <h3 className="text-sm font-semibold text-[#1D2B4E] flex items-center gap-2 tabular-nums">
+                    <Building2 className="w-4 h-4 text-[#1D2B4E]" />
                     <span>
                       Asignaciones Activas por Cliente (
                       {unitsData?.tipoControl === 'POR_CANTIDAD'
@@ -576,7 +650,7 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                       )
                     </span>
                   </h3>
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-[11px] text-[#686B76]">
                     Cotizaciones y contratos con este artículo asignado
                   </span>
                 </div>
@@ -584,94 +658,157 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                 {unitsData &&
                 unitsData.tipoControl === 'POR_CANTIDAD' &&
                 unitsData.desglose.porCliente.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {unitsData.desglose.porCliente.map((c, idx) => {
-                      const isReservado =
-                        c.estado === 'RESERVADO' ||
-                        c.contratoNumero?.includes('Cotización') ||
-                        c.contratoNumero?.includes('Reservado') ||
-                        c.contratoNumero?.startsWith('COT-');
-                      return (
-                        <div
-                          key={idx}
-                          className={`p-3.5 rounded-2xl border shadow-2xs space-y-2 ${
-                            isReservado
-                              ? 'bg-amber-50/50 border-amber-200'
-                              : 'bg-white border-slate-200'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="truncate">
-                              <span className="font-bold text-slate-900 text-xs block truncate" title={c.clienteNombre}>
-                                {c.clienteNombre}
-                              </span>
-                              <span className={`text-[11px] font-mono font-bold ${isReservado ? 'text-amber-800' : 'text-blue-700'}`}>
-                                {c.contratoNumero?.startsWith('COT-') ? `Cotización ${c.contratoNumero}` : `Contrato #${c.contratoNumero}`}
+                  <>
+                    {/* Tabla escritorio */}
+                    <div className="hidden md:block bg-white rounded-xl border border-[#DCE2EC] overflow-hidden shadow-2xs">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-[#F8FAFC] border-b border-[#E5E8EE] text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
+                            <th scope="col" className="py-2.5 px-3.5">Cliente</th>
+                            <th scope="col" className="py-2.5 px-3.5">Documento</th>
+                            <th scope="col" className="py-2.5 px-3.5 text-center">Estado</th>
+                            <th scope="col" className="py-2.5 px-3.5">F. Devolución</th>
+                            <th scope="col" className="py-2.5 px-3.5 text-right">Cantidad</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E8EE]">
+                          {unitsData.desglose.porCliente.map((c, idx) => {
+                            const isReservado =
+                              c.estado === 'RESERVADO' ||
+                              c.contratoNumero?.includes('Cotización') ||
+                              c.contratoNumero?.includes('Reservado') ||
+                              c.contratoNumero?.startsWith('COT-');
+                            return (
+                              <tr key={idx} className="hover:bg-[#F8FAFC] transition-colors">
+                                <td className="py-2.5 px-3.5 font-semibold text-[#1D2B4E]">
+                                  {c.clienteNombre}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono text-[11px] font-semibold text-[#4A5568] tabular-nums">
+                                  {c.contratoNumero?.startsWith('COT-')
+                                    ? `Cotización ${c.contratoNumero}`
+                                    : `Contrato #${c.contratoNumero}`}
+                                </td>
+                                <td className="py-2.5 px-3.5 text-center">
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                      isReservado
+                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                        : 'bg-[#EEF2F8] text-[#1D2B4E] border-[#DCE2EC]'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        isReservado ? 'bg-amber-500' : 'bg-[#1D2B4E]'
+                                      }`}
+                                    />
+                                    {isReservado ? 'Reservado' : 'En obra'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono text-[11px] text-[#686B76] tabular-nums">
+                                  {c.fechaDevolucion || 'Indefinido'}
+                                </td>
+                                <td className="py-2.5 px-3.5 text-right font-mono font-bold text-[#1D2B4E] tabular-nums">
+                                  {c.cantidad.toLocaleString('es-NI')} u.
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Tarjetas móvil */}
+                    <div className="md:hidden space-y-2.5">
+                      {unitsData.desglose.porCliente.map((c, idx) => {
+                        const isReservado =
+                          c.estado === 'RESERVADO' ||
+                          c.contratoNumero?.includes('Cotización') ||
+                          c.contratoNumero?.includes('Reservado') ||
+                          c.contratoNumero?.startsWith('COT-');
+                        return (
+                          <div
+                            key={idx}
+                            className={`p-3.5 rounded-xl border space-y-2 ${
+                              isReservado
+                                ? 'bg-amber-50/40 border-amber-200'
+                                : 'bg-white border-[#DCE2EC]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span
+                                  className="font-semibold text-[#1D2B4E] text-xs block truncate"
+                                  title={c.clienteNombre}
+                                >
+                                  {c.clienteNombre}
+                                </span>
+                                <span className="text-[11px] font-mono font-semibold text-[#4A5568] tabular-nums">
+                                  {c.contratoNumero?.startsWith('COT-')
+                                    ? `Cotización ${c.contratoNumero}`
+                                    : `Contrato #${c.contratoNumero}`}
+                                </span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md font-mono font-bold text-xs tabular-nums bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] shrink-0">
+                                {c.cantidad.toLocaleString('es-NI')} u.
                               </span>
                             </div>
-                            <span
-                              className={`px-2 py-0.5 rounded-lg font-mono font-black text-xs shrink-0 ${
-                                isReservado
-                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                  : 'bg-blue-100 text-blue-800 border border-blue-200'
-                              }`}
-                            >
-                              {c.cantidad} u.
-                            </span>
-                          </div>
 
-                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                            <span className="flex items-center gap-1">
-                              <Calendar className="w-3 h-3 text-slate-400" />
-                              Dev: {c.fechaDevolucion || 'Indefinido'}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                isReservado
-                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                  : 'bg-blue-50 text-blue-700 border-blue-200'
-                              }`}
-                            >
-                              {isReservado ? 'RESERVADO' : 'EN OBRA'}
-                            </span>
+                            <div className="pt-2 border-t border-[#E5E8EE] flex items-center justify-between text-[11px] text-[#686B76]">
+                              <span className="inline-flex items-center gap-1 tabular-nums">
+                                <Calendar className="w-3 h-3" />
+                                Dev: {c.fechaDevolucion || 'Indefinido'}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                  isReservado
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : 'bg-[#EEF2F8] text-[#1D2B4E] border-[#DCE2EC]'
+                                }`}
+                              >
+                                {isReservado ? 'Reservado' : 'En obra'}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  </>
                 ) : (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex items-center gap-3 text-emerald-800">
-                    <ShieldCheck className="w-6 h-6 text-emerald-600 shrink-0" />
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-start gap-3 text-emerald-800">
+                    <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                     <div>
-                      <span className="font-bold text-xs block">Todo el stock disponible en bodega</span>
+                      <span className="font-semibold text-xs block">Todo el stock disponible en bodega</span>
                       <span className="text-[11px] text-emerald-700">
-                        Actualmente no hay contratos activos que tengan retenidas unidades de este artículo. Todas las{' '}
-                        <strong>{product.total.toLocaleString('es-NI')}</strong> unidades están listas para entrega inmediata.
+                        Actualmente no hay contratos activos con unidades retenidas. Todas las{' '}
+                        <strong className="tabular-nums">{product.total.toLocaleString('es-NI')}</strong> unidades
+                        están listas para entrega inmediata.
                       </span>
                     </div>
                   </div>
                 )}
-              </div>
+              </section>
             </div>
           )}
         </div>
 
         {/* PIE DEL MODAL */}
-        <div className="p-4 sm:p-5 border-t border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="text-[11px] text-slate-500 font-medium text-center sm:text-left">
-            <span>BM Construcciones · ERP Rental System</span>
-            <span className="mx-2 text-slate-300">|</span>
-            <span>ID: <code className="font-mono text-slate-700">{product.productoId}</code></span>
+        <div className="px-4 sm:px-5 py-3 border-t border-[#E5E8EE] bg-[#F8FAFC] flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+          <div className="text-[11px] text-[#686B76] text-center sm:text-left truncate">
+            <span>BM Construcciones · Inventario</span>
+            <span className="mx-1.5 text-[#DCE2EC]">|</span>
+            <span>
+              ID: <code className="font-mono text-[#1D2B4E]">{product.productoId}</code>
+            </span>
           </div>
 
-          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             {!isSerialized && onAdjustQuantity && (
               <button
                 type="button"
                 onClick={() => onAdjustQuantity(product)}
-                className="w-full sm:w-auto px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#FDC62B] hover:bg-[#EAB308] text-[#1D2B4E] font-bold text-xs rounded-lg transition-colors"
               >
-                <Sliders className="w-4 h-4" />
+                <Sliders className="w-3.5 h-3.5" />
                 <span>Ajustar Cantidad</span>
               </button>
             )}
@@ -680,9 +817,9 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
               <button
                 type="button"
                 onClick={() => onAddSerialUnit(product)}
-                className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#1D2B4E] hover:bg-[#14203C] text-white font-semibold text-xs rounded-lg transition-colors"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
                 <span>Agregar Unidad</span>
               </button>
             )}
@@ -690,7 +827,7 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-full sm:w-auto px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+              className="px-4 py-2 bg-white hover:bg-[#F4F6F9] text-[#1D2B4E] border border-[#DCE2EC] font-semibold text-xs rounded-lg transition-colors"
             >
               Cerrar
             </button>

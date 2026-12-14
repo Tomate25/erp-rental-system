@@ -22,6 +22,19 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 
+const INSUMOS_READ_ROLES = [
+  'ADMIN',
+  'GERENTE',
+  'COMERCIAL',
+  'OPERACIONES',
+  'FACTURACION',
+  'INVENTARIO',
+  'MANTENIMIENTO',
+  'BODEGA',
+  'CONTABILIDAD',
+  'AUDITOR',
+] as const;
+
 @Controller('insumos')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class InsumosController {
@@ -47,15 +60,7 @@ export class InsumosController {
   }
 
   @Get()
-  @Roles(
-    'ADMIN',
-    'GERENTE',
-    'COMERCIAL',
-    'OPERACIONES',
-    'FACTURACION',
-    'INVENTARIO',
-    'MANTENIMIENTO',
-  )
+  @Roles(...INSUMOS_READ_ROLES)
   async findAll(
     @GetUser('empresaId') empresaId: string,
     @Query('categoria') categoria?: string,
@@ -103,15 +108,7 @@ export class InsumosController {
   }
 
   @Get('movimientos')
-  @Roles(
-    'ADMIN',
-    'GERENTE',
-    'COMERCIAL',
-    'OPERACIONES',
-    'FACTURACION',
-    'INVENTARIO',
-    'MANTENIMIENTO',
-  )
+  @Roles(...INSUMOS_READ_ROLES)
   async getMovimientos(
     @GetUser('empresaId') empresaId: string,
     @Query('insumoId') insumoId?: string,
@@ -153,15 +150,7 @@ export class InsumosController {
   }
 
   @Get('categorias')
-  @Roles(
-    'ADMIN',
-    'GERENTE',
-    'COMERCIAL',
-    'OPERACIONES',
-    'FACTURACION',
-    'INVENTARIO',
-    'MANTENIMIENTO',
-  )
+  @Roles(...INSUMOS_READ_ROLES)
   async getCategorias(@GetUser('empresaId') empresaId: string) {
     const data = await this.insumosService.getCategorias(empresaId);
     return {
@@ -171,15 +160,7 @@ export class InsumosController {
   }
 
   @Get(':id')
-  @Roles(
-    'ADMIN',
-    'GERENTE',
-    'COMERCIAL',
-    'OPERACIONES',
-    'FACTURACION',
-    'INVENTARIO',
-    'MANTENIMIENTO',
-  )
+  @Roles(...INSUMOS_READ_ROLES)
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @GetUser('empresaId') empresaId: string,

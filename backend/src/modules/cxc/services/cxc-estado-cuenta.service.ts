@@ -151,11 +151,31 @@ export class CxcEstadoCuentaService {
           estado: 'PAGADA',
         });
       });
+
+      // Si factura de CONTADO tiene retención aplicada, acreditarla para no dejar saldo ficticio
+      const retencionFac = Number(f.retencionIva || 0);
+      if (isContado && retencionFac > 0) {
+        movimientosRaw.push({
+          id: `${f.id}-ret`,
+          fecha: f.fechaEmision,
+          tipoMovimiento: 'RECIBO_CAJA',
+          numeroDocumento: `RET-${f.folio}`,
+          concepto: `Retención fiscal aplicada en Factura de Contado ${f.folio}`,
+          moneda: f.moneda || 'NIO',
+          montoOriginal: retencionFac,
+          tipoCambio: Number(f.tipoCambioEmision) || 1.0,
+          cargo: 0,
+          abono: retencionFac,
+          retenciones: retencionFac,
+          estado: 'PAGADA',
+        });
+      }
     });
 
     notasDebito.forEach((nd) => {
       const totalC$ = Number(nd.total);
       const isCredito = String(nd.tipoNota || '').toUpperCase() === 'CREDITO';
+      const isContadoNd = !isCredito && String(nd.condicionPago || '').toUpperCase() === 'CONTADO';
       movimientosRaw.push({
         id: nd.id,
         fecha: nd.fechaEmision,
@@ -170,6 +190,24 @@ export class CxcEstadoCuentaService {
         retenciones: 0,
         estado: nd.estado,
       });
+
+      // Una Nota de Débito de CONTADO se cobra inmediatamente en caja (no queda pendiente en cartera)
+      if (isContadoNd) {
+        movimientosRaw.push({
+          id: `${nd.id}-contado`,
+          fecha: nd.fechaEmision,
+          tipoMovimiento: 'RECIBO_CAJA',
+          numeroDocumento: `CAJA-${nd.numeroNota}`,
+          concepto: `Cobro de Contado Nota de Débito ${nd.numeroNota}`,
+          moneda: nd.moneda || 'NIO',
+          montoOriginal: Number(nd.montoMonedaOrigen) || totalC$,
+          tipoCambio: Number(nd.tipoCambioEmision) || 1.0,
+          cargo: 0,
+          abono: totalC$,
+          retenciones: 0,
+          estado: 'PAGADA',
+        });
+      }
     });
 
     recibos.forEach((rc) => {
@@ -287,6 +325,7 @@ export class CxcEstadoCuentaService {
     const [facturas, notasDebito, recibos] = await Promise.all([
       this.prisma.factura.findMany({
         where: {
+          empresaId,
           clienteId,
           estado: { not: 'CANCELADA' },
           estadoCxc: { not: 'ANULADA' },
@@ -296,6 +335,7 @@ export class CxcEstadoCuentaService {
       }),
       this.prisma.notaDebito.findMany({
         where: {
+          empresaId,
           clienteId,
           estado: { not: 'ANULADA' },
         },
@@ -303,6 +343,7 @@ export class CxcEstadoCuentaService {
       }),
       this.prisma.reciboCaja.findMany({
         where: {
+          empresaId,
           clienteId,
           estado: 'EMITIDO',
         },
@@ -367,7 +408,7 @@ export class CxcEstadoCuentaService {
       }),
       this.prisma.notaDebito.findMany({
         where: { empresaId, estado: { not: 'ANULADA' } },
-        select: { clienteId: true, total: true, tipoNota: true },
+        select: { clienteId: true, total: true, tipoNota: true, condicionPago: true },
       }),
       this.prisma.reciboCaja.findMany({
         where: { empresaId, estado: 'EMITIDO' },
@@ -396,6 +437,9 @@ export class CxcEstadoCuentaService {
         s.abonos += Number(nd.total || 0);
       } else {
         s.cargos += Number(nd.total || 0);
+        if (String((nd as any).condicionPago || '').toUpperCase() === 'CONTADO') {
+          s.abonos += Number(nd.total || 0);
+        }
       }
     }
     for (const rc of recibos) {

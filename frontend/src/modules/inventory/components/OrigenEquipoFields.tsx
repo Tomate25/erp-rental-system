@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import type { OrigenEquipoFieldErrors, OrigenEquipoFormState } from '../utils/origen-equipo-form';
 import { getProviders } from '../../providers/services/providers.api';
 
@@ -28,17 +28,17 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
   }, []);
 
   return (
-    <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+    <div className="p-3 sm:p-4 bg-[#F8FAFC] rounded-xl border border-[#DCE2EC] space-y-3">
       <div>
-        <span className="text-[11px] font-extrabold uppercase text-slate-700 block">Origen del equipo</span>
-        <p className="text-[10px] text-slate-500 mt-0.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#1D2B4E] block">Origen del equipo</span>
+        <p className="text-[11px] text-[#686B76] mt-0.5">
           Proveedor: préstamo o subalquiler. El precio es lo que el proveedor cobra a BM, en córdobas. No es la tarifa A, B o C al cliente.
         </p>
       </div>
 
       <div className={`grid grid-cols-1 ${esProveedor ? 'sm:grid-cols-2' : ''} gap-3`}>
         <div className={esProveedor ? 'sm:col-span-2' : undefined}>
-          <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Origen</label>
+          <label className="block text-[11px] font-semibold text-[#686B76] uppercase tracking-wider mb-1">Origen</label>
           <select
             value={value.origenEquipo}
             onChange={(e) => {
@@ -50,7 +50,7 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
                 precioProveedor: origenEquipo === 'PROPIO' ? '' : value.precioProveedor,
               });
             }}
-            className="w-full text-xs px-2.5 py-2 rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            className="w-full text-sm sm:text-xs px-2.5 py-2 rounded-xl border border-[#DCE2EC] bg-white focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] focus:outline-none"
           >
             <option value="PROPIO">Propio (flota BM)</option>
             <option value="PROVEEDOR">Proveedor (préstamo / subalquiler)</option>
@@ -60,8 +60,8 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
         {esProveedor && (
           <>
             <div>
-              <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                Proveedor <span className="text-rose-500">*</span>
+              <label className="block text-[11px] font-semibold text-[#686B76] uppercase tracking-wider mb-1">
+                Proveedor <span className="text-red-600">*</span>
               </label>
               <input
                 type="text"
@@ -79,8 +79,8 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
                   });
                 }}
                 placeholder="Nombre del proveedor"
-                className={`w-full text-xs px-3 py-2 rounded-xl border bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none ${
-                  errors?.proveedorNombre ? 'border-rose-400' : 'border-slate-300'
+                className={`w-full text-sm sm:text-xs px-3 py-2 rounded-xl border bg-white focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] focus:outline-none ${
+                  errors?.proveedorNombre ? 'border-red-400' : 'border-[#DCE2EC]'
                 }`}
               />
               <datalist id="proveedores-sugeridos">
@@ -89,13 +89,13 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
                 ))}
               </datalist>
               {errors?.proveedorNombre && (
-                <p className="text-[10px] text-rose-600 mt-1">{errors.proveedorNombre}</p>
+                <p className="text-[10px] text-red-700 mt-1">{errors.proveedorNombre}</p>
               )}
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                Precio del proveedor (C$) <span className="text-rose-500">*</span>
+              <label className="block text-[11px] font-semibold text-[#686B76] uppercase tracking-wider mb-1">
+                Precio del proveedor (C$) <span className="text-red-600">*</span>
               </label>
               <input
                 type="number"
@@ -104,12 +104,12 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
                 value={value.precioProveedor}
                 onChange={(e) => onChange({ ...value, precioProveedor: e.target.value })}
                 placeholder="0.00"
-                className={`w-full font-mono text-xs px-3 py-2 rounded-xl border bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none ${
-                  errors?.precioProveedor ? 'border-rose-400' : 'border-slate-300'
+                className={`w-full font-mono tabular-nums text-sm sm:text-xs px-3 py-2 rounded-xl border bg-white focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] focus:outline-none ${
+                  errors?.precioProveedor ? 'border-red-400' : 'border-[#DCE2EC]'
                 }`}
               />
               {errors?.precioProveedor && (
-                <p className="text-[10px] text-rose-600 mt-1">{errors.precioProveedor}</p>
+                <p className="text-[10px] text-red-700 mt-1">{errors.precioProveedor}</p>
               )}
             </div>
 
@@ -117,16 +117,16 @@ export const OrigenEquipoFields: React.FC<OrigenEquipoFieldsProps> = ({ value, o
         )}
 
         <div className={esProveedor ? 'sm:col-span-2' : undefined}>
-          <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
+          <label className="flex items-center gap-2 text-xs font-semibold text-[#1D2B4E]">
             <input
               type="checkbox"
               checked={value.disponibleParaRenta}
               onChange={(e) => onChange({ ...value, disponibleParaRenta: e.target.checked })}
-              className="rounded text-blue-600 w-3.5 h-3.5"
+              className="rounded border-[#DCE2EC] accent-[#1D2B4E] w-4 h-4"
             />
             Disponible para rentar
           </label>
-          <p className="text-[10px] text-slate-500 mt-1">
+          <p className="text-[11px] text-[#686B76] mt-1">
             Si se desmarca, el equipo queda en inventario pero no entra a cotización ni contrato.
           </p>
         </div>
@@ -161,14 +161,15 @@ export const OrigenProveedorNota: React.FC<OrigenProveedorNotaProps> = ({
 
   return (
     <div className={className ?? 'mt-1 flex flex-col gap-0.5'}>
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-950 border border-amber-300 w-fit shadow-2xs">
-        <span className="w-1.5 h-1.5 rounded-full bg-amber-600 inline-block shrink-0" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 w-fit shadow-2xs">
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block shrink-0" />
         <span>Proveedor · {nombre}</span>
-        <span className="font-mono text-amber-900 font-extrabold">({precio})</span>
+        <span className="font-mono tabular-nums text-amber-700 font-semibold">({precio})</span>
       </span>
-      <span className={`text-[9px] font-bold ${disponibleParaRenta === false ? 'text-rose-700 uppercase' : 'text-slate-600'}`}>
+      <span className={`text-[11px] font-medium ${disponibleParaRenta === false ? 'text-red-700 uppercase' : 'text-[#686B76]'}`}>
         {renta}
       </span>
     </div>
   );
 };
+

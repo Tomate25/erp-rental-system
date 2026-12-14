@@ -231,6 +231,51 @@ describe('CxC Module - Unit Tests', () => {
       expect(result.resumenGlobal.totalCarteraVisualizada).toBe(0);
       expect(result.clientes.length).toBe(0);
     });
+
+    it('debe ignorar reciboAplicaciones de recibos ANULADOS y no duplicar retenciones en el cálculo de saldo', async () => {
+      mockPrisma.factura.findMany.mockResolvedValue([
+        {
+          id: 'fac-rev-1',
+          folio: 'FAC-0010',
+          clienteId: 'cli-1',
+          cliente: { id: 'cli-1', nombre: 'Cliente 1', rfc: 'RUC1' },
+          condicionPago: 'CREDITO',
+          estado: 'PENDIENTE',
+          estadoCxc: 'PARCIAL',
+          total: 10000,
+          saldoPendiente: 6000,
+          pagos: [],
+          reciboAplicaciones: [
+            // Recibo vigente por 4000 (incluye 200 de retención ya dentro de montoCapitalAplicado)
+            {
+              montoCapitalAplicado: 4000,
+              montoRetencionIrAplicado: 200,
+              montoRetencionImiAplicado: 100,
+              reciboCaja: { estado: 'EMITIDO' },
+            },
+            // Recibo anulado por 6000 (debe ser ignorado)
+            {
+              montoCapitalAplicado: 6000,
+              montoRetencionIrAplicado: 0,
+              montoRetencionImiAplicado: 0,
+              reciboCaja: { estado: 'ANULADO' },
+            },
+          ],
+          fechaEmision: new Date('2026-10-01'),
+          fechaVence: new Date('2026-10-15'),
+          moneda: 'NIO',
+          tipoCambioEmision: 1,
+        },
+      ]);
+
+      const result = await service.getAntiguedadCartera('emp-1', {
+        monedaVisualizacion: 'NIO',
+        criterioFecha: 'VENCIMIENTO',
+      });
+
+      expect(result.resumenGlobal.totalDocumentos).toBe(1);
+      expect(result.resumenGlobal.totalCarteraVisualizada).toBe(6000);
+    });
   });
 
   describe('CxcEstadoCuentaService - Movimientos de Facturas y Pagos', () => {

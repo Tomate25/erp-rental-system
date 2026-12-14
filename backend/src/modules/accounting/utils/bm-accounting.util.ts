@@ -176,7 +176,14 @@ export interface RegistrarAsientoParams {
   empresaId: string;
   sucursalId?: string | null;
   fecha?: Date;
-  tipoAsiento: 'INGRESOS' | 'EGRESOS' | 'DIARIO' | 'AJUSTE' | 'APERTURA' | 'CIERRE';
+  tipoAsiento:
+    | 'VENTAS'
+    | 'INGRESOS'
+    | 'EGRESOS'
+    | 'DIARIO'
+    | 'CXC_COBRO'
+    | 'CXC_ARREGLO'
+    | 'CXC_REVERSION';
   origenModulo: 'CXC' | 'FACTURACION' | 'NOMINA' | 'OPERACIONES' | 'MANUAL';
   documentoReferencia: string;
   concepto: string;

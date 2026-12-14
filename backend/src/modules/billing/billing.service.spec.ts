@@ -727,5 +727,106 @@ describe('BillingService', () => {
         }),
       );
     });
+
+    it('rechaza registrar un pago sobre una factura CANCELADA o ANULADA', async () => {
+      prisma.factura.findFirst.mockResolvedValue({
+        id: 'fac-canc-1',
+        folio: 'FAC-CANC-001',
+        estado: 'CANCELADA',
+        estadoCxc: 'ANULADA',
+        total: new Prisma.Decimal('500.00'),
+        pagos: [],
+        reciboAplicaciones: [],
+      });
+
+      await expect(
+        service.registerPayment('fac-canc-1', { monto: 100 }, 'emp-1'),
+      ).rejects.toThrow(/anulada o cancelada/i);
+      expect(prisma.pago.create).not.toHaveBeenCalled();
+    });
+
+    it('reconcilia recibos de caja CxC vigentes y evita doble cobro en registerPayment', async () => {
+      prisma.factura.findFirst.mockResolvedValue({
+        id: 'fac-cxc-1',
+        folio: 'FAC-CXC-001',
+        estado: 'PAGADA_PARCIAL',
+        condicionPago: 'CREDITO',
+        total: new Prisma.Decimal('1000.00'),
+        saldoPendiente: new Prisma.Decimal('400.00'),
+        pagos: [],
+        reciboAplicaciones: [
+          { montoCapitalAplicado: new Prisma.Decimal('600.00'), reciboCaja: { estado: 'APLICADO' } },
+          { montoCapitalAplicado: new Prisma.Decimal('300.00'), reciboCaja: { estado: 'ANULADO' } },
+        ],
+      });
+
+      // Intentar cobrar C$ 500 debe fallar porque ya se aplicaron C$ 600 vía CxC (solo restan C$ 400)
+      await expect(
+        service.registerPayment('fac-cxc-1', { monto: 500 }, 'emp-1'),
+      ).rejects.toThrow(/supera el saldo pendiente.*400/i);
+      expect(prisma.pago.create).not.toHaveBeenCalled();
+    });
+
+    it('getInvoices devuelve saldoPendiente descontando pagos de Caja y recibos CxC vigentes (ignorando anulados)', async () => {
+      prisma.factura.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'fac-cxc-2',
+          folio: 'FAC-CXC-002',
+          estado: 'PAGADA_PARCIAL',
+          condicionPago: 'CREDITO',
+          total: new Prisma.Decimal('1000.00'),
+          saldoPendiente: new Prisma.Decimal('250.00'),
+          pagos: [{ monto: new Prisma.Decimal('250.00') }],
+          reciboAplicaciones: [
+            { montoCapitalAplicado: new Prisma.Decimal('500.00'), reciboCaja: { estado: 'APLICADO' } },
+            { montoCapitalAplicado: new Prisma.Decimal('200.00'), reciboCaja: { estado: 'ANULADO' } },
+          ],
+        },
+        {
+          id: 'fac-canc-2',
+          folio: 'FAC-CANC-002',
+          estado: 'CANCELADA',
+          estadoCxc: 'ANULADA',
+          condicionPago: 'CONTADO',
+          total: new Prisma.Decimal('500.00'),
+          saldoPendiente: new Prisma.Decimal('0.00'),
+          pagos: [],
+          reciboAplicaciones: [],
+        },
+      ]);
+
+      const rows = await service.getInvoices('emp-1');
+      expect(rows[0].totalPagado).toBe(750);
+      expect(rows[0].saldoPendiente).toBe(250);
+      expect(rows[1].totalPagado).toBe(0);
+      expect(rows[1].saldoPendiente).toBe(0);
+    });
+
+    it('markAsPaid rechaza facturas CANCELADA o ya PAGADA', async () => {
+      prisma.factura.findFirst.mockResolvedValueOnce({
+        id: 'fac-canc-3',
+        estado: 'CANCELADA',
+        estadoCxc: 'ANULADA',
+        total: new Prisma.Decimal('500.00'),
+        pagos: [],
+      });
+
+      await expect(service.markAsPaid('fac-canc-3', 'emp-1')).rejects.toThrow(
+        /anulada o cancelada/i,
+      );
+
+      prisma.factura.findFirst.mockResolvedValueOnce({
+        id: 'fac-paid-3',
+        estado: 'PAGADA',
+        estadoCxc: 'PAGADA',
+        total: new Prisma.Decimal('500.00'),
+        pagos: [{ monto: new Prisma.Decimal('500.00') }],
+      });
+
+      await expect(service.markAsPaid('fac-paid-3', 'emp-1')).rejects.toThrow(
+        /ya se encuentra marcada como pagada/i,
+      );
+      expect(prisma.pago.create).not.toHaveBeenCalled();
+    });
   });
 });

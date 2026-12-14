@@ -10,9 +10,10 @@ import { ContractCortesModal } from '../components/ContractCortesModal';
 import { ContractOpenModal } from '../components/ContractOpenModal';
 import { SwapEquipmentModal } from '../../operations/components/SwapEquipmentModal';
 import { isContractContado } from '../utils/contractCondition';
+import { getContractOpsSummary } from '../utils/contractFinalize';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 import { serverErrorMessage } from '../../../shared/utils/errors';
-import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag, ArrowLeftRight, AlertTriangle } from 'lucide-react';
+import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 
 
@@ -52,33 +53,22 @@ export const ContractsPage: React.FC = () => {
   const [selectedContractForCortes, setSelectedContractForCortes] = useState<Contract | null>(null);
   const [selectedContractForOpen, setSelectedContractForOpen] = useState<Contract | null>(null);
   const [selectedContractForSwap, setSelectedContractForSwap] = useState<Contract | null>(null);
+  const [contractToFinalize, setContractToFinalize] = useState<Contract | null>(null);
+  const [isFinalizing, setIsFinalizing] = useState(false);
+  const [finalizeModalError, setFinalizeModalError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
-  const getContractOpsSummary = (c: any) => {
-    const despachos = c?.despachos || [];
-    const devoluciones = c?.devoluciones || [];
-    const totalDespachado = despachos.reduce(
-      (sum: number, d: any) => sum + (d.items || []).reduce((s: number, it: any) => s + (Number(it.cantidad) || 0), 0),
-      0,
-    );
-    const totalRetornado = devoluciones.reduce(
-      (sum: number, r: any) =>
-        sum + (r.items || []).reduce((s: number, it: any) => s + (Number(it.cantidadRetornada) || 0) + (Number(it.cantidadPerdida) || 0), 0),
-      0,
-    );
-    const enObra = Math.max(0, totalDespachado - totalRetornado);
-    const todosDevueltos = totalDespachado > 0 && enObra === 0;
-    const cortesPendientes = (c?.cortesFacturacion || []).filter((ct: any) => ct.estado === 'PENDIENTE').length;
-    const liquidacion = c?.liquidacionRetorno || null;
-    const liquidacionPendienteCaja = Boolean(
-      liquidacion &&
-        (liquidacion.estado === 'PENDIENTE_APROBACION' ||
-          (liquidacion.estado === 'APROBADA' && Number(liquidacion.creditoCliente || 0) > 0 && !liquidacion.destinoCredito)),
-    );
-    const sustituciones = despachos.filter((d: any) => d.actaEntregaData?.tipoActa === 'SUSTITUCION');
-    const listoParaCerrar = c?.estado === 'ACTIVO' && todosDevueltos && cortesPendientes === 0 && !liquidacionPendienteCaja;
-    return { totalDespachado, totalRetornado, enObra, todosDevueltos, cortesPendientes, liquidacion, liquidacionPendienteCaja, sustituciones, listoParaCerrar };
-  };
+  useEffect(() => {
+    if (!contractToFinalize || isFinalizing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContractToFinalize(null);
+        setFinalizeModalError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [contractToFinalize, isFinalizing]);
 
   const loadContracts = async () => {
     setIsLoading(true);
@@ -126,20 +116,36 @@ export const ContractsPage: React.FC = () => {
     setFilteredContracts(list);
   }, [searchQuery, selectedAdvisor, activeTab, contracts]);
 
-  const handleFinalizeContract = async (contractId: string, codigo: string) => {
-    if (!window.confirm(`¿Está seguro de finalizar el contrato ${codigo}? Esta acción cerrará definitivamente el arrendamiento.`)) {
-      return;
-    }
+  const openFinalizeModal = (contract: Contract) => {
+    setActionNotice(null);
+    setFinalizeModalError(null);
+    setContractToFinalize(contract);
+  };
+
+  const navigateToBillingEarlyReturns = () => {
+    setContractToFinalize(null);
+    setFinalizeModalError(null);
+    window.history.pushState({}, '', '/?modulo=billing&tab=EARLY_RETURNS');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  const handleConfirmFinalizeContract = async () => {
+    if (!contractToFinalize) return;
+    const { id: contractId, codigo } = contractToFinalize;
+    setIsFinalizing(true);
+    setFinalizeModalError(null);
     setActionNotice(null);
     try {
       await finalizeContract(contractId);
+      setContractToFinalize(null);
       setActionNotice({ type: 'success', text: `Contrato ${codigo} finalizado correctamente.` });
       await loadContracts();
     } catch (err: unknown) {
-      setActionNotice({
-        type: 'error',
-        text: serverErrorMessage(err, `No se pudo finalizar el contrato ${codigo}.`),
-      });
+      const msg = serverErrorMessage(err, `No se pudo finalizar el contrato ${codigo}.`);
+      setFinalizeModalError(msg);
+      setActionNotice({ type: 'error', text: msg });
+    } finally {
+      setIsFinalizing(false);
     }
   };
 
@@ -473,7 +479,8 @@ export const ContractsPage: React.FC = () => {
                     </button>
                     {c.estado === 'ACTIVO' && (
                       <button
-                        onClick={() => handleFinalizeContract(c.id, c.codigo)}
+                        type="button"
+                        onClick={() => openFinalizeModal(c)}
                         className={`text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border transition-all cursor-pointer ${
                           ops.listoParaCerrar
                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
@@ -482,7 +489,7 @@ export const ContractsPage: React.FC = () => {
                         title={
                           ops.listoParaCerrar
                             ? 'Todos los equipos regresaron y no hay pendientes: cerrar contrato'
-                            : 'Finalizar contrato manualmente (valida retornos, cortes y liquidaciones)'
+                            : ops.blockers[0]?.title || 'Finalizar contrato manualmente (valida retornos, cortes y liquidaciones)'
                         }
                       >
                         <Flag className={`w-3.5 h-3.5 ${ops.listoParaCerrar ? 'text-white' : 'text-slate-500'}`} /> Finalizar
@@ -678,6 +685,181 @@ export const ContractsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal de Finalización / Bloqueos Pendientes */}
+      {contractToFinalize && (() => {
+        const finalizeOps = getContractOpsSummary(contractToFinalize);
+        const hasBlockers = finalizeOps.blockers.length > 0;
+        const hasEarlyReturnBlocker = finalizeOps.liquidacionPendienteCaja;
+        const hasCortesBlocker = finalizeOps.cortesPendientes > 0;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-[#0F182E]/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn font-sans"
+            onClick={() => {
+              if (!isFinalizing) {
+                setContractToFinalize(null);
+                setFinalizeModalError(null);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="modal-finalize-contract-title"
+              className="bg-white rounded-t-2xl sm:rounded-2xl border border-[#DCE2EC] shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 bg-[#1D2B4E] text-white flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`p-2 rounded-xl shrink-0 ${hasBlockers ? 'bg-[#FDC62B]/20 text-[#FDC62B]' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                    {hasBlockers ? <AlertTriangle className="w-5 h-5" /> : <Flag className="w-5 h-5" />}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="modal-finalize-contract-title" className="text-sm sm:text-base font-bold tracking-tight truncate">
+                      {hasBlockers
+                        ? `No se puede finalizar ${contractToFinalize.codigo}`
+                        : `Finalizar contrato ${contractToFinalize.codigo}`}
+                    </h3>
+                    <p className="text-[11px] text-white/75 truncate">
+                      {contractToFinalize.cliente?.nombre || 'Cliente'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isFinalizing}
+                  onClick={() => {
+                    setContractToFinalize(null);
+                    setFinalizeModalError(null);
+                  }}
+                  className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs overflow-y-auto">
+                {finalizeModalError && (
+                  <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-red-800 flex items-start gap-2.5 leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <span className="font-medium">{finalizeModalError}</span>
+                  </div>
+                )}
+
+                {hasBlockers ? (
+                  <>
+                    <p className="text-[#4A5568] leading-relaxed">
+                      Para cerrar definitivamente este contrato, primero debes resolver {finalizeOps.blockers.length === 1 ? 'el siguiente pendiente' : 'los siguientes pendientes'}:
+                    </p>
+                    <div className="space-y-2.5">
+                      {finalizeOps.blockers.map((blocker) => (
+                        <div
+                          key={blocker.code}
+                          className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5"
+                        >
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                          <div className="space-y-0.5">
+                            <p className="font-bold text-[#1D2B4E]">{blocker.title}</p>
+                            <p className="text-[11px] text-amber-900/90 leading-relaxed">{blocker.detail}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[#4A5568] leading-relaxed">
+                      ¿Confirmas que deseas cerrar definitivamente el arrendamiento{' '}
+                      <strong className="font-semibold text-[#1D2B4E]">{contractToFinalize.codigo}</strong>? Esta acción pasará el contrato a estado <strong className="font-semibold text-[#1D2B4E]">FINALIZADO</strong>.
+                    </p>
+                    <div className="rounded-xl border border-[#DCE2EC] bg-[#F8FAFC] p-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#686B76]">Equipos devueltos</span>
+                        <span className="font-semibold text-emerald-700 tabular-nums">
+                          {finalizeOps.totalRetornado} / {finalizeOps.totalDespachado}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#686B76]">Cortes pendientes</span>
+                        <span className="font-semibold text-emerald-700">0</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#686B76]">Retorno anticipado pendiente</span>
+                        <span className="font-semibold text-emerald-700">Ninguno</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-[#F8FAFC] border-t border-[#E5E8EE] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 shrink-0">
+                {hasBlockers ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContractToFinalize(null);
+                        setFinalizeModalError(null);
+                      }}
+                      className="btn-precision-outline text-xs py-2 px-4 cursor-pointer w-full sm:w-auto"
+                    >
+                      Entendido
+                    </button>
+                    {hasCortesBlocker && !hasEarlyReturnBlocker && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = contractToFinalize;
+                          setContractToFinalize(null);
+                          setFinalizeModalError(null);
+                          setSelectedContractForCortes(target);
+                        }}
+                        className="btn-precision-primary text-xs py-2 px-4 cursor-pointer w-full sm:w-auto inline-flex items-center justify-center gap-1.5"
+                      >
+                        Ver Cortes <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {hasEarlyReturnBlocker && (
+                      <button
+                        type="button"
+                        onClick={navigateToBillingEarlyReturns}
+                        className="btn-precision-primary text-xs py-2 px-4 cursor-pointer w-full sm:w-auto inline-flex items-center justify-center gap-1.5"
+                      >
+                        Ir a Retornos Anticipados <ArrowRight className="w-3.5 h-3.5 text-[#FDC62B]" />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isFinalizing}
+                      onClick={() => {
+                        setContractToFinalize(null);
+                        setFinalizeModalError(null);
+                      }}
+                      className="btn-precision-outline text-xs py-2 px-4 cursor-pointer w-full sm:w-auto"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isFinalizing}
+                      onClick={handleConfirmFinalizeContract}
+                      className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold rounded-xl text-xs py-2 px-4 cursor-pointer w-full sm:w-auto inline-flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      {isFinalizing ? 'Finalizando...' : 'Confirmar Finalización'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal de Sustitución de Maquinaria desde Contratos */}
       {selectedContractForSwap && (

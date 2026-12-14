@@ -1302,7 +1302,12 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
                     statusBadgeText = 'Pendiente en Facturación';
                   }
 
-                  const displayMonto = billingInfo?.monto ?? corte.monto;
+                  const activeFactura = (corte.facturas || []).find((f: any) => f.estado !== 'CANCELADA') ?? corte.facturas?.[0];
+                  const displayMonto = isBilled
+                    ? activeFactura?.total !== undefined && activeFactura?.total !== null
+                      ? Number(activeFactura.total)
+                      : Number(corte.monto)
+                    : (billingInfo?.monto ?? corte.monto);
 
                   return (
                     <div

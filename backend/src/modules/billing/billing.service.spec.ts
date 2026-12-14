@@ -143,6 +143,73 @@ describe('BillingService', () => {
     });
   });
 
+  it('en getContractCortes conserva el monto facturado real para cortes FACTURADO aunque el despacho sea un día después', async () => {
+    const contrato = {
+      id: 'ctr-10',
+      codigo: 'CTR-2026-0010',
+      condiciones: 'Condición de pago: CONTADO.',
+      fechaInicio: new Date('2026-12-11T12:00:00Z'),
+      fechaFin: new Date('2026-12-16T12:00:00Z'),
+      cotizacion: {
+        total: 362.25,
+        condiciones: 'Condición de pago: CONTADO.',
+        items: [
+          { precioUnitario: 15, cantidad: 3, dias: 3, tipoCobro: 'POR_DIA' },
+          { precioUnitario: 10, cantidad: 6, dias: 3, tipoCobro: 'POR_DIA' },
+        ],
+      },
+      cliente: { id: 'cli-1', nombre: 'Cliente 10', condicionPago: 'CONTADO', diasCreditoPactados: 0 },
+      items: [
+        { equipoId: 'eq-1', cantidad: 3, precioRenta: 15, dias: 5, tipoTarifa: 'DIA' },
+        { equipoId: 'eq-2', cantidad: 6, precioRenta: 10, dias: 5, tipoTarifa: 'DIA' },
+      ],
+      despachos: [
+        {
+          fechaDespacho: new Date('2026-12-12T14:41:00Z'),
+          fechaEntregaObra: new Date('2026-12-12T14:43:00Z'),
+          estadoEntrega: 'ENTREGADO_EN_OBRA',
+          items: [
+            { equipoId: 'eq-1', cantidad: 3 },
+            { equipoId: 'eq-2', cantidad: 6 },
+          ],
+        },
+      ],
+      devoluciones: [],
+    };
+
+    prisma.corteFacturacion.findMany.mockResolvedValue([
+      {
+        id: 'cut-1',
+        contratoId: 'ctr-10',
+        numeroCorte: 1,
+        estado: 'FACTURADO',
+        fechaInicio: new Date('2026-12-11T12:00:00Z'),
+        fechaFin: new Date('2026-12-14T12:00:00Z'),
+        monto: 362.25,
+        facturas: [{ id: 'fac-1', folio: '10051', estado: 'PAGADA', total: 362.25 }],
+        contrato,
+      },
+      {
+        id: 'cut-2',
+        contratoId: 'ctr-10',
+        numeroCorte: 2,
+        estado: 'PENDIENTE',
+        fechaInicio: new Date('2026-12-14T12:00:00Z'),
+        fechaFin: new Date('2026-12-16T12:00:00Z'),
+        monto: 241.5,
+        facturas: [],
+        contrato,
+      },
+    ]);
+
+    const result = await service.getContractCortes('emp-1');
+
+    // Corte #1 ya facturado mantiene exactamente C$ 362.25 (Factura 10051) y NO baja a C$ 241.50
+    expect(result[0].monto).toBe(362.25);
+    // Corte #2 pendiente (ampliación 14→16 dic) mantiene sus 2 días = C$ 241.50
+    expect(result[1].monto).toBe(241.5);
+  });
+
   it('impide facturar el segundo corte si el primero sigue pendiente', async () => {
     const corte = {
       id: 'cut-2', contratoId: 'ctr-1', numeroCorte: 2, estado: 'PENDIENTE',

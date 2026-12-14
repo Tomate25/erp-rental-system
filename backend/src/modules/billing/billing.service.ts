@@ -146,7 +146,7 @@ export class BillingService {
         contrato: { sucursal: { empresaId } },
       },
       include: {
-        facturas: { select: { id: true, folio: true, estado: true } },
+        facturas: { select: { id: true, folio: true, estado: true, total: true } },
         contrato: { include: {
           cliente: true,
           cotizacion: { include: { items: { include: { equipo: true } } } },
@@ -166,7 +166,17 @@ export class BillingService {
       previousPeriodEnd.set(corte.contratoId, corte.fechaFin);
       const usage = rentalCutUsage(corte.contrato, corte.fechaInicio, corte.fechaFin);
       const actualMonto = usage?.total ?? null;
-      const finalMonto = (actualMonto !== null && actualMonto > 0) ? actualMonto : Number(corte.monto);
+      const activeFactura =
+        corte.facturas.find((f) => f.estado !== EstadoFactura.CANCELADA) ??
+        corte.facturas[0] ??
+        null;
+      const finalMonto = billed
+        ? activeFactura?.total !== undefined && activeFactura?.total !== null
+          ? Number(activeFactura.total)
+          : Number(corte.monto)
+        : actualMonto !== null && actualMonto > 0
+          ? actualMonto
+          : Number(corte.monto);
       const available = !billed && corte.estado === EstadoCorteFacturacion.PENDIENTE && priorComplete;
       const reason = billed ? 'Facturado'
         : !priorComplete ? 'Primero facture el corte anterior'

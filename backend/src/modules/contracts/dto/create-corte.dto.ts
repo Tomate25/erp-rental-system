@@ -9,6 +9,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -114,4 +115,34 @@ export class UpdateCorteDto {
   @IsOptional()
   @Max(LIMITS.MONEY_MAX)
   monto?: number;
+}
+
+export class ExtendContractDto {
+  @IsDateString({ strict: true }, { message: 'La nueva fecha de finalización debe ser una fecha válida' })
+  @IsNotEmpty({ message: 'La nueva fecha de finalización es requerida' })
+  nuevaFechaFin: string;
+
+  @IsInt({ message: 'La frecuencia de días entre cortes debe ser un número entero' })
+  @Min(1, { message: 'La frecuencia de días entre cortes debe ser al menos 1 día' })
+  @Max(LIMITS.PERIOD_DAYS_MAX)
+  @IsOptional()
+  periodoDias?: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  @IsOptional()
+  cantidadCortes?: number;
+
+  @IsString()
+  @MaxLength(500, { message: 'El motivo no puede superar 500 caracteres' })
+  @IsOptional()
+  motivo?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => HorasPorDiaItemDto)
+  @IsOptional()
+  @ArrayMaxSize(LIMITS.ITEMS_MAX)
+  horasPorDiaPorItem?: HorasPorDiaItemDto[];
 }

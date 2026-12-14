@@ -546,6 +546,11 @@ const OperationOrderCard: React.FC<OperationOrderCardProps> = ({
             {isDespacho ? (task.esParcial ? 'Flete parcial en curso' : 'Salida pendiente') : (task.esParcial ? 'Retorno parcial en curso' : 'Retorno de obra')}
           </StatusBadge>
           <span className="text-xs font-mono font-semibold text-precision-secondary">{task.codigoContrato}</span>
+          {!isDespacho && Array.isArray(task.rawContract?.ampliaciones) && task.rawContract.ampliaciones.length > 0 && (
+            <StatusBadge tone="primary">
+              Ampliado +{task.rawContract.ampliaciones.reduce((s: number, a: any) => s + (Number(a.diasAdicionales) || 0), 0)}d
+            </StatusBadge>
+          )}
         </div>
         <span className={`inline-flex items-center gap-1 text-xs font-semibold ${task.isOverdue ? 'text-red-700' : 'text-precision-secondary'}`}>
           <Calendar aria-hidden="true" className="h-4 w-4" />{task.fechaStr}{task.horaStr && <span>· {task.horaStr}</span>}

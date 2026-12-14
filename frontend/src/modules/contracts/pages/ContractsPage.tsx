@@ -11,9 +11,10 @@ import { ContractOpenModal } from '../components/ContractOpenModal';
 import { SwapEquipmentModal } from '../../operations/components/SwapEquipmentModal';
 import { isContractContado } from '../utils/contractCondition';
 import { getContractOpsSummary } from '../utils/contractFinalize';
+import { totalExtendedDays } from '../utils/contractExtension';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 import { serverErrorMessage } from '../../../shared/utils/errors';
-import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight } from 'lucide-react';
+import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight, CalendarPlus } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 
 
@@ -50,7 +51,7 @@ export const ContractsPage: React.FC = () => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedContractForDetail, setSelectedContractForDetail] = useState<Contract | null>(null);
   const [contractToPrint, setContractToPrint] = useState<Contract | null>(null);
-  const [selectedContractForCortes, setSelectedContractForCortes] = useState<Contract | null>(null);
+  const [selectedContractForCortes, setSelectedContractForCortes] = useState<{ contract: Contract; mode: 'cortes' | 'extend' } | null>(null);
   const [selectedContractForOpen, setSelectedContractForOpen] = useState<Contract | null>(null);
   const [selectedContractForSwap, setSelectedContractForSwap] = useState<Contract | null>(null);
   const [contractToFinalize, setContractToFinalize] = useState<Contract | null>(null);
@@ -389,9 +390,14 @@ export const ContractsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Indicadores operativos de cierre manual y sustituciones */}
-                {(ops.todosDevueltos || ops.sustituciones.length > 0) && (
+                {/* Indicadores operativos de cierre manual, ampliaciones y sustituciones */}
+                {(ops.todosDevueltos || ops.sustituciones.length > 0 || (c.ampliaciones && c.ampliaciones.length > 0)) && (
                   <div className="flex flex-wrap gap-1.5">
+                    {c.ampliaciones && c.ampliaciones.length > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#1D2B4E] border border-[#1A73E8]/30">
+                        <CalendarPlus className="w-3 h-3 text-[#1A73E8]" /> Ampliado +{totalExtendedDays(c)}d
+                      </span>
+                    )}
                     {c.estado === 'ACTIVO' && ops.listoParaCerrar && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
                         <CheckCircle className="w-3 h-3" /> Equipos devueltos · Listo para cierre manual
@@ -440,8 +446,8 @@ export const ContractsPage: React.FC = () => {
                     <span className="font-bold text-[#37474F]">{formatDate(c.fechaInicio)}</span>
                   </div>
                   <div>
-                    <span className="text-[#747780] font-extrabold text-[9px] uppercase block">Fin estimado</span>
-                    <span className="font-bold text-[#37474F]">{formatDate(c.fechaFin)}</span>
+                    <span className="text-[#747780] font-extrabold text-[9px] uppercase block">Fin pactado</span>
+                    <span className="font-bold text-[#37474F]">{formatDate(c.fechaFinPactada || c.fechaFin)}</span>
                   </div>
                 </div>
 
@@ -472,11 +478,21 @@ export const ContractsPage: React.FC = () => {
 
                   <div className="flex gap-2">
                     <button
-                      onClick={() => setSelectedContractForCortes(c)}
+                      onClick={() => setSelectedContractForCortes({ contract: c, mode: 'cortes' })}
                       className="btn-precision-primary bg-[#1A73E8] hover:bg-[#1557B0] text-xs py-2 flex-1 flex items-center justify-center gap-1.5 shadow-xs font-bold"
                     >
                       Cortes
                     </button>
+                    {c.estado === 'ACTIVO' && !ops.todosDevueltos && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedContractForCortes({ contract: c, mode: 'extend' })}
+                        className="text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#D99B00] bg-[#FFFDF5] text-[#1D2B4E] hover:bg-[#FFF5D6] transition-all cursor-pointer shadow-xs"
+                        title="Ampliar plazo del contrato, agregar nuevos cortes y actualizar Operaciones"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5 text-[#D99B00]" /> Ampliar
+                      </button>
+                    )}
                     {c.estado === 'ACTIVO' && (
                       <button
                         type="button"
@@ -520,10 +536,11 @@ export const ContractsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal de Cortes de Facturación */}
+      {/* Modal de Cortes de Facturación / Ampliación */}
       {selectedContractForCortes && (
         <ContractCortesModal
-          contract={selectedContractForCortes}
+          contract={selectedContractForCortes.contract}
+          initialMode={selectedContractForCortes.mode}
           onClose={() => {
             setSelectedContractForCortes(null);
             loadContracts();
@@ -574,7 +591,7 @@ export const ContractsPage: React.FC = () => {
                 <div>
                   <span className="text-[10px] font-extrabold text-[#747780] uppercase block">Período de Contrato</span>
                   <span className="font-extrabold text-[#1B1D22]">
-                    {formatDate(selectedContractForDetail.fechaInicio)} - {formatDate(selectedContractForDetail.fechaFin)}
+                    {formatDate(selectedContractForDetail.fechaInicio)} - {formatDate(selectedContractForDetail.fechaFinPactada || selectedContractForDetail.fechaFin)}
                   </span>
                 </div>
                 <div>
@@ -604,6 +621,33 @@ export const ContractsPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {/* Historial de Ampliaciones / Prórrogas */}
+              {(selectedContractForDetail.ampliaciones || []).length > 0 && (
+                <div>
+                  <h4 className="font-black text-[#1D2B4E] uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                    <CalendarPlus className="w-3.5 h-3.5 text-[#1A73E8]" />
+                    Historial de Ampliaciones de Plazo ({selectedContractForDetail.ampliaciones?.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {(selectedContractForDetail.ampliaciones || []).map((amp) => (
+                      <div key={amp.id} className="p-3 rounded-xl bg-blue-50/60 border border-blue-200 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#1D2B4E]">
+                            {amp.fechaFinAnterior ? formatDate(amp.fechaFinAnterior) : '—'} → {amp.fechaFinNueva ? formatDate(amp.fechaFinNueva) : '—'} (+{amp.diasAdicionales} día{amp.diasAdicionales === 1 ? '' : 's'})
+                          </span>
+                          <span className="font-mono font-bold text-emerald-700">
+                            +{formatCurrency(amp.montoAdicional)}
+                          </span>
+                        </div>
+                        {amp.motivo && (
+                          <p className="text-[11px] text-[#37474F]">{amp.motivo}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Historial de Sustituciones de Equipo (si hubo cambios por avería) */}
               {(() => {
@@ -814,7 +858,7 @@ export const ContractsPage: React.FC = () => {
                           const target = contractToFinalize;
                           setContractToFinalize(null);
                           setFinalizeModalError(null);
-                          setSelectedContractForCortes(target);
+                          setSelectedContractForCortes({ contract: target, mode: 'cortes' });
                         }}
                         className="btn-precision-primary text-xs py-2 px-4 cursor-pointer w-full sm:w-auto inline-flex items-center justify-center gap-1.5"
                       >

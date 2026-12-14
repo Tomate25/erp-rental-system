@@ -817,6 +817,8 @@ export class AccountingService {
       include: {
         cliente: true,
         pagos: true,
+        contrato: { select: { codigo: true } },
+        corte: { select: { numeroCorte: true, fechaInicio: true, fechaFin: true } },
       },
       orderBy: { fechaEmision: 'desc' },
       take: limit,
@@ -930,6 +932,12 @@ export class AccountingService {
       const totalDebe = lineas.reduce((s, l) => s + l.debe, 0);
       const totalHaber = lineas.reduce((s, l) => s + l.haber, 0);
 
+      const contratoRef = (f as any).contrato?.codigo
+        ? ` (${(f as any).contrato.codigo}${(f as any).corte?.numeroCorte || f.corteNumero ? ` · Corte #${(f as any).corte?.numeroCorte || f.corteNumero}` : ''})`
+        : f.corteNumero
+          ? ` (Corte #${f.corteNumero})`
+          : '';
+
       polizas.push({
         id: f.id,
         numeroPoliza: isMantenimiento
@@ -939,7 +947,7 @@ export class AccountingService {
         tipoPoliza: isMantenimiento ? 'DIARIO' : 'VENTAS',
         concepto: isMantenimiento
           ? `Cobro Mantenimiento / Reparación según Factura ${f.folio} - ${f.cliente?.nombre || 'Cliente'}`
-          : `Venta ${f.condicionPago} según Factura ${f.folio} - ${f.cliente?.nombre || 'Cliente'}`,
+          : `Venta ${f.condicionPago} según Factura ${f.folio}${contratoRef} - ${f.cliente?.nombre || 'Cliente'}`,
         referenciaDoc: f.folio,
         totalDebe: Math.round(totalDebe * 100) / 100,
         totalHaber: Math.round(totalHaber * 100) / 100,

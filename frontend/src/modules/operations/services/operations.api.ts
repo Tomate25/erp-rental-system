@@ -53,6 +53,34 @@ export interface CorteFacturacion {
   facturas?: any[];
 }
 
+export interface ContractExtensionRecord {
+  id: string;
+  fechaRegistro: string;
+  fechaFinAnterior: string | null;
+  fechaFinNueva: string | null;
+  diasAdicionales: number;
+  montoAdicional: number;
+  tarifaDiaria?: number | null;
+  motivo?: string | null;
+  cortesCreados?: Array<{
+    id: string;
+    numeroCorte: number;
+    fechaInicio: string;
+    fechaFin: string;
+    monto: number;
+  }>;
+  reservasActualizadas?: number;
+  solicitudesRetornoActualizadas?: number;
+}
+
+export interface ExtendContractPayload {
+  nuevaFechaFin: string;
+  periodoDias?: number;
+  cantidadCortes?: number;
+  motivo?: string;
+  horasPorDiaPorItem?: HorasPorDiaItem[];
+}
+
 export interface Contract {
   id: string;
   codigo: string;
@@ -105,6 +133,7 @@ export interface Contract {
   cortesFacturacion?: CorteFacturacion[];
   despachos?: any[];
   devoluciones?: any[];
+  ampliaciones?: ContractExtensionRecord[];
   createdAt: string;
 }
 
@@ -312,6 +341,14 @@ export const openContract = async (
 export const finalizeContract = async (contratoId: string): Promise<Contract> => {
   const response = await api.post(`/contracts/${contratoId}/finalizar`);
   return extractObject<Contract>(response.data);
+};
+
+export const extendContract = async (
+  contratoId: string,
+  payload: ExtendContractPayload,
+): Promise<Contract & { ampliacionResumen?: any }> => {
+  const response = await api.post(`/contracts/${contratoId}/ampliar`, payload);
+  return extractObject<Contract & { ampliacionResumen?: any }>(response.data);
 };
 
 export const getCortes = async (contratoId: string): Promise<CorteFacturacion[]> => {

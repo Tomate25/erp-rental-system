@@ -40,8 +40,7 @@ import {
   Edit2,
   Trash2,
   Save,
-  Truck,
-  BookOpen,
+  ArrowRight,
 } from 'lucide-react';
 
 interface ContractCortesModalProps {
@@ -634,247 +633,261 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
           {showExtendPanel && canExtendContract && (
             <form
               onSubmit={handleConfirmExtendContract}
-              className="bg-linear-to-br from-[#FFFDF5] to-[#F8FAFC] border-2 border-[#D99B00]/50 rounded-3xl p-5 space-y-4 shadow-sm animate-fadeIn"
+              className="bg-white border border-[#DCE2EC] rounded-2xl shadow-md overflow-hidden animate-fadeIn"
             >
-              <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-3 gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-[#1D2B4E] text-[#FDC62B] rounded-xl">
-                    <CalendarPlus className="w-4 h-4" />
+              {/* Cabecera BM */}
+              <div className="bg-[#1D2B4E] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-[#FDC62B]/15 border border-[#FDC62B]/30 text-[#FDC62B]">
+                    <CalendarPlus className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="text-xs font-black text-[#1D2B4E] uppercase tracking-wider">
-                      Ampliar Plazo del Contrato {currentContract.codigo}
+                    <h4 className="text-sm font-bold tracking-tight">
+                      Ampliar plazo · {currentContract.codigo}
                     </h4>
-                    <p className="text-[11px] text-[#5F6672]">
-                      Extiende la fecha pactada de devolución, preserva los cortes anteriores y agrega los nuevos cortes de facturación.
+                    <p className="text-[11px] text-white/75">
+                      Vencimiento actual: <span className="font-semibold text-white">{formatDate(currentEndDateObj)}</span>
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-[#1D2B4E] text-[#FDC62B] uppercase shrink-0">
-                  Prórroga
-                </span>
+
+                {extensionPreview && (
+                  <div className="flex items-center gap-2 bg-white/10 border border-white/15 rounded-xl px-3 py-1.5 text-xs">
+                    <span className="text-white/80 font-medium">{formatDate(currentEndDateObj)}</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#FDC62B]" />
+                    <span className="font-bold text-white">{formatDate(extensionPreview.nuevaFechaFin)}</span>
+                    <span className="ml-1 px-2 py-0.5 rounded-full bg-[#FDC62B] text-[#1D2B4E] text-[10px] font-black tabular-nums">
+                      +{extensionPreview.diasAdicionales}d
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Nueva fecha de finalización */}
-                <div className="bg-white border border-[#E5E8EE] rounded-2xl p-3.5 space-y-2">
-                  <label
-                    htmlFor="extend-nueva-fecha-fin"
-                    className="text-xs font-black text-[#1B1D22] uppercase tracking-wider block"
-                  >
-                    Nueva fecha de finalización
-                  </label>
-                  <p className="text-[11px] text-[#747780]">
-                    Vencimiento actual: <strong className="text-[#1D2B4E]">{formatDate(currentEndDateObj)}</strong>
-                  </p>
-                  <input
-                    id="extend-nueva-fecha-fin"
-                    type="date"
-                    min={minExtendEndIso}
-                    value={extendNuevaFechaFin}
-                    onChange={(e) => setExtendNuevaFechaFin(e.target.value)}
-                    required
-                    className="precision-input w-full text-sm font-bold font-mono"
-                  />
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {[
-                      { dias: 3, label: '+3d' },
-                      { dias: 7, label: '+7d' },
-                      { dias: 15, label: '+15d' },
-                      { dias: 30, label: '+30d' },
-                    ].map((preset) => {
-                      const presetIso = addDaysToIsoDate(currentEndIso, preset.dias);
-                      return (
-                        <button
-                          key={preset.dias}
-                          type="button"
-                          onClick={() => setExtendNuevaFechaFin(presetIso)}
-                          className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black border transition-all cursor-pointer ${
-                            extendNuevaFechaFin === presetIso
-                              ? 'bg-[#1D2B4E] text-[#FDC62B] border-[#1D2B4E]'
-                              : 'bg-white text-[#37474F] border-[#E5E8EE] hover:bg-gray-100'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Frecuencia de nuevos cortes */}
-                <div className="bg-white border border-[#E5E8EE] rounded-2xl p-3.5 space-y-2">
-                  <label className="text-xs font-black text-[#1B1D22] uppercase tracking-wider block">
-                    Cortes de facturación adicionales
-                  </label>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setExtendModoCorte('UNICO')}
-                      className={`flex-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
-                        extendModoCorte === 'UNICO'
-                          ? 'bg-[#1D2B4E] text-white border-[#1D2B4E]'
-                          : 'bg-white text-[#37474F] border-[#E5E8EE] hover:bg-gray-50'
-                      }`}
+              {/* Cuerpo del formulario */}
+              <div className="p-5 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Nueva fecha de finalización */}
+                  <div className="bg-[#F8FAFC] border border-[#E5E8EE] rounded-2xl p-4 space-y-2.5">
+                    <label
+                      htmlFor="extend-nueva-fecha-fin"
+                      className="text-[11px] font-bold text-[#1D2B4E] uppercase tracking-wider block"
                     >
-                      1 corte único
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExtendModoCorte('PERIODICO')}
-                      className={`flex-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
-                        extendModoCorte === 'PERIODICO'
-                          ? 'bg-[#1D2B4E] text-white border-[#1D2B4E]'
-                          : 'bg-white text-[#37474F] border-[#E5E8EE] hover:bg-gray-50'
-                      }`}
-                    >
-                      Cada N días
-                    </button>
-                  </div>
-
-                  {extendModoCorte === 'PERIODICO' ? (
-                    <div className="space-y-1.5 pt-1">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={extendPeriodoDiasInput}
-                          onChange={(e) => setExtendPeriodoDiasInput(e.target.value.replace(/\D/g, ''))}
-                          onBlur={() => {
-                            if (!extendPeriodoDiasInput || parseInt(extendPeriodoDiasInput, 10) < 1) {
-                              setExtendPeriodoDiasInput('15');
-                            }
-                          }}
-                          className="precision-input w-20 text-center text-sm font-black font-mono"
-                        />
-                        <span className="text-xs font-bold text-[#37474F]">días por corte</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[7, 15, 20, 30].map((d) => (
+                      Nueva fecha de finalización
+                    </label>
+                    <input
+                      id="extend-nueva-fecha-fin"
+                      type="date"
+                      min={minExtendEndIso}
+                      value={extendNuevaFechaFin}
+                      onChange={(e) => setExtendNuevaFechaFin(e.target.value)}
+                      required
+                      className="precision-input w-full bg-white text-sm font-bold font-mono text-[#1D2B4E]"
+                    />
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {[
+                        { dias: 3, label: '+3 días' },
+                        { dias: 7, label: '+7 días' },
+                        { dias: 15, label: '+15 días' },
+                        { dias: 30, label: '+30 días' },
+                      ].map((preset) => {
+                        const presetIso = addDaysToIsoDate(currentEndIso, preset.dias);
+                        const active = extendNuevaFechaFin === presetIso;
+                        return (
                           <button
-                            key={d}
+                            key={preset.dias}
                             type="button"
-                            onClick={() => setExtendPeriodoDiasInput(String(d))}
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border cursor-pointer ${
-                              Number(extendPeriodoDiasInput) === d
-                                ? 'bg-[#1A73E8] text-white border-[#1A73E8]'
-                                : 'bg-white text-[#37474F] border-[#E5E8EE] hover:bg-gray-100'
+                            onClick={() => setExtendNuevaFechaFin(presetIso)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                              active
+                                ? 'bg-[#1D2B4E] text-[#FDC62B] border-[#1D2B4E] shadow-xs'
+                                : 'bg-white text-[#37474F] border-[#DCE2EC] hover:border-[#1D2B4E]/40 hover:bg-slate-50'
                             }`}
                           >
-                            {d}d
+                            {preset.label}
                           </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-[#5F6672] pt-1">
-                      Se creará un único corte pendiente cubriendo todo el período ampliado.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Motivo opcional */}
-              <div>
-                <label className="text-[11px] font-bold text-[#37474F] block mb-1">
-                  Motivo / Observación de la ampliación (opcional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={500}
-                  value={extendMotivo}
-                  onChange={(e) => setExtendMotivo(e.target.value)}
-                  placeholder="Ej. Cliente solicitó continuar trabajos en obra 15 días más"
-                  className="precision-input w-full text-xs"
-                />
-              </div>
-
-              {/* Vista previa en vivo */}
-              {extensionPreview ? (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="bg-white rounded-xl border border-[#DCE2EC] p-3">
-                      <span className="text-[10px] font-bold uppercase text-[#747780] block">Tiempo adicional</span>
-                      <span className="text-base font-black text-[#1D2B4E]">
-                        +{extensionPreview.diasAdicionales} día{extensionPreview.diasAdicionales === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                    <div className="bg-white rounded-xl border border-[#DCE2EC] p-3">
-                      <span className="text-[10px] font-bold uppercase text-[#747780] block">Monto adicional (IVA incl.)</span>
-                      <span className="text-base font-black font-mono text-emerald-700">
-                        {formatCurrency(extensionPreview.montoAdicional)}
-                      </span>
-                    </div>
-                    <div className="bg-white rounded-xl border border-[#DCE2EC] p-3">
-                      <span className="text-[10px] font-bold uppercase text-[#747780] block">Nuevos cortes</span>
-                      <span className="text-base font-black text-[#1A73E8]">
-                        {extensionPreview.cortes.length} corte{extensionPreview.cortes.length === 1 ? '' : 's'} pendiente{extensionPreview.cortes.length === 1 ? '' : 's'}
-                      </span>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {extensionPreview.cortes.length > 0 && (
-                    <div className="border border-[#E5E8EE] rounded-xl overflow-hidden divide-y divide-[#E5E8EE] max-h-36 overflow-y-auto bg-white">
-                      {extensionPreview.cortes.map((c) => (
-                        <div key={c.numero} className="px-3 py-2 flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-black text-[10px] bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded">
-                              Nuevo Corte #{c.numero}
-                            </span>
-                            <span className="text-[#37474F] text-[11px] font-bold">
-                              {formatDate(c.inicio)} → {formatDate(c.fin)} ({c.dias}d)
-                            </span>
-                          </div>
-                          <span className="font-mono font-black text-[#1B1D22]">
-                            {formatCurrency(c.monto)}
-                          </span>
+                  {/* Frecuencia de nuevos cortes */}
+                  <div className="bg-[#F8FAFC] border border-[#E5E8EE] rounded-2xl p-4 space-y-2.5">
+                    <label className="text-[11px] font-bold text-[#1D2B4E] uppercase tracking-wider block">
+                      Modalidad de cortes adicionales
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border border-[#DCE2EC]">
+                      <button
+                        type="button"
+                        onClick={() => setExtendModoCorte('UNICO')}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          extendModoCorte === 'UNICO'
+                            ? 'bg-[#1D2B4E] text-white shadow-xs'
+                            : 'text-[#5F6672] hover:text-[#1D2B4E] hover:bg-slate-50'
+                        }`}
+                      >
+                        1 corte único
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExtendModoCorte('PERIODICO')}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          extendModoCorte === 'PERIODICO'
+                            ? 'bg-[#1D2B4E] text-white shadow-xs'
+                            : 'text-[#5F6672] hover:text-[#1D2B4E] hover:bg-slate-50'
+                        }`}
+                      >
+                        Cada N días
+                      </button>
+                    </div>
+
+                    {extendModoCorte === 'PERIODICO' ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={extendPeriodoDiasInput}
+                            onChange={(e) => setExtendPeriodoDiasInput(e.target.value.replace(/\D/g, ''))}
+                            onBlur={() => {
+                              if (!extendPeriodoDiasInput || parseInt(extendPeriodoDiasInput, 10) < 1) {
+                                setExtendPeriodoDiasInput('15');
+                              }
+                            }}
+                            className="precision-input bg-white w-16 text-center text-sm font-bold font-mono text-[#1D2B4E]"
+                          />
+                          <span className="text-xs font-medium text-[#5F6672]">días</span>
                         </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Impacto en Operaciones y Contabilidad */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                    <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200/80 text-[#1D2B4E] flex items-start gap-2">
-                      <Truck className="w-4 h-4 text-[#1A73E8] shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block">Operaciones y Disponibilidad:</strong>
-                        Actualiza la fecha pactada de retorno al <strong>{formatDate(extensionPreview.nuevaFechaFin)}</strong>, extiende las reservas de equipos y reprograma retornos pendientes para no marcar retraso ni mora.
+                        <div className="flex flex-wrap gap-1.5">
+                          {[7, 15, 20, 30].map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setExtendPeriodoDiasInput(String(d))}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                Number(extendPeriodoDiasInput) === d
+                                  ? 'bg-[#1A73E8] text-white border-[#1A73E8]'
+                                  : 'bg-white text-[#37474F] border-[#DCE2EC] hover:bg-slate-50'
+                              }`}
+                            >
+                              {d}d
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-[#1D2B4E] flex items-start gap-2">
-                      <BookOpen className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block">Facturación y Contabilidad:</strong>
-                        Los cortes anteriores quedan intactos. Al facturar cada nuevo corte en Caja, Contabilidad registra automáticamente <strong>410101 Ingresos por Alquiler</strong>, <strong>210201 IVA 15%</strong> y <strong>CxC/Caja</strong>.
-                      </div>
-                    </div>
+                    ) : (
+                      <p className="text-xs text-[#5F6672] pt-1">
+                        Un solo corte pendiente por todo el período extendido.
+                      </p>
+                    )}
                   </div>
                 </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
-                  La nueva fecha debe ser posterior al vencimiento actual ({formatDate(currentEndDateObj)}).
-                </div>
-              )}
 
-              <div className="flex items-center justify-between pt-1">
+                {/* Motivo opcional */}
+                <div>
+                  <label className="text-[11px] font-bold text-[#37474F] uppercase tracking-wider block mb-1.5">
+                    Motivo u observación <span className="font-normal normal-case text-[#747780]">(opcional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={extendMotivo}
+                    onChange={(e) => setExtendMotivo(e.target.value)}
+                    placeholder="Ej. Extensión de trabajos en obra solicitada por el cliente"
+                    className="precision-input w-full text-xs bg-white"
+                  />
+                </div>
+
+                {/* Vista previa en vivo */}
+                {extensionPreview ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="bg-[#F8FAFC] rounded-xl border border-[#DCE2EC] border-l-4 border-l-[#1D2B4E] px-3.5 py-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#686B76] block">
+                          Tiempo adicional
+                        </span>
+                        <span className="text-lg font-black text-[#1D2B4E] tabular-nums">
+                          +{extensionPreview.diasAdicionales} día{extensionPreview.diasAdicionales === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      <div className="bg-[#F8FAFC] rounded-xl border border-[#DCE2EC] border-l-4 border-l-emerald-600 px-3.5 py-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#686B76] block">
+                          Monto adicional (IVA incl.)
+                        </span>
+                        <span className="text-lg font-black font-mono text-emerald-700 tabular-nums">
+                          {formatCurrency(extensionPreview.montoAdicional)}
+                        </span>
+                        {extensionPreview.tarifaDiaria !== null && (
+                          <span className="text-[10px] text-[#686B76] font-mono block">
+                            {formatCurrency(extensionPreview.tarifaDiaria)} / día
+                          </span>
+                        )}
+                      </div>
+                      <div className="bg-[#F8FAFC] rounded-xl border border-[#DCE2EC] border-l-4 border-l-[#D99B00] px-3.5 py-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#686B76] block">
+                          Cortes a generar
+                        </span>
+                        <span className="text-lg font-black text-[#1D2B4E] tabular-nums">
+                          {extensionPreview.cortes.length} pendiente{extensionPreview.cortes.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {extensionPreview.cortes.length > 0 && (
+                      <div className="border border-[#DCE2EC] rounded-xl overflow-hidden bg-white">
+                        <div className="px-3.5 py-2 bg-[#F8FAFC] border-b border-[#E5E8EE] flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#686B76]">
+                          <span>Detalle de nuevos cortes</span>
+                          <span>Importe proyectado</span>
+                        </div>
+                        <div className="divide-y divide-[#EEF1F6] max-h-40 overflow-y-auto">
+                          {extensionPreview.cortes.map((c) => (
+                            <div key={c.numero} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50/70">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-bold text-[10px] bg-[#1D2B4E]/10 text-[#1D2B4E] px-2 py-0.5 rounded-md">
+                                  Corte #{c.numero}
+                                </span>
+                                <span className="text-[#37474F] font-semibold">
+                                  {formatDate(c.inicio)} → {formatDate(c.fin)}
+                                </span>
+                                <span className="text-[11px] text-[#747780] font-medium">
+                                  ({c.dias} día{c.dias === 1 ? '' : 's'})
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-[#1D2B4E] tabular-nums">
+                                {formatCurrency(c.monto)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-700" />
+                    <span>La nueva fecha debe ser posterior al vencimiento actual ({formatDate(currentEndDateObj)}).</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Pie de acciones */}
+              <div className="px-5 py-3.5 bg-[#F8FAFC] border-t border-[#E5E8EE] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => setShowExtendPanel(false)}
-                  className="btn-precision-outline text-xs py-1.5 px-3"
+                  className="btn-precision-outline text-xs py-2 px-4 cursor-pointer w-full sm:w-auto"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isExtending || !extensionPreview}
-                  className="bg-[#1D2B4E] hover:bg-[#14203C] disabled:opacity-50 text-white rounded-xl text-xs py-2 px-4 flex items-center gap-2 font-bold shadow-xs cursor-pointer transition-all"
+                  className="bg-[#1D2B4E] hover:bg-[#14203C] disabled:opacity-50 text-white rounded-xl text-xs py-2.5 px-5 flex items-center justify-center gap-2 font-bold shadow-xs cursor-pointer transition-all w-full sm:w-auto"
                 >
                   <CalendarPlus className="w-4 h-4 text-[#FDC62B]" />
                   {isExtending
                     ? 'Ampliando contrato...'
                     : extensionPreview
-                      ? `Confirmar Ampliación (+${extensionPreview.diasAdicionales} días)`
+                      ? `Confirmar Ampliación (+${extensionPreview.diasAdicionales} día${extensionPreview.diasAdicionales === 1 ? '' : 's'})`
                       : 'Confirmar Ampliación'}
                 </button>
               </div>

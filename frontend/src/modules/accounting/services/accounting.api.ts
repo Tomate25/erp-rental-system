@@ -332,3 +332,98 @@ export const anularAsientoManual = async (
   const response = await api.post(`/accounting/asientos/${id}/anular`, { motivo });
   return extractObject<any>(response.data);
 };
+
+export interface CierreContableResumen {
+  id: string;
+  codigoPeriodo: string;
+  nombrePeriodo: string;
+  tipoCierre: 'APERTURA' | 'MENSUAL' | 'ANUAL';
+  fechaCorte: string;
+  estado: 'CERRADO' | 'REABIERTO';
+  bloquearMovimientos: boolean;
+  cuadrada: boolean;
+  totalActivos: number;
+  totalPasivos: number;
+  totalPatrimonio: number;
+  totalIngresos: number;
+  totalCostos: number;
+  totalGastos: number;
+  utilidadBruta: number;
+  utilidadNeta: number;
+  disponibilidadCajaBancos: number;
+  saldoCxc: number;
+  saldoCxp: number;
+  totalDebeBalanza: number;
+  totalHaberBalanza: number;
+  notas?: string | null;
+  motivoReapertura?: string | null;
+  cerradoPorId?: string | null;
+  cerradoPorNombre?: string | null;
+  reabiertoPorId?: string | null;
+  reabiertoEn?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CierreContableDetalle extends CierreContableResumen {
+  balanzaSnapshot: BalanzaComprobacionRes;
+  plSnapshot: any;
+  balanceSnapshot: any;
+  bancosSnapshot?: CuentasBancariasRes | null;
+}
+
+export interface ListarCierresRes {
+  total: number;
+  bloqueosActivos: number;
+  ultimoCierre: CierreContableResumen | null;
+  cierres: CierreContableResumen[];
+}
+
+export interface CrearCierreContablePayload {
+  codigoPeriodo: string;
+  nombrePeriodo: string;
+  tipoCierre: 'APERTURA' | 'MENSUAL' | 'ANUAL';
+  fechaCorte: string;
+  bloquearMovimientos?: boolean;
+  permitirConDesbalance?: boolean;
+  notas?: string;
+}
+
+export const listarCierresContables = async (): Promise<ListarCierresRes> => {
+  const response = await api.get('/accounting/cierres');
+  return extractObject<ListarCierresRes>(response.data);
+};
+
+export const obtenerCierreContable = async (
+  id: string,
+): Promise<CierreContableDetalle> => {
+  const response = await api.get(`/accounting/cierres/${id}`);
+  return extractObject<CierreContableDetalle>(response.data);
+};
+
+export const crearCierreContable = async (
+  payload: CrearCierreContablePayload,
+): Promise<CierreContableDetalle> => {
+  const response = await api.post('/accounting/cierres', payload);
+  return extractObject<CierreContableDetalle>(response.data);
+};
+
+export const reabrirCierreContable = async (
+  id: string,
+  motivo: string,
+): Promise<CierreContableResumen> => {
+  const response = await api.post(`/accounting/cierres/${id}/reabrir`, { motivo });
+  return extractObject<CierreContableResumen>(response.data);
+};
+
+export const recerrarCierreContable = async (
+  id: string,
+  payload?: {
+    bloquearMovimientos?: boolean;
+    permitirConDesbalance?: boolean;
+    notas?: string;
+  },
+): Promise<CierreContableDetalle> => {
+  const response = await api.post(`/accounting/cierres/${id}/recerrar`, payload || {});
+  return extractObject<CierreContableDetalle>(response.data);
+};

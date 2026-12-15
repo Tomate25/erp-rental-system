@@ -15,9 +15,11 @@ import {
 import {
   AnularAsientoDto,
   CrearAsientoManualDto,
+  CrearCierreContableDto,
   CuentaCatalogoInputDto,
   GuardarSaldosInicialesDto,
   ImportarExcelContableDto,
+  RecerrarCierreContableDto,
 } from '../dto/accounting.dto';
 import {
   BM_CUENTAS,
@@ -2792,6 +2794,7 @@ export class AccountingService {
     }
 
     const fecha = this.parseFechaCorte(dto.fecha);
+    await this.assertFechaNoBloqueada(empresaId, fecha);
     const sucursalId = dto.sucursalId?.trim() || null;
     const runInTx =
       typeof (this.prisma as any).$transaction === 'function'
@@ -2856,6 +2859,10 @@ export class AccountingService {
       throw new BadRequestException(
         `Los asientos generados automáticamente desde ${asiento.origenModulo} deben revertirse desde su módulo origen.`,
       );
+    }
+
+    if (asiento.fecha) {
+      await this.assertFechaNoBloqueada(empresaId, new Date(asiento.fecha));
     }
 
     const motivoText = motivo?.trim() || 'Anulación solicitada por usuario contable';
@@ -3155,6 +3162,392 @@ export class AccountingService {
       },
       cuentas,
       movimientos: movimientos.slice(0, 200),
+    };
+  }
+
+  // ==========================================================================
+  // 12. CIERRES CONTABLES E HISTÓRICO CONGELADO (BALANZA, P&L, BALANCE GENERAL)
+  // ==========================================================================
+
+  private async assertFechaNoBloqueada(empresaId: string, fecha: Date) {
+    const cierreBloqueo = await (
+      this.prisma as any
+    ).cierreContable?.findFirst?.({
+      where: {
+        empresaId,
+        estado: 'CERRADO',
+        bloquearMovimientos: true,
+        fechaCorte: { gte: fecha },
+      },
+      orderBy: { fechaCorte: 'desc' },
+    });
+
+    if (cierreBloqueo) {
+      const corteIso = new Date(cierreBloqueo.fechaCorte)
+        .toISOString()
+        .slice(0, 10);
+      throw new BadRequestException(
+        `El período "${cierreBloqueo.nombrePeriodo}" (${cierreBloqueo.codigoPeriodo}) está cerrado y bloqueado hasta ${corteIso}. Reabre el período o registra un asiento de ajuste con fecha posterior.`,
+      );
+    }
+  }
+
+  private mapCierreResumen(row: any) {
+    return {
+      id: row.id,
+      codigoPeriodo: row.codigoPeriodo,
+      nombrePeriodo: row.nombrePeriodo,
+      tipoCierre: row.tipoCierre as 'APERTURA' | 'MENSUAL' | 'ANUAL',
+      fechaCorte:
+        row.fechaCorte instanceof Date
+          ? row.fechaCorte.toISOString().slice(0, 10)
+          : String(row.fechaCorte).slice(0, 10),
+      estado: row.estado as 'CERRADO' | 'REABIERTO',
+      bloquearMovimientos: Boolean(row.bloquearMovimientos),
+      cuadrada: Boolean(row.cuadrada),
+      totalActivos: this.round2(Number(row.totalActivos || 0)),
+      totalPasivos: this.round2(Number(row.totalPasivos || 0)),
+      totalPatrimonio: this.round2(Number(row.totalPatrimonio || 0)),
+      totalIngresos: this.round2(Number(row.totalIngresos || 0)),
+      totalCostos: this.round2(Number(row.totalCostos || 0)),
+      totalGastos: this.round2(Number(row.totalGastos || 0)),
+      utilidadBruta: this.round2(Number(row.utilidadBruta || 0)),
+      utilidadNeta: this.round2(Number(row.utilidadNeta || 0)),
+      disponibilidadCajaBancos: this.round2(
+        Number(row.disponibilidadCajaBancos || 0),
+      ),
+      saldoCxc: this.round2(Number(row.saldoCxc || 0)),
+      saldoCxp: this.round2(Number(row.saldoCxp || 0)),
+      totalDebeBalanza: this.round2(Number(row.totalDebeBalanza || 0)),
+      totalHaberBalanza: this.round2(Number(row.totalHaberBalanza || 0)),
+      notas: row.notas || null,
+      motivoReapertura: row.motivoReapertura || null,
+      cerradoPorId: row.cerradoPorId || null,
+      cerradoPorNombre: row.cerradoPorNombre || null,
+      reabiertoPorId: row.reabiertoPorId || null,
+      reabiertoEn: row.reabiertoEn || null,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private async construirSnapshotFinanciero(
+    empresaId: string,
+    permitirConDesbalance?: boolean,
+  ) {
+    const [balanza, pl, balance, bancos, cxc, cxp] = await Promise.all([
+      this.getBalanzaComprobacion(empresaId),
+      this.getEstadoResultados(empresaId),
+      this.getBalanceGeneral(empresaId),
+      this.getCuentasBancarias(empresaId),
+      this.getCuentasPorCobrar(empresaId),
+      this.getCuentasPorPagar(empresaId),
+    ]);
+
+    if (!balanza.cuadrada && !permitirConDesbalance) {
+      throw new BadRequestException(
+        'La balanza de comprobación presenta un desbalance. Cuadra las cuentas antes de cerrar el período o confirma explícitamente el cierre con desbalance.',
+      );
+    }
+
+    const totalCostos = this.round2(
+      Number(pl?.costosOperativos?.mantenimientoYRepuestos || 0) +
+        Number(pl?.costosOperativos?.subarriendoMaquinaria || 0) +
+        Number(pl?.costosOperativos?.consumoInsumosTaller || 0) +
+        Number(pl?.costosOperativos?.otrosCostosVentaBM || 0),
+    );
+    const totalPasivos = this.round2(
+      Number(
+        balance?.pasivos?.totalPasivosGeneral ??
+          balance?.pasivos?.corrientes?.totalPasivos ??
+          0,
+      ),
+    );
+
+    return {
+      cuadrada: Boolean(balanza.cuadrada),
+      totalActivos: this.round2(Number(balance?.activos?.totalActivos || 0)),
+      totalPasivos,
+      totalPatrimonio: this.round2(
+        Number(balance?.patrimonio?.totalPatrimonio || 0),
+      ),
+      totalIngresos: this.round2(
+        Number(pl?.ingresos?.totalIngresosBrutos || 0),
+      ),
+      totalCostos,
+      totalGastos: this.round2(
+        Number(pl?.costosOperativos?.gastosAdministrativos || 0),
+      ),
+      utilidadBruta: this.round2(
+        Number(pl?.indicadoresFinancieros?.utilidadBruta || 0),
+      ),
+      utilidadNeta: this.round2(
+        Number(pl?.indicadoresFinancieros?.utilidadNeta || 0),
+      ),
+      disponibilidadCajaBancos: this.round2(
+        Number(bancos?.resumen?.saldoTotalDisponible || 0),
+      ),
+      saldoCxc: this.round2(Number(cxc?.resumenGlobal?.totalPendiente || 0)),
+      saldoCxp: this.round2(
+        Number(cxp?.resumenGlobal?.totalPendientePago || 0),
+      ),
+      totalDebeBalanza: this.round2(Number(balanza?.totalDebe || 0)),
+      totalHaberBalanza: this.round2(Number(balanza?.totalHaber || 0)),
+      balanzaSnapshot: balanza,
+      plSnapshot: pl,
+      balanceSnapshot: balance,
+      bancosSnapshot: bancos,
+    };
+  }
+
+  async listarCierresContables(empresaId: string) {
+    this.requireEmpresa(empresaId);
+
+    const rows =
+      (await (this.prisma as any).cierreContable?.findMany?.({
+        where: { empresaId },
+        orderBy: [{ fechaCorte: 'desc' }, { createdAt: 'desc' }],
+        select: {
+          id: true,
+          codigoPeriodo: true,
+          nombrePeriodo: true,
+          tipoCierre: true,
+          fechaCorte: true,
+          estado: true,
+          bloquearMovimientos: true,
+          cuadrada: true,
+          totalActivos: true,
+          totalPasivos: true,
+          totalPatrimonio: true,
+          totalIngresos: true,
+          totalCostos: true,
+          totalGastos: true,
+          utilidadBruta: true,
+          utilidadNeta: true,
+          disponibilidadCajaBancos: true,
+          saldoCxc: true,
+          saldoCxp: true,
+          totalDebeBalanza: true,
+          totalHaberBalanza: true,
+          notas: true,
+          motivoReapertura: true,
+          cerradoPorId: true,
+          cerradoPorNombre: true,
+          reabiertoPorId: true,
+          reabiertoEn: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      })) ?? [];
+
+    const cierres = rows.map((r: any) => this.mapCierreResumen(r));
+    const bloqueosActivos = cierres.filter(
+      (c: any) => c.estado === 'CERRADO' && c.bloquearMovimientos,
+    ).length;
+
+    return {
+      total: cierres.length,
+      bloqueosActivos,
+      ultimoCierre: cierres[0] || null,
+      cierres,
+    };
+  }
+
+  async obtenerCierreContable(empresaId: string, cierreId: string) {
+    this.requireEmpresa(empresaId);
+
+    const row = await (this.prisma as any).cierreContable?.findFirst?.({
+      where: { id: cierreId, empresaId },
+    });
+
+    if (!row) {
+      throw new BadRequestException('Cierre contable no encontrado.');
+    }
+
+    return {
+      ...this.mapCierreResumen(row),
+      balanzaSnapshot: row.balanzaSnapshot,
+      plSnapshot: row.plSnapshot,
+      balanceSnapshot: row.balanceSnapshot,
+      bancosSnapshot: row.bancosSnapshot || null,
+    };
+  }
+
+  async crearCierreContable(
+    empresaId: string,
+    dto: CrearCierreContableDto,
+    usuario?: { id?: string; nombre?: string },
+  ) {
+    this.requireEmpresa(empresaId);
+
+    const codigoPeriodo = String(dto.codigoPeriodo || '')
+      .trim()
+      .toUpperCase();
+    const nombrePeriodo = String(dto.nombrePeriodo || '').trim();
+    if (!codigoPeriodo || !nombrePeriodo) {
+      throw new BadRequestException(
+        'El código y nombre del período son requeridos.',
+      );
+    }
+
+    const existente = await (this.prisma as any).cierreContable?.findFirst?.({
+      where: { empresaId, codigoPeriodo },
+    });
+    if (existente) {
+      throw new BadRequestException(
+        `Ya existe un cierre contable con código "${codigoPeriodo}". Si necesitas actualizarlo, reabre ese período y vuelve a cerrarlo.`,
+      );
+    }
+
+    const fechaCorte = this.parseFechaCorte(dto.fechaCorte);
+    const snap = await this.construirSnapshotFinanciero(
+      empresaId,
+      dto.permitirConDesbalance,
+    );
+
+    const creado = await (this.prisma as any).cierreContable.create({
+      data: {
+        empresaId,
+        codigoPeriodo,
+        nombrePeriodo,
+        tipoCierre: dto.tipoCierre || 'MENSUAL',
+        fechaCorte,
+        estado: 'CERRADO',
+        bloquearMovimientos: Boolean(dto.bloquearMovimientos),
+        cuadrada: snap.cuadrada,
+        totalActivos: snap.totalActivos,
+        totalPasivos: snap.totalPasivos,
+        totalPatrimonio: snap.totalPatrimonio,
+        totalIngresos: snap.totalIngresos,
+        totalCostos: snap.totalCostos,
+        totalGastos: snap.totalGastos,
+        utilidadBruta: snap.utilidadBruta,
+        utilidadNeta: snap.utilidadNeta,
+        disponibilidadCajaBancos: snap.disponibilidadCajaBancos,
+        saldoCxc: snap.saldoCxc,
+        saldoCxp: snap.saldoCxp,
+        totalDebeBalanza: snap.totalDebeBalanza,
+        totalHaberBalanza: snap.totalHaberBalanza,
+        balanzaSnapshot: snap.balanzaSnapshot as any,
+        plSnapshot: snap.plSnapshot as any,
+        balanceSnapshot: snap.balanceSnapshot as any,
+        bancosSnapshot: snap.bancosSnapshot as any,
+        notas: dto.notas?.trim() || null,
+        cerradoPorId: usuario?.id || null,
+        cerradoPorNombre: usuario?.nombre || null,
+      },
+    });
+
+    return {
+      ...this.mapCierreResumen(creado),
+      balanzaSnapshot: creado.balanzaSnapshot,
+      plSnapshot: creado.plSnapshot,
+      balanceSnapshot: creado.balanceSnapshot,
+      bancosSnapshot: creado.bancosSnapshot || null,
+    };
+  }
+
+  async reabrirCierreContable(
+    empresaId: string,
+    cierreId: string,
+    usuarioId: string | undefined,
+    motivo: string,
+  ) {
+    this.requireEmpresa(empresaId);
+
+    const cierre = await (this.prisma as any).cierreContable?.findFirst?.({
+      where: { id: cierreId, empresaId },
+    });
+    if (!cierre) {
+      throw new BadRequestException('Cierre contable no encontrado.');
+    }
+    if (cierre.estado === 'REABIERTO') {
+      throw new BadRequestException('Este período ya se encuentra reabierto.');
+    }
+
+    const motivoText = String(motivo || '').trim();
+    if (!motivoText) {
+      throw new BadRequestException(
+        'Debe indicar el motivo de reapertura del período contable.',
+      );
+    }
+
+    const actualizado = await (this.prisma as any).cierreContable.update({
+      where: { id: cierre.id },
+      data: {
+        estado: 'REABIERTO',
+        motivoReapertura: motivoText,
+        reabiertoPorId: usuarioId || null,
+        reabiertoEn: new Date(),
+      },
+    });
+
+    return this.mapCierreResumen(actualizado);
+  }
+
+  async recerrarCierreContable(
+    empresaId: string,
+    cierreId: string,
+    dto: RecerrarCierreContableDto,
+    usuario?: { id?: string; nombre?: string },
+  ) {
+    this.requireEmpresa(empresaId);
+
+    const cierre = await (this.prisma as any).cierreContable?.findFirst?.({
+      where: { id: cierreId, empresaId },
+    });
+    if (!cierre) {
+      throw new BadRequestException('Cierre contable no encontrado.');
+    }
+    if (cierre.estado !== 'REABIERTO') {
+      throw new BadRequestException(
+        'Solo se puede recerrar un período que se encuentre en estado REABIERTO.',
+      );
+    }
+
+    const snap = await this.construirSnapshotFinanciero(
+      empresaId,
+      dto?.permitirConDesbalance,
+    );
+
+    const actualizado = await (this.prisma as any).cierreContable.update({
+      where: { id: cierre.id },
+      data: {
+        estado: 'CERRADO',
+        bloquearMovimientos:
+          dto?.bloquearMovimientos !== undefined
+            ? Boolean(dto.bloquearMovimientos)
+            : cierre.bloquearMovimientos,
+        cuadrada: snap.cuadrada,
+        totalActivos: snap.totalActivos,
+        totalPasivos: snap.totalPasivos,
+        totalPatrimonio: snap.totalPatrimonio,
+        totalIngresos: snap.totalIngresos,
+        totalCostos: snap.totalCostos,
+        totalGastos: snap.totalGastos,
+        utilidadBruta: snap.utilidadBruta,
+        utilidadNeta: snap.utilidadNeta,
+        disponibilidadCajaBancos: snap.disponibilidadCajaBancos,
+        saldoCxc: snap.saldoCxc,
+        saldoCxp: snap.saldoCxp,
+        totalDebeBalanza: snap.totalDebeBalanza,
+        totalHaberBalanza: snap.totalHaberBalanza,
+        balanzaSnapshot: snap.balanzaSnapshot as any,
+        plSnapshot: snap.plSnapshot as any,
+        balanceSnapshot: snap.balanceSnapshot as any,
+        bancosSnapshot: snap.bancosSnapshot as any,
+        notas: dto?.notas !== undefined ? dto.notas?.trim() || null : cierre.notas,
+        cerradoPorId: usuario?.id || cierre.cerradoPorId,
+        cerradoPorNombre: usuario?.nombre || cierre.cerradoPorNombre,
+      },
+    });
+
+    return {
+      ...this.mapCierreResumen(actualizado),
+      balanzaSnapshot: actualizado.balanzaSnapshot,
+      plSnapshot: actualizado.plSnapshot,
+      balanceSnapshot: actualizado.balanceSnapshot,
+      bancosSnapshot: actualizado.bancosSnapshot || null,
     };
   }
 }

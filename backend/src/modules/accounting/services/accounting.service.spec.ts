@@ -753,4 +753,117 @@ describe('Accounting tenant isolation and new features', () => {
       }),
     );
   });
+
+  it('crea, consulta, reabre y recierra cierres contables históricos congelados y bloquea asientos en período cerrado', async () => {
+    const { prisma, service } = setup();
+    const store: any[] = [];
+
+    prisma.cierreContable = {
+      findMany: jest.fn().mockImplementation(async ({ where }: any) =>
+        store.filter((r) => r.empresaId === where.empresaId),
+      ),
+      findFirst: jest.fn().mockImplementation(async ({ where }: any) =>
+        store.find((r) => {
+          if (where.empresaId && r.empresaId !== where.empresaId) return false;
+          if (where.id && r.id !== where.id) return false;
+          if (where.codigoPeriodo && r.codigoPeriodo !== where.codigoPeriodo)
+            return false;
+          if (where.estado && r.estado !== where.estado) return false;
+          if (
+            where.bloquearMovimientos !== undefined &&
+            r.bloquearMovimientos !== where.bloquearMovimientos
+          )
+            return false;
+          if (where.fechaCorte?.gte && r.fechaCorte < where.fechaCorte.gte)
+            return false;
+          return true;
+        }) || null,
+      ),
+      create: jest.fn().mockImplementation(async ({ data }: any) => {
+        const rec = {
+          id: `cierre-${store.length + 1}`,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          ...data,
+        };
+        store.push(rec);
+        return rec;
+      }),
+      update: jest.fn().mockImplementation(async ({ where, data }: any) => {
+        const idx = store.findIndex((r) => r.id === where.id);
+        store[idx] = { ...store[idx], ...data, updatedAt: new Date() };
+        return store[idx];
+      }),
+    };
+
+    const creado = await service.crearCierreContable(
+      'empresa-1',
+      {
+        codigoPeriodo: '2026-10',
+        nombrePeriodo: 'Corte Inicial Octubre 2026',
+        tipoCierre: 'APERTURA',
+        fechaCorte: '2026-10-31',
+        bloquearMovimientos: true,
+        notas: 'Corte base BM Construcciones',
+      },
+      { id: 'user-1', nombre: 'Contador BM' },
+    );
+
+    expect(creado.codigoPeriodo).toBe('2026-10');
+    expect(creado.estado).toBe('CERRADO');
+    expect(creado.bloquearMovimientos).toBe(true);
+    expect(creado.balanzaSnapshot).toBeDefined();
+    expect(creado.balanceSnapshot).toBeDefined();
+    expect(creado.plSnapshot).toBeDefined();
+
+    // Duplicado rechazado
+    await expect(
+      service.crearCierreContable('empresa-1', {
+        codigoPeriodo: '2026-10',
+        nombrePeriodo: 'Duplicado',
+        tipoCierre: 'MENSUAL',
+        fechaCorte: '2026-10-31',
+      }),
+    ).rejects.toThrow(/Ya existe un cierre contable/);
+
+    // Bloqueo de asiento manual en fecha cerrada
+    await expect(
+      service.crearAsientoManual('empresa-1', {
+        fecha: '2026-10-25',
+        tipoAsiento: 'DIARIO',
+        concepto: 'Intento en mes cerrado',
+        lineas: [
+          { cuentaCodigo: '610103', debe: 100, haber: 0 },
+          { cuentaCodigo: '110102', debe: 0, haber: 100 },
+        ],
+      }),
+    ).rejects.toThrow(/cerrado y bloqueado/);
+
+    // Listado y detalle
+    const listado = await service.listarCierresContables('empresa-1');
+    expect(listado.total).toBe(1);
+    expect(listado.bloqueosActivos).toBe(1);
+
+    const detalle = await service.obtenerCierreContable('empresa-1', creado.id);
+    expect(detalle.codigoPeriodo).toBe('2026-10');
+
+    // Reabrir y recerrar
+    const reabierto = await service.reabrirCierreContable(
+      'empresa-1',
+      creado.id,
+      'user-1',
+      'Ajuste por conciliación bancaria',
+    );
+    expect(reabierto.estado).toBe('REABIERTO');
+    expect(reabierto.motivoReapertura).toBe('Ajuste por conciliación bancaria');
+
+    const recerrado = await service.recerrarCierreContable(
+      'empresa-1',
+      creado.id,
+      { bloquearMovimientos: true, notas: 'Conciliado final' },
+      { id: 'user-1', nombre: 'Contador BM' },
+    );
+    expect(recerrado.estado).toBe('CERRADO');
+    expect(recerrado.notas).toBe('Conciliado final');
+  });
 });

@@ -68,6 +68,7 @@ model Empresa {
   seriesDocumento     SerieDocumento[]
   cuentasContables    CuentaContable[]
   saldosIniciales     SaldoInicialContable[]
+  cierresContables    CierreContable[]
   comprasInsumos      CompraInsumo[]
   subarriendosProveedores SubarriendoProveedor[]
   pagosCompras        PagoCompra[]
@@ -2793,6 +2794,48 @@ model AsientoLinea {
 
   @@index([cuentaCodigo])
   @@map("asientos_lineas")
+}
+
+model CierreContable {
+  id                       String    @id @default(uuid())
+  empresaId                String    @map("empresa_id")
+  empresa                  Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  codigoPeriodo            String    @map("codigo_periodo")
+  nombrePeriodo            String    @map("nombre_periodo")
+  tipoCierre               String    @default("MENSUAL") @map("tipo_cierre")
+  fechaCorte               DateTime  @map("fecha_corte") @db.Date
+  estado                   String    @default("CERRADO")
+  bloquearMovimientos      Boolean   @default(false) @map("bloquear_movimientos")
+  cuadrada                 Boolean   @default(true)
+  totalActivos             Decimal   @default(0.00) @map("total_activos") @db.Decimal(14, 2)
+  totalPasivos             Decimal   @default(0.00) @map("total_pasivos") @db.Decimal(14, 2)
+  totalPatrimonio          Decimal   @default(0.00) @map("total_patrimonio") @db.Decimal(14, 2)
+  totalIngresos            Decimal   @default(0.00) @map("total_ingresos") @db.Decimal(14, 2)
+  totalCostos              Decimal   @default(0.00) @map("total_costos") @db.Decimal(14, 2)
+  totalGastos              Decimal   @default(0.00) @map("total_gastos") @db.Decimal(14, 2)
+  utilidadBruta            Decimal   @default(0.00) @map("utilidad_bruta") @db.Decimal(14, 2)
+  utilidadNeta             Decimal   @default(0.00) @map("utilidad_neta") @db.Decimal(14, 2)
+  disponibilidadCajaBancos Decimal   @default(0.00) @map("disponibilidad_caja_bancos") @db.Decimal(14, 2)
+  saldoCxc                 Decimal   @default(0.00) @map("saldo_cxc") @db.Decimal(14, 2)
+  saldoCxp                 Decimal   @default(0.00) @map("saldo_cxp") @db.Decimal(14, 2)
+  totalDebeBalanza         Decimal   @default(0.00) @map("total_debe_balanza") @db.Decimal(14, 2)
+  totalHaberBalanza        Decimal   @default(0.00) @map("total_haber_balanza") @db.Decimal(14, 2)
+  balanzaSnapshot          Json      @map("balanza_snapshot")
+  plSnapshot               Json      @map("pl_snapshot")
+  balanceSnapshot          Json      @map("balance_snapshot")
+  bancosSnapshot           Json?     @map("bancos_snapshot")
+  notas                    String?
+  motivoReapertura         String?   @map("motivo_reapertura")
+  cerradoPorId             String?   @map("cerrado_por_id")
+  cerradoPorNombre         String?   @map("cerrado_por_nombre")
+  reabiertoPorId           String?   @map("reabierto_por_id")
+  reabiertoEn              DateTime? @map("reabierto_en")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  @@unique([empresaId, codigoPeriodo])
+  @@index([empresaId, fechaCorte])
+  @@map("cierres_contables")
 }
 
 model Promocion {

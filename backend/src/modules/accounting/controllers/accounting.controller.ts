@@ -16,8 +16,11 @@ import { GetUser } from '../../auth/decorators/get-user.decorator';
 import {
   AnularAsientoDto,
   CrearAsientoManualDto,
+  CrearCierreContableDto,
   GuardarSaldosInicialesDto,
   ImportarExcelContableDto,
+  ReabrirCierreContableDto,
+  RecerrarCierreContableDto,
 } from '../dto/accounting.dto';
 
 @Controller('accounting')
@@ -281,6 +284,98 @@ export class AccountingController {
       id,
       usuarioId,
       dto?.motivo,
+    );
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  // --- CIERRES CONTABLES E HISTÓRICO CONGELADO (BALANZA, P&L, BALANCE GENERAL) ---
+  @Get('cierres')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION')
+  async listarCierresContables(@GetUser('empresaId') empresaId: string) {
+    const data = await this.accountingService.listarCierresContables(empresaId);
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Get('cierres/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION')
+  async obtenerCierreContable(
+    @GetUser('empresaId') empresaId: string,
+    @Param('id') id: string,
+  ) {
+    const data = await this.accountingService.obtenerCierreContable(
+      empresaId,
+      id,
+    );
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Post('cierres')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  async crearCierreContable(
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+    @GetUser('nombre') usuarioNombre: string,
+    @Body() dto: CrearCierreContableDto,
+  ) {
+    const data = await this.accountingService.crearCierreContable(
+      empresaId,
+      dto,
+      { id: usuarioId, nombre: usuarioNombre },
+    );
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Post('cierres/:id/reabrir')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  async reabrirCierreContable(
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+    @Param('id') id: string,
+    @Body() dto: ReabrirCierreContableDto,
+  ) {
+    const data = await this.accountingService.reabrirCierreContable(
+      empresaId,
+      id,
+      usuarioId,
+      dto.motivo,
+    );
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Post('cierres/:id/recerrar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  async recerrarCierreContable(
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+    @GetUser('nombre') usuarioNombre: string,
+    @Param('id') id: string,
+    @Body() dto: RecerrarCierreContableDto,
+  ) {
+    const data = await this.accountingService.recerrarCierreContable(
+      empresaId,
+      id,
+      dto,
+      { id: usuarioId, nombre: usuarioNombre },
     );
     return {
       success: true,

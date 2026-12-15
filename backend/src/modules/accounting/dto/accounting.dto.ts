@@ -159,3 +159,54 @@ export class AnularAsientoDto {
   @IsString()
   motivo?: string;
 }
+
+export class CrearCierreContableDto {
+  @IsString()
+  @IsNotEmpty({ message: 'El código de período es requerido (ej. 2026-12)' })
+  codigoPeriodo: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'El nombre del período es requerido' })
+  nombrePeriodo: string;
+
+  @IsIn(['APERTURA', 'MENSUAL', 'ANUAL'], {
+    message: 'El tipo de cierre debe ser APERTURA, MENSUAL o ANUAL',
+  })
+  tipoCierre: 'APERTURA' | 'MENSUAL' | 'ANUAL';
+
+  @IsString()
+  @IsNotEmpty({ message: 'La fecha de corte es requerida' })
+  fechaCorte: string;
+
+  @IsOptional()
+  @IsBoolean()
+  bloquearMovimientos?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  permitirConDesbalance?: boolean;
+
+  @IsOptional()
+  @IsString()
+  notas?: string;
+}
+
+export class ReabrirCierreContableDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Debe indicar el motivo de reapertura del período' })
+  motivo: string;
+}
+
+export class RecerrarCierreContableDto {
+  @IsOptional()
+  @IsBoolean()
+  bloquearMovimientos?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  permitirConDesbalance?: boolean;
+
+  @IsOptional()
+  @IsString()
+  notas?: string;
+}

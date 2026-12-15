@@ -7,6 +7,7 @@ import { QuickBooksExportTab } from './components/QuickBooksExportTab';
 import { SaldosInicialesTab } from './components/SaldosInicialesTab';
 import { AsientosContablesTab } from './components/AsientosContablesTab';
 import { BancosCuentasTab } from './components/BancosCuentasTab';
+import { CierresContablesTab } from './components/CierresContablesTab';
 import { AccountingDashboard } from './pages/AccountingDashboard';
 import * as accountingApi from './services/accounting.api';
 
@@ -27,6 +28,11 @@ describe('Módulo Contable BM Construcciones - Frontend Tests', () => {
     expect(typeof accountingApi.listarAsientosContables).toBe('function');
     expect(typeof accountingApi.crearAsientoManual).toBe('function');
     expect(typeof accountingApi.anularAsientoManual).toBe('function');
+    expect(typeof accountingApi.listarCierresContables).toBe('function');
+    expect(typeof accountingApi.obtenerCierreContable).toBe('function');
+    expect(typeof accountingApi.crearCierreContable).toBe('function');
+    expect(typeof accountingApi.reabrirCierreContable).toBe('function');
+    expect(typeof accountingApi.recerrarCierreContable).toBe('function');
   });
 
   it('2. renderiza CatalogoCuentasTab con estructura de controles y tabla en español', () => {
@@ -89,6 +95,7 @@ describe('Módulo Contable BM Construcciones - Frontend Tests', () => {
     expect(html).toContain('CxP Flota');
     expect(html).toContain('P&amp;L');
     expect(html).toContain('Balance');
+    expect(html).toContain('Cierres e Histórico');
   });
 
   it('7. renderiza SaldosInicialesTab con controles de importación Excel y carga manual', () => {
@@ -116,5 +123,13 @@ describe('Módulo Contable BM Construcciones - Frontend Tests', () => {
     expect(html).toContain('Disponibilidad Total (Caja + Bancos)');
     expect(html).toContain('Total en Bancos (1102)');
     expect(html).toContain('Libro Auxiliar de Movimientos Bancarios y Caja');
+  });
+
+  it('10. renderiza CierresContablesTab con controles de cierre histórico y comparador', () => {
+    const html = renderToStaticMarkup(<CierresContablesTab />);
+    expect(html).toContain('Cierres Contables e Histórico de Estados Financieros');
+    expect(html).toContain('Guardar Cierre de Período');
+    expect(html).toContain('Cierres Guardados');
+    expect(html).toContain('Períodos con Bloqueo Activo');
   });
 });

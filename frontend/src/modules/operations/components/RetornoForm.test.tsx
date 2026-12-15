@@ -112,5 +112,9 @@ describe('RetornoForm', () => {
     expect(html).toContain('Registrar retorno e imprimir acta');
     expect(html).toContain('Reportar avería');
     expect(html).not.toContain('Control Inmediato de Patio BM');
+    // Horómetro de retorno debe ser opcional incluso en maquinaria con horómetro
+    expect(html).toContain('Horómetro Final (Retorno)');
+    expect(html).toContain('(Opcional)');
+    expect(html).not.toContain('Horómetro Final (Retorno) *');
   });
 });

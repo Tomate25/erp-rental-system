@@ -251,7 +251,7 @@ export const SwapEquipmentModal: React.FC<SwapEquipmentModalProps> = ({
 
               <div>
                 <label className="text-[10px] font-extrabold text-[#747780] uppercase block mb-1">
-                  Horómetro Final de Retiro {eqSaliente?.tieneHorometro ? '*' : '(Opcional)'}
+                  Horómetro Final de Retiro (Opcional)
                 </label>
                 <div className="relative">
                   <input

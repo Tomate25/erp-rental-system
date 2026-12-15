@@ -423,19 +423,19 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
       return;
     }
 
-    // 3. Validación de horómetro solo para máquinas con motor recibidas
+    // 3. Validación de combustible (y horómetro opcional si se ingresa) para máquinas con motor recibidas
     if (
       itemForms.some((item) => {
         const isReturning = (Number(item.cantidadRetornada) || 0) > 0;
         if (!isReturning) return false;
         return (
           item.tieneHorometro &&
-          (item.horometroFinal === '' ||
-            (item.tipoMedicionCombustible !== 'NO_APLICA' && !item.combustibleRetorno.trim()))
+          item.tipoMedicionCombustible !== 'NO_APLICA' &&
+          !item.combustibleRetorno.trim()
         );
       })
     ) {
-      setError('Registre la lectura real del horómetro y combustible de cada máquina recibida.');
+      setError('Registre la lectura real de combustible de cada máquina recibida.');
       return;
     }
 
@@ -443,10 +443,12 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
       itemForms.some((item) => {
         const isReturning = (Number(item.cantidadRetornada) || 0) > 0;
         if (!isReturning) return false;
+        const rawFinal = String(item.horometroFinal ?? '').trim();
+        if (!item.tieneHorometro || rawFinal === '') return false;
+        const parsedFinal = Number(rawFinal);
         return (
-          item.tieneHorometro &&
-          (Number(item.horometroFinal) < Number(item.horometroInicial) ||
-            !Number.isFinite(Number(item.horometroFinal)))
+          !Number.isFinite(parsedFinal) ||
+          parsedFinal < Number(item.horometroInicial)
         );
       })
     ) {
@@ -1012,7 +1014,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
 
                         <div>
                           <label className="text-xs font-semibold text-precision-neutral-dark uppercase block mb-1">
-                            Horómetro Final (Retorno) *
+                            Horómetro Final (Retorno) <span className="font-normal text-precision-neutral">(Opcional)</span>
                           </label>
                           <div className="relative">
                             <input
@@ -1025,8 +1027,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
                               onClick={(e) => handleNumberClick(e, idx, 'horometroFinal')}
                               onWheel={handleWheelPrevent}
                               className="w-full precision-input text-xs font-mono font-semibold pl-8 border-precision-neutral-border focus:border-precision-secondary text-precision-neutral-dark bg-white"
-                              placeholder="0.0"
-                              required={estaRecibido}
+                              placeholder="Opcional"
                             />
                             <Gauge className="w-3.5 h-3.5 text-precision-neutral-dark absolute left-2.5 top-2.5" />
                           </div>
@@ -1037,7 +1038,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
                             Horas de Uso Calculadas
                           </label>
                           <div className="w-full precision-input text-xs font-mono font-bold bg-white text-precision-neutral-dark flex items-center justify-between border-precision-neutral-border">
-                            <span className="font-semibold">{horasUso === null ? 'Pendiente' : `+${horasUso.toFixed(1)} hrs`}</span>
+                            <span className="font-semibold">{horasUso === null ? 'Sin lectura' : `+${horasUso.toFixed(1)} hrs`}</span>
 
                           </div>
                         </div>

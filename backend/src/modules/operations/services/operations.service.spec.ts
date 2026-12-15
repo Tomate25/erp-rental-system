@@ -1281,6 +1281,69 @@ describe('OperationsService', () => {
       });
     });
 
+    it('permite retorno opcional sin horómetro incluso para maquinaria con horómetro (tieneHorometro: true) conservando lectura previa', async () => {
+      const { mockPrisma, mockTx } = createMockPrisma();
+      mockTx.contrato.findFirst.mockResolvedValue({
+        id: 'ctr-1',
+        codigo: 'CTR-2026-001',
+        sucursalId: 'suc-1',
+        sucursal: { empresaId },
+      });
+      mockTx.equipo.findFirst.mockResolvedValue({
+        id: 'eq-gen',
+        modelo: 'Generador 65kVA',
+        horometro: 120,
+        tieneHorometro: true,
+        tipoControl: TipoControlEquipo.SERIALIZADO,
+        cantidadDisponible: 0,
+      });
+      mockTx.detalleDespacho.findMany.mockResolvedValue([{ cantidad: 1 }]);
+      mockTx.detalleDevolucion.findMany.mockResolvedValue([]);
+      mockTx.devolucion.create.mockResolvedValue({
+        id: 'dev-gen-opt',
+        items: [{ id: 'detail-gen-1', equipoId: 'eq-gen' }],
+      });
+      mockTx.equipo.update.mockResolvedValue({});
+      mockTx.solicitudRetorno.findFirst.mockResolvedValue(null);
+
+      const service = new OperationsService(mockPrisma);
+
+      const result = await service.createRetorno(
+        {
+          contratoId: 'ctr-1',
+          recibidoPor: 'Receptor Test',
+          items: [
+            {
+              equipoId: 'eq-gen',
+              cantidadRetornada: 1,
+              // horometroFinal omitido intencionalmente (opcional)
+              inspeccionEstado: {
+                funcionamiento: 'FUNCIONA',
+                estadoFisico: 'BUENO',
+                accesoriosCompletos: true,
+              },
+            },
+          ],
+        },
+        empresaId,
+      );
+
+      expect(mockTx.devolucion.create).toHaveBeenCalled();
+      expect(mockTx.equipo.update).toHaveBeenCalledWith({
+        where: { id: 'eq-gen' },
+        data: {
+          estado: EstadoEquipo.DISPONIBLE,
+          cantidadDisponible: 1,
+          horometro: 120,
+        },
+      });
+      expect(mockTx.lecturaHorometro.create).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        id: 'dev-gen-opt',
+        items: [{ id: 'detail-gen-1', equipoId: 'eq-gen' }],
+      });
+    });
+
     it('no devuelve al inventario sano unidades dañadas de un lote sin cantidad especificada', async () => {
       const { mockPrisma, mockTx } = createMockPrisma();
       mockTx.contrato.findFirst.mockResolvedValue({

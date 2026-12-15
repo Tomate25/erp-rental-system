@@ -638,7 +638,7 @@ export const OperationsPage: React.FC = () => {
               {Object.keys(deliveryHorometros).length > 0 && (
                 <div className="space-y-2 p-3 rounded-xl bg-[#F8FAFC] border border-[#DCE2EC]">
                   <span className="text-[11px] font-semibold text-[#1D2B4E] block">
-                    Horómetro de inicio en obra (confirmar lectura)
+                    Horómetro de inicio en obra (opcional)
                   </span>
                   {(confirmingDelivery.items || [])
                     .filter((it: any) => deliveryHorometros[it.equipoId] !== undefined)

@@ -127,7 +127,11 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           cantidadTotal,
           cantidadYaDespachada,
           cantidad: cantidadPendiente,
-          horometroInicial: tieneHorometro ? (item.equipo?.horometro || item.horometroInicial || 0) : 0,
+          horometroInicial: tieneHorometro
+            ? ((item.equipo?.horometro || item.horometroInicial || 0) > 0
+                ? String(item.equipo?.horometro || item.horometroInicial)
+                : '')
+            : 0,
           tipoMedicionCombustible: tipoMedicion,
           estadoSalida: 'BUENO',
           checklistOk: true,
@@ -159,6 +163,14 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
       if (it.tieneMotor && it.tipoMedicionCombustible && ['BARRAS', 'PORCENTAJE', 'PULGADAS'].includes(it.tipoMedicionCombustible)) {
         if (!it.combustible || !it.combustible.trim() || it.combustible === 'N/A') {
           setError(`Debe registrar la lectura real de combustible en el indicador (${it.tipoMedicionCombustible}) para el equipo: ${it.nombreEquipo}`);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+      if (it.tieneHorometro && String(it.horometroInicial ?? '').trim() !== '') {
+        const horoVal = Number(it.horometroInicial);
+        if (!Number.isFinite(horoVal) || horoVal < 0) {
+          setError(`El horómetro de salida para ${it.nombreEquipo} debe ser un número válido mayor o igual a 0.`);
           setIsSubmitting(false);
           return;
         }
@@ -198,7 +210,9 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           itemNum: `0${idx + 1}`,
           cant: Number(it.cantidad) || 1,
           descripcion: `${it.nombreEquipo}${it.numeroSerie ? ` (Serie: ${it.numeroSerie})` : ''}`,
-          horas: it.tieneHorometro ? (it.horometroInicial || 0).toString() : 'N/A',
+          horas: it.tieneHorometro && String(it.horometroInicial ?? '').trim() !== ''
+            ? String(it.horometroInicial)
+            : 'N/A',
           combustible: it.combustible || 'N/A'
         }))
       };
@@ -214,7 +228,10 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           equipoId: item.equipoId,
           numeroSerie: item.numeroSerie.trim() || undefined,
           cantidad: Number(item.cantidad),
-          horometroInicial: item.tieneHorometro ? Number(item.horometroInicial) : 0,
+          horometroInicial:
+            item.tieneHorometro && String(item.horometroInicial ?? '').trim() !== ''
+              ? Number(item.horometroInicial)
+              : undefined,
           estadoSalida: item.estadoSalida,
           checklistOk: item.checklistOk,
           observaciones: item.observaciones,
@@ -552,12 +569,13 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
                     {item.tieneHorometro ? (
                       <div>
                         <label className="text-xs font-extrabold text-precision-neutral uppercase block mb-1">
-                          Horómetro de Salida (Horas) *
+                          Horómetro de Salida (Horas) <span className="font-normal text-precision-neutral/80">(Opcional)</span>
                         </label>
                         <div className="relative">
                           <input
                             type="number"
                             step="0.1"
+                            min="0"
                             value={item.horometroInicial}
                             onChange={(e) => handleItemChange(idx, 'horometroInicial', e.target.value)}
                             onFocus={(e) => {
@@ -570,13 +588,12 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
                             }}
                             onWheel={(e) => (e.target as HTMLElement).blur()}
                             className="precision-input text-xs font-mono font-black pl-8 text-precision-neutral-dark"
-                            placeholder="0.0"
-                            required
+                            placeholder="Opcional (ej. 120.5)"
                           />
                           <Gauge className="w-4 h-4 text-precision-primary absolute left-2.5 top-2.5" />
                         </div>
                         <span className="text-xs text-precision-neutral font-bold block mt-1">
-                          Lectura digital del horómetro en horas de uso.
+                          Lectura digital del horómetro en horas de uso (puede dejarse vacío).
                         </span>
                       </div>
                     ) : (

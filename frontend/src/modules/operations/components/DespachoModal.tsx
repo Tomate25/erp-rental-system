@@ -60,7 +60,10 @@ export const DespachoModal: React.FC<DespachoModalProps> = ({ contract, onClose,
           equipoId: item.equipoId,
           numeroSerie: item.numeroSerie,
           cantidad: Number(item.cantidad),
-          horometroInicial: Number(item.horometroInicial),
+          horometroInicial:
+            String(item.horometroInicial ?? '').trim() === ''
+              ? undefined
+              : Number(item.horometroInicial),
           estadoSalida: item.estadoSalida,
           checklistOk: item.checklistOk,
           observaciones: item.observaciones,
@@ -205,16 +208,17 @@ export const DespachoModal: React.FC<DespachoModalProps> = ({ contract, onClose,
 
                       <div>
                         <label className="text-[10px] font-extrabold text-[#747780] uppercase block mb-1">
-                          Horómetro Inicial (Hrs)
+                          Horómetro Inicial (Hrs) (Opcional)
                         </label>
                         <div className="relative">
                           <input
                             type="number"
                             step="0.1"
+                            min="0"
                             value={item.horometroInicial}
                             onChange={(e) => handleItemChange(idx, 'horometroInicial', e.target.value)}
+                            placeholder="Opcional"
                             className="precision-input text-xs font-mono font-black pl-8"
-                            required
                           />
                           <Gauge className="w-4 h-4 text-[#1A73E8] absolute left-2.5 top-2.5" />
                         </div>

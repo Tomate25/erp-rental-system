@@ -785,15 +785,8 @@ export class OperationsService {
               (equipo.horometro > 0 ||
                 equipo.tipoControl === TipoControlEquipo.SERIALIZADO));
 
-          if (
-            equipo.tipoControl === TipoControlEquipo.SERIALIZADO &&
-            requiereHorometro &&
-            item.horometroFinal === undefined
-          ) {
-            throw new BadRequestException(
-              `Debe registrar el horómetro final del equipo ${equipo.modelo}`,
-            );
-          }
+          // El horómetro final es opcional incluso en maquinaria con horómetro:
+          // si el operador lo registra se valida y actualiza; si lo omite se conserva la última lectura del equipo.
 
           const cantRetornada =
             item.cantidadRetornada !== undefined ? item.cantidadRetornada : 1;
@@ -877,18 +870,30 @@ export class OperationsService {
           }
 
           const horoAnterior = equipo ? equipo.horometro : 0;
-          const horoFinal = item.horometroFinal || 0.0;
+          const hasHorometroFinal =
+            item.horometroFinal !== undefined && item.horometroFinal !== null;
+          const horoFinal = hasHorometroFinal ? item.horometroFinal! : 0.0;
           if (
             requiereHorometro &&
-            item.horometroFinal !== undefined &&
-            item.horometroFinal < horoAnterior
+            hasHorometroFinal &&
+            item.horometroFinal! < horoAnterior
           ) {
             throw new BadRequestException(
               `El horómetro final del equipo ${equipo.modelo} no puede ser menor que la lectura registrada (${horoAnterior}).`,
             );
           }
-          const horasCalc = Math.max(0, horoFinal - horoAnterior);
-          return { item, equipo, horoAnterior, horoFinal, horasCalc, requiereHorometro };
+          const horasCalc = hasHorometroFinal
+            ? Math.max(0, horoFinal - horoAnterior)
+            : 0;
+          return {
+            item,
+            equipo,
+            horoAnterior,
+            horoFinal,
+            hasHorometroFinal,
+            horasCalc,
+            requiereHorometro,
+          };
         }),
       );
 
@@ -1160,7 +1165,7 @@ export class OperationsService {
         const fechaFinPactadaContrato =
           (contrato as any).fechaFinPactada ?? contrato.fechaFin;
         const contratoItems = ((contrato as any).items || []) as any[];
-        const overtimeInputs = itemsConHoras.map(({ item, equipo, horoAnterior, horoFinal, requiereHorometro }) => {
+        const overtimeInputs = itemsConHoras.map(({ item, equipo, horoAnterior, horoFinal, hasHorometroFinal, requiereHorometro }) => {
           const itemContrato = contratoItems.find(
             (ci: any) => ci.equipoId === item.equipoId,
           ) as any;
@@ -1176,7 +1181,8 @@ export class OperationsService {
             contrato.fechaInicio;
           const horoSalidaReal =
             dispatchItem?.horometroInicial !== undefined &&
-            dispatchItem?.horometroInicial !== null
+            dispatchItem?.horometroInicial !== null &&
+            Number(dispatchItem.horometroInicial) > 0
               ? Number(dispatchItem.horometroInicial)
               : horoAnterior;
           const tipoTarifaRaw = String(itemContrato?.tipoTarifa || 'DIA').toUpperCase();
@@ -1184,13 +1190,13 @@ export class OperationsService {
             equipoId: item.equipoId,
             equipoNombre: formatEquipmentFullName(equipo, { includeCode: true }),
             tipoTarifa: (tipoTarifaRaw === 'HORA' ? 'HORA' : 'DIA') as 'DIA' | 'HORA',
-            tieneHorometro: Boolean(requiereHorometro),
+            tieneHorometro: Boolean(requiereHorometro && hasHorometroFinal),
             cantidad: item.cantidadRetornada ?? 1,
             precioTarifa: Number(itemContrato?.precioRenta || 0),
             horasPactadas: Number(itemContrato?.horasPactadas || itemContrato?.dias || 0),
             diasPactados: Number(itemContrato?.dias || 1),
             horometroSalida: horoSalidaReal,
-            horometroRetorno: horoFinal,
+            horometroRetorno: hasHorometroFinal ? horoFinal : horoSalidaReal,
             fechaInicioCobro: new Date(fechaInicioCobroItem),
             fechaFinPactada: new Date(fechaFinPactadaContrato),
             fechaRecepcion: fechaRecepcionFisica,
@@ -2158,7 +2164,11 @@ export class OperationsService {
         },
       });
 
-      if (nuevoHoroActual > horoActual || equipoActual.tieneHorometro) {
+      if (
+        horometroFinalActual !== undefined &&
+        horometroFinalActual !== null &&
+        (nuevoHoroActual > horoActual || equipoActual.tieneHorometro)
+      ) {
         await tx.lecturaHorometro.create({
           data: {
             equipoId: equipoActual.id,

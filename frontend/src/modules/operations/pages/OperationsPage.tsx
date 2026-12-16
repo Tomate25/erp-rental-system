@@ -272,10 +272,10 @@ export const OperationsPage: React.FC = () => {
     let fechaProgramada: string;
     if (fecha.includes('T')) {
       fechaProgramada = new Date(fecha).toISOString();
-    } else if (hora) {
-      fechaProgramada = new Date(`${fecha}T${hora}:00`).toISOString();
+    } else if (hora && hora.trim()) {
+      fechaProgramada = new Date(`${fecha}T${hora.trim()}:00`).toISOString();
     } else {
-      fechaProgramada = new Date(`${fecha}T12:00:00`).toISOString();
+      fechaProgramada = `${fecha}T12:00:00.000Z`;
     }
     const solicitud = solicitudesDespacho.find(s =>
       s.contratoId === contract.id && !['COMPLETADA', 'CANCELADA', 'RECHAZADA'].includes(s.estado)
@@ -289,10 +289,10 @@ export const OperationsPage: React.FC = () => {
     let fechaProgramada: string;
     if (fecha.includes('T')) {
       fechaProgramada = new Date(fecha).toISOString();
-    } else if (hora) {
-      fechaProgramada = new Date(`${fecha}T${hora}:00`).toISOString();
+    } else if (hora && hora.trim()) {
+      fechaProgramada = new Date(`${fecha}T${hora.trim()}:00`).toISOString();
     } else {
-      fechaProgramada = new Date(`${fecha}T12:00:00`).toISOString();
+      fechaProgramada = `${fecha}T12:00:00.000Z`;
     }
     await createSolicitudRetorno({ contratoId: contract.id, fechaProgramada });
     await loadData();

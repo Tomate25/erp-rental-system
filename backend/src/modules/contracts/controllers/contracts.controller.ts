@@ -20,6 +20,7 @@ import {
   CreateManualCorteDto,
   UpdateCorteDto,
   ExtendContractDto,
+  ConsolidateCortesDto,
 } from '../dto/create-corte.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -200,6 +201,27 @@ export class ContractsController {
     const data = await this.contractsService.getCortes(id, empresaId);
     return {
       success: true,
+      data,
+    };
+  }
+
+  @Post(':id/cortes/consolidar')
+  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'FACTURACION')
+  async consolidatePendingCortes(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConsolidateCortesDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.contractsService.consolidatePendingCortes(
+      id,
+      dto?.corteIds,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: `${data.totalCortesUnificados} cortes pendientes consolidados en 1 solo corte listo para facturar`,
       data,
     };
   }

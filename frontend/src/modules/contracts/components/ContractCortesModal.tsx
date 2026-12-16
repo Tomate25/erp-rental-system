@@ -8,6 +8,7 @@ import {
   deleteCorte,
   getContractById,
   extendContract,
+  consolidateContractCortes,
 } from '../../operations/services/operations.api';
 import { getContractCortes } from '../../billing/services/billing.api';
 import { isContractContado } from '../utils/contractCondition';
@@ -96,7 +97,10 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
   );
   const [extendPeriodoDiasInput, setExtendPeriodoDiasInput] = useState<string>('15');
   const [extendMotivo, setExtendMotivo] = useState<string>('');
+  const [extendInPlace, setExtendInPlace] = useState<boolean>(true);
   const [isExtending, setIsExtending] = useState(false);
+  const [confirmingConsolidate, setConfirmingConsolidate] = useState(false);
+  const [isConsolidating, setIsConsolidating] = useState(false);
 
   useEffect(() => {
     setExtendNuevaFechaFin((prev) => {
@@ -381,6 +385,13 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
           horasPorDia: Number(horasPorDiaMap[it.id] || it.horasPorDia || 8),
         }));
 
+      const ultimoCorteActual = cortes.length > 0 ? cortes[cortes.length - 1] : null;
+      const ultimoCorteEsPendienteSinFactura = Boolean(
+        ultimoCorteActual &&
+          ultimoCorteActual.estado === 'PENDIENTE' &&
+          !(ultimoCorteActual.facturas || []).some((f: any) => f.estado !== 'CANCELADA'),
+      );
+
       const res = await extendContract(currentContract.id, {
         nuevaFechaFin: extendNuevaFechaFin,
         periodoDias:
@@ -389,11 +400,15 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
             : extendPeriodoDias,
         motivo: extendMotivo.trim() || undefined,
         horasPorDiaPorItem: horasPorDiaPayload.length > 0 ? horasPorDiaPayload : undefined,
+        extenderCortePendiente: ultimoCorteEsPendienteSinFactura && extendInPlace,
       });
 
+      const corteExt = res.ampliacionResumen?.corteExtendido;
       const nuevosCount = res.ampliacionResumen?.cortesCreados?.length ?? extensionPreview.cortes.length;
       setSuccessMsg(
-        `¡Contrato ampliado +${extensionPreview.diasAdicionales} día(s) hasta ${formatDate(extensionPreview.nuevaFechaFin)}! Se agregaron ${nuevosCount} corte(s) pendiente(s) y se actualizó la fecha pactada en Operaciones y Disponibilidad.`,
+        corteExt
+          ? `¡Contrato ampliado +${extensionPreview.diasAdicionales} día(s) hasta ${formatDate(extensionPreview.nuevaFechaFin)}! Se sumó al Corte #${corteExt.numeroCorte} pendiente (${formatCurrency(corteExt.montoNuevo)}) para facturarlo consolidado.`
+          : `¡Contrato ampliado +${extensionPreview.diasAdicionales} día(s) hasta ${formatDate(extensionPreview.nuevaFechaFin)}! Se agregaron ${nuevosCount} corte(s) pendiente(s) y se actualizó la fecha pactada en Operaciones y Disponibilidad.`,
       );
       setExtendMotivo('');
       setShowExtendPanel(false);
@@ -405,6 +420,27 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
       );
     } finally {
       setIsExtending(false);
+    }
+  };
+
+  const handleConsolidatePendingCortes = async () => {
+    setIsConsolidating(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await consolidateContractCortes(currentContract.id);
+      setConfirmingConsolidate(false);
+      setSuccessMsg(
+        `¡${res.totalCortesUnificados} cortes pendientes consolidados en 1 solo corte (${formatCurrency(Number(res.corteConsolidado.monto))}) listo para emitir en una única factura!`,
+      );
+      await loadCortes();
+      onUpdate?.();
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message || 'No se pudieron consolidar los cortes pendientes.',
+      );
+    } finally {
+      setIsConsolidating(false);
     }
   };
 
@@ -712,73 +748,107 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
 
                   {/* Frecuencia de nuevos cortes */}
                   <div className="bg-[#F8FAFC] border border-[#E5E8EE] rounded-2xl p-4 space-y-2.5">
-                    <label className="text-[11px] font-bold text-[#1D2B4E] uppercase tracking-wider block">
-                      Modalidad de cortes adicionales
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border border-[#DCE2EC]">
-                      <button
-                        type="button"
-                        onClick={() => setExtendModoCorte('UNICO')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          extendModoCorte === 'UNICO'
-                            ? 'bg-[#1D2B4E] text-white shadow-xs'
-                            : 'text-[#5F6672] hover:text-[#1D2B4E] hover:bg-slate-50'
-                        }`}
-                      >
-                        1 corte único
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExtendModoCorte('PERIODICO')}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          extendModoCorte === 'PERIODICO'
-                            ? 'bg-[#1D2B4E] text-white shadow-xs'
-                            : 'text-[#5F6672] hover:text-[#1D2B4E] hover:bg-slate-50'
-                        }`}
-                      >
-                        Cada N días
-                      </button>
-                    </div>
+                    {(() => {
+                      const ultimoCorteActual = cortes.length > 0 ? cortes[cortes.length - 1] : null;
+                      const puedeExtenderPendiente = Boolean(
+                        ultimoCorteActual &&
+                          ultimoCorteActual.estado === 'PENDIENTE' &&
+                          !(ultimoCorteActual.facturas || []).some((f: any) => f.estado !== 'CANCELADA'),
+                      );
+                      return (
+                        <>
+                          {puedeExtenderPendiente && ultimoCorteActual && (
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#FFFDF5] border border-[#FDC62B]/60 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={extendInPlace}
+                                onChange={(e) => setExtendInPlace(e.target.checked)}
+                                className="mt-0.5 rounded border-[#DCE2EC] text-[#1D2B4E]"
+                              />
+                              <span className="text-[11px] leading-snug text-[#1D2B4E]">
+                                <strong className="block">
+                                  Sumar días al Corte #{ultimoCorteActual.numeroCorte} pendiente (1 factura consolidada)
+                                </strong>
+                                <span className="text-[#5F6672]">
+                                  Extiende el corte sin facturar actual hasta la nueva fecha fin en lugar de crear un corte adicional.
+                                </span>
+                              </span>
+                            </label>
+                          )}
+                          {(!puedeExtenderPendiente || !extendInPlace) && (
+                            <>
+                              <label className="text-[11px] font-bold text-[#1D2B4E] uppercase tracking-wider block">
+                                Modalidad de cortes adicionales
+                              </label>
+                              <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border border-[#DCE2EC]">
+                                <button
+                                  type="button"
+                                  onClick={() => setExtendModoCorte('UNICO')}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                                    extendModoCorte === 'UNICO'
+                                      ? 'bg-[#1D2B4E] text-white shadow-xs'
+                                      : 'text-[#5F6672] hover:text-[#1D2B4E] hover:bg-slate-50'
+                                  }`}
+                                >
+                                  1 corte único
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExtendModoCorte('PERIODICO')}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                                    extendModoCorte === 'PERIODICO'
+                                      ? 'bg-[#1D2B4E] text-white shadow-xs'
+                                      : 'text-[#5F6672] hover:text-[#1D2B4E] hover:bg-slate-50'
+                                  }`}
+                                >
+                                  Cada N días
+                                </button>
+                              </div>
 
-                    {extendModoCorte === 'PERIODICO' ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={extendPeriodoDiasInput}
-                            onChange={(e) => setExtendPeriodoDiasInput(e.target.value.replace(/\D/g, ''))}
-                            onBlur={() => {
-                              if (!extendPeriodoDiasInput || parseInt(extendPeriodoDiasInput, 10) < 1) {
-                                setExtendPeriodoDiasInput('15');
-                              }
-                            }}
-                            className="precision-input bg-white w-16 text-center text-sm font-bold font-mono text-[#1D2B4E]"
-                          />
-                          <span className="text-xs font-medium text-[#5F6672]">días</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {[7, 15, 20, 30].map((d) => (
-                            <button
-                              key={d}
-                              type="button"
-                              onClick={() => setExtendPeriodoDiasInput(String(d))}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                                Number(extendPeriodoDiasInput) === d
-                                  ? 'bg-[#1A73E8] text-white border-[#1A73E8]'
-                                  : 'bg-white text-[#37474F] border-[#DCE2EC] hover:bg-slate-50'
-                              }`}
-                            >
-                              {d}d
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#5F6672] pt-1">
-                        Un solo corte pendiente por todo el período extendido.
-                      </p>
-                    )}
+                              {extendModoCorte === 'PERIODICO' ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={extendPeriodoDiasInput}
+                                      onChange={(e) => setExtendPeriodoDiasInput(e.target.value.replace(/\D/g, ''))}
+                                      onBlur={() => {
+                                        if (!extendPeriodoDiasInput || parseInt(extendPeriodoDiasInput, 10) < 1) {
+                                          setExtendPeriodoDiasInput('15');
+                                        }
+                                      }}
+                                      className="precision-input bg-white w-16 text-center text-sm font-bold font-mono text-[#1D2B4E]"
+                                    />
+                                    <span className="text-xs font-medium text-[#5F6672]">días</span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {[7, 15, 20, 30].map((d) => (
+                                      <button
+                                        key={d}
+                                        type="button"
+                                        onClick={() => setExtendPeriodoDiasInput(String(d))}
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                          Number(extendPeriodoDiasInput) === d
+                                            ? 'bg-[#1A73E8] text-white border-[#1A73E8]'
+                                            : 'bg-white text-[#37474F] border-[#DCE2EC] hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        {d}d
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-xs text-[#5F6672] pt-1">
+                                  Un solo corte pendiente por todo el período extendido.
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1188,21 +1258,71 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
 
           {/* Listado de Cortes Proyectados / Actuales */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-xs font-black text-[#1B1D22] uppercase tracking-wider flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-[#1A73E8]" />
                 Historial de Cortes Proyectados del Contrato ({cortes.length})
               </h4>
-              {!showConfigPlan && !isContractContado(currentContract) && (
-                <button
-                  type="button"
-                  onClick={() => setShowConfigPlan(true)}
-                  className="text-xs text-[#1A73E8] font-bold hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  <Settings2 className="w-3.5 h-3.5" /> Reconfigurar Cortes
-                </button>
-              )}
-
+              <div className="flex flex-wrap items-center gap-3">
+                {(() => {
+                  const pendientes = cortes.filter(
+                    (c) =>
+                      c.estado === 'PENDIENTE' &&
+                      !(c.facturas || []).some((f: any) => f.estado !== 'CANCELADA'),
+                  );
+                  const sonContiguos =
+                    pendientes.length >= 2 &&
+                    pendientes
+                      .map((p) => cortes.findIndex((c) => c.id === p.id))
+                      .every((idx, i, arr) => i === 0 || idx === arr[i - 1] + 1);
+                  if (!sonContiguos) return null;
+                  if (confirmingConsolidate) {
+                    const suma = pendientes.reduce((s, c) => s + Number(c.monto || 0), 0);
+                    return (
+                      <div className="flex items-center gap-2 bg-[#FFFDF5] border border-[#FDC62B] rounded-xl px-2.5 py-1 text-[11px]">
+                        <span className="font-semibold text-[#1D2B4E]">
+                          ¿Unir {pendientes.length} cortes ({formatCurrency(suma)})?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isConsolidating}
+                          onClick={handleConsolidatePendingCortes}
+                          className="px-2 py-0.5 rounded-lg bg-[#1D2B4E] text-white font-bold hover:bg-[#14203C] cursor-pointer disabled:opacity-50"
+                        >
+                          {isConsolidating ? 'Uniendo...' : 'Sí, consolidar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isConsolidating}
+                          onClick={() => setConfirmingConsolidate(false)}
+                          className="px-2 py-0.5 rounded-lg border border-[#DCE2EC] bg-white text-[#5F6672] font-semibold cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingConsolidate(true)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1D2B4E] hover:bg-[#14203C] text-white text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-[#FDC62B]" />
+                      Consolidar {pendientes.length} pendientes en 1 factura
+                    </button>
+                  );
+                })()}
+                {!showConfigPlan && !isContractContado(currentContract) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowConfigPlan(true)}
+                    className="text-xs text-[#1A73E8] font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" /> Reconfigurar Cortes
+                  </button>
+                )}
+              </div>
             </div>
 
             {isLoading ? (

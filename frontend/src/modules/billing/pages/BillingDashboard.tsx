@@ -33,6 +33,7 @@ import {
 import {
   getReturnSettlements,
   getOvertimeReturns,
+  consolidateContractCortes,
   type LiquidacionRetorno,
   type OvertimeReturnRecord,
 } from '../../operations/services/operations.api';
@@ -146,6 +147,10 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
   const [confirmingCorte, setConfirmingCorte] = useState<CorteFacturacionResumen | null>(null);
   const [isInvoicingCorte, setIsInvoicingCorte] = useState(false);
 
+  // Modal BM de confirmación para consolidar cortes pendientes en 1 factura
+  const [consolidatingPedido, setConsolidatingPedido] = useState<PedidoGrupo | null>(null);
+  const [isConsolidatingCortes, setIsConsolidatingCortes] = useState(false);
+
   // Filtros y sub-pestañas para Organización de Facturas
   const [invoiceSubTab, setInvoiceSubTab] = useState<'ALL' | 'NEW' | 'CREDIT_CORTES' | 'PAID'>('ALL');
   const [invoiceSearch, setInvoiceSearch] = useState('');
@@ -214,11 +219,39 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
         setAbonoInvoice(null);
       } else if (confirmingCorte && !isInvoicingCorte) {
         setConfirmingCorte(null);
+      } else if (consolidatingPedido && !isConsolidatingCortes) {
+        setConsolidatingPedido(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [abonoInvoice, isSubmittingAbono, confirmingCorte, isInvoicingCorte]);
+  }, [abonoInvoice, isSubmittingAbono, confirmingCorte, isInvoicingCorte, consolidatingPedido, isConsolidatingCortes]);
+
+  const handleConfirmConsolidateCortes = async () => {
+    if (!consolidatingPedido) return;
+    setIsConsolidatingCortes(true);
+    setBillingNotice(null);
+    try {
+      const pending = consolidatingPedido.cortes.filter((c) => c.estado === 'PENDIENTE');
+      const res = await consolidateContractCortes(
+        consolidatingPedido.id,
+        pending.map((c) => c.id),
+      );
+      setConsolidatingPedido(null);
+      await fetchData(false);
+      setBillingNotice({
+        type: 'success',
+        message: `${res.totalCortesUnificados} cortes pendientes de ${consolidatingPedido.codigo} fueron consolidados en 1 solo corte por ${formatCurrency(Number(res.corteConsolidado.monto))}. Ya puedes emitir la factura única.`,
+      });
+    } catch (err: any) {
+      setBillingNotice({
+        type: 'error',
+        message: serverErrorMessage(err, 'No se pudieron consolidar los cortes pendientes.'),
+      });
+    } finally {
+      setIsConsolidatingCortes(false);
+    }
+  };
 
   // Resolver factura completa (incluyendo pagos/detalle) al abrir desde cualquier subvista
   const handleOpenInvoice = (inv: Factura) => {
@@ -908,6 +941,7 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
             onOpenReceipt={(data) => setViewingReceipt(data)}
             onRegisterPayment={(inv) => handleOpenAbonoModal(inv)}
             onInvoiceCorte={(corteId) => handleInvoiceCorteDirect(corteId)}
+            onConsolidateCortes={(pedido) => setConsolidatingPedido(pedido)}
             canManage={canInvoiceDamage}
           />
         ) : activeTab === 'DAMAGES' ? (
@@ -1615,6 +1649,94 @@ export const BillingDashboard: React.FC<{ canEditRepair?: boolean; canInvoiceDam
           </div>
         </div>
       )}
+
+      {/* Modal BM: Confirmar Consolidación de Cortes Pendientes en 1 Factura */}
+      {consolidatingPedido && (() => {
+        const pendientes = consolidatingPedido.cortes.filter((c) => c.estado === 'PENDIENTE');
+        const primero = pendientes[0];
+        const ultimo = pendientes[pendientes.length - 1];
+        const montoTotal = pendientes.reduce((s, c) => s + (Number(c.monto) || 0), 0);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#1D2B4E]/50 backdrop-blur-xs p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="consolidate-cortes-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !isConsolidatingCortes) setConsolidatingPedido(null);
+            }}
+          >
+            <div className="bg-white rounded-2xl border border-[#DCE2EC] shadow-2xl w-full max-w-md overflow-hidden">
+              <div className="px-5 py-4 bg-[#1D2B4E] border-b-2 border-[#FDC62B] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 rounded-xl bg-white/10 text-[#FDC62B] shrink-0">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 id="consolidate-cortes-title" className="font-bold text-white text-sm leading-tight">
+                      Consolidar cortes en 1 sola factura
+                    </h3>
+                    <p className="text-[11px] text-white/75 truncate">
+                      {consolidatingPedido.codigo} · {consolidatingPedido.cliente.nombre}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isConsolidatingCortes}
+                  onClick={() => setConsolidatingPedido(null)}
+                  className="p-1.5 text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+                  aria-label="Cerrar modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-4 text-xs">
+                <p className="text-[#4A5568] leading-relaxed">
+                  Se unificarán <strong className="text-[#1D2B4E]">{pendientes.length} cortes pendientes</strong> en un único corte listo para facturar con todo el período y monto consolidado:
+                </p>
+                <div className="bg-[#F8FAFC] border border-[#DCE2EC] rounded-xl p-3.5 space-y-2 tabular-nums">
+                  <div className="flex justify-between">
+                    <span className="text-[#686B76]">Período consolidado</span>
+                    <span className="font-semibold text-[#1D2B4E]">
+                      {primero ? formatShortDate(primero.fechaInicio) : '—'} — {ultimo ? formatShortDate(ultimo.fechaFin) : '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#686B76]">Cortes a unificar</span>
+                    <span className="font-semibold text-[#1D2B4E]">
+                      {pendientes.map((c) => `#${c.numeroCorte}`).join(' + ')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-[#E5E8EE] text-sm font-bold">
+                    <span className="text-[#1D2B4E]">Total consolidado</span>
+                    <span className="text-emerald-700">{formatCurrency(montoTotal)}</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E5E8EE]">
+                  <button
+                    type="button"
+                    disabled={isConsolidatingCortes}
+                    onClick={() => setConsolidatingPedido(null)}
+                    className="btn-precision-outline text-xs py-2 px-4 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isConsolidatingCortes}
+                    onClick={handleConfirmConsolidateCortes}
+                    className="btn-precision-primary text-xs py-2 px-4 cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[#FDC62B]" />
+                    {isConsolidatingCortes ? 'Consolidando...' : 'Confirmar consolidación'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal BM para Registrar Pago / Abono */}
       {abonoInvoice && abonoLivePreview && (

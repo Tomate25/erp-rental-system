@@ -83,6 +83,23 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
   // Procesamiento de tareas operativas pendientes de patio
   const realTasks: OperationTask[] = [];
 
+  const isDateOnlySentinel = (dateValue: string, date: Date): boolean => {
+    if (!dateValue.includes('T')) return true;
+    const utcH = date.getUTCHours();
+    const utcM = date.getUTCMinutes();
+    const utcS = date.getUTCSeconds();
+    if ((utcH === 12 || utcH === 0) && utcM === 0 && utcS === 0) {
+      return true;
+    }
+    const localH = date.getHours();
+    const localM = date.getMinutes();
+    const localS = date.getSeconds();
+    if (localH === 0 && localM === 0 && localS === 0) {
+      return true;
+    }
+    return false;
+  };
+
   const schedule = (dateValue?: string | null) => {
     if (!dateValue) return null;
     const date = new Date(dateValue);
@@ -115,16 +132,16 @@ export const OperationsBoard: React.FC<OperationsBoardProps> = ({
       fechaStr = date.toLocaleDateString('es-NI', { weekday: 'short', day: 'numeric', month: 'short' });
     }
 
-    const rawHours = date.getHours();
-    const rawMinutes = date.getMinutes();
-    const hasSpecificTime = !(rawHours === 0 && rawMinutes === 0) && !(rawHours === 12 && rawMinutes === 0);
-    const horaStr = date.toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const isSentinel = isDateOnlySentinel(dateValue, date);
+    const horaStr = isSentinel
+      ? ''
+      : date.toLocaleTimeString('es-NI', { hour: '2-digit', minute: '2-digit', hour12: true });
     const fechaCompletaStr = date.toLocaleDateString('es-NI', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
     return {
       periodoColumna,
       fechaStr,
-      horaStr: hasSpecificTime ? horaStr : (dateValue.includes('T') && !dateValue.includes('T00:00:00') ? horaStr : ''),
+      horaStr,
       fechaCompletaStr,
       isOverdue,
     };
@@ -490,9 +507,14 @@ const OperationOrderCard: React.FC<OperationOrderCardProps> = ({
   };
 
   const localTime = (value?: string) => {
-    if (!value) return '08:00';
+    if (!value || !value.includes('T')) return '';
     const d = new Date(value);
-    if (isNaN(d.getTime())) return '08:00';
+    if (isNaN(d.getTime())) return '';
+    const utcH = d.getUTCHours();
+    const utcM = d.getUTCMinutes();
+    const utcS = d.getUTCSeconds();
+    if ((utcH === 12 || utcH === 0) && utcM === 0 && utcS === 0) return '';
+    if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) return '';
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
@@ -553,7 +575,10 @@ const OperationOrderCard: React.FC<OperationOrderCardProps> = ({
           )}
         </div>
         <span className={`inline-flex items-center gap-1 text-xs font-semibold ${task.isOverdue ? 'text-red-700' : 'text-precision-secondary'}`}>
-          <Calendar aria-hidden="true" className="h-4 w-4" />{task.fechaStr}{task.horaStr && <span>· {task.horaStr}</span>}
+          <Calendar aria-hidden="true" className="h-4 w-4" />
+          {task.fechaStr}
+          {task.periodoColumna === 'VENCIDO' && task.fechaCompletaStr && <span>· {task.fechaCompletaStr}</span>}
+          {task.horaStr && <span>· {task.horaStr}</span>}
         </span>
       </header>
       <div>
@@ -606,7 +631,7 @@ const OperationOrderCard: React.FC<OperationOrderCardProps> = ({
             <label className="text-xs font-medium text-precision-secondary">Fecha de {isDespacho ? 'salida' : 'retorno'}
               <input type="date" value={scheduleDate} onChange={e => setScheduleDate(e.target.value)} className="precision-input mt-1 h-10 w-full text-sm" aria-label={isDespacho ? 'Fecha programada de salida' : 'Fecha programada de retorno'} />
             </label>
-            <label className="text-xs font-medium text-precision-secondary">Hora de {isDespacho ? 'salida' : 'retorno'}
+            <label className="text-xs font-medium text-precision-secondary">Hora de {isDespacho ? 'salida' : 'retorno'} (opcional)
               <input type="time" value={scheduleTime} onChange={e => setScheduleTime(e.target.value)} className="precision-input mt-1 h-10 w-full text-sm" aria-label={isDespacho ? 'Hora programada de salida' : 'Hora programada de retorno'} />
             </label>
           </div>

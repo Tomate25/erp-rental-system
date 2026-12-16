@@ -1142,9 +1142,162 @@ export class ContractsService {
   async getCortes(contratoId: string, empresaId: string) {
     await this.findOne(contratoId, empresaId);
     return this.prisma.corteFacturacion.findMany({
-      where: { contratoId },
+      where: {
+        contratoId,
+        estado: { not: EstadoCorteFacturacion.ANULADO },
+      },
       include: { facturas: true },
       orderBy: { numeroCorte: 'asc' },
+    });
+  }
+
+  /**
+   * Consolida 2 o más cortes PENDIENTE contiguos de un contrato en un único corte
+   * para emitir una sola factura consolidada. Los cortes absorbidos se marcan ANULADO
+   * (sin borrar registros ni romper referencias con facturas anuladas previas).
+   */
+  async consolidatePendingCortes(
+    contratoId: string,
+    corteIds: string[] | undefined,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    assertEmpresaId(empresaId);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT c.id FROM "contratos" c JOIN "sucursales" s ON s.id = c.sucursal_id WHERE c.id = ${contratoId} AND s.empresa_id = ${empresaId} FOR UPDATE OF c`;
+
+      const contrato = await tx.contrato.findFirst({
+        where: { id: contratoId, sucursal: { empresaId } },
+        include: {
+          cortesFacturacion: {
+            where: { estado: { not: EstadoCorteFacturacion.ANULADO } },
+            include: {
+              facturas: { select: { id: true, folio: true, estado: true } },
+            },
+            orderBy: { numeroCorte: 'asc' },
+          },
+        },
+      });
+      if (!contrato) {
+        throw new NotFoundException(`No se encontró el contrato con ID: ${contratoId}`);
+      }
+
+      const activos = contrato.cortesFacturacion || [];
+      const hasActiveInvoice = (c: (typeof activos)[number]) =>
+        (c.facturas || []).some((f) => f.estado !== EstadoFactura.CANCELADA);
+
+      let seleccionados: typeof activos;
+      if (Array.isArray(corteIds) && corteIds.length > 0) {
+        const wanted = new Set(corteIds);
+        seleccionados = activos.filter((c) => wanted.has(c.id));
+        if (seleccionados.length !== wanted.size) {
+          throw new BadRequestException(
+            'Uno o más cortes seleccionados no existen o ya fueron anulados.',
+          );
+        }
+      } else {
+        seleccionados = activos.filter(
+          (c) => c.estado === EstadoCorteFacturacion.PENDIENTE && !hasActiveInvoice(c),
+        );
+      }
+
+      if (seleccionados.length < 2) {
+        throw new BadRequestException(
+          'Se necesitan al menos 2 cortes pendientes sin facturar para consolidar en una sola factura.',
+        );
+      }
+
+      for (const c of seleccionados) {
+        if (c.estado !== EstadoCorteFacturacion.PENDIENTE || hasActiveInvoice(c)) {
+          throw new BadRequestException(
+            `El corte #${c.numeroCorte} ya tiene una factura vigente y no puede consolidarse. Anule primero la factura desde el Centro de Anulaciones.`,
+          );
+        }
+      }
+
+      // Verificar que los cortes seleccionados sean contiguos (sin un corte FACTURADO en medio)
+      const indices = seleccionados.map((s) => activos.findIndex((a) => a.id === s.id));
+      for (let i = 1; i < indices.length; i++) {
+        if (indices[i] !== indices[i - 1] + 1) {
+          throw new BadRequestException(
+            'Solo se pueden consolidar cortes pendientes consecutivos sin cortes facturados intermedios.',
+          );
+        }
+      }
+
+      const principal = seleccionados[0];
+      const absorbidos = seleccionados.slice(1);
+      const ultimo = seleccionados[seleccionados.length - 1];
+      const montoConsolidado = roundMoney(
+        seleccionados.reduce((sum, c) => sum + Number(c.monto || 0), 0),
+      );
+
+      const corteConsolidado = await tx.corteFacturacion.update({
+        where: { id: principal.id },
+        data: {
+          fechaInicio: principal.fechaInicio,
+          fechaFin: ultimo.fechaFin,
+          monto: montoConsolidado,
+          estado: EstadoCorteFacturacion.PENDIENTE,
+        },
+      });
+
+      for (const abs of absorbidos) {
+        await tx.corteFacturacion.update({
+          where: { id: abs.id },
+          data: { estado: EstadoCorteFacturacion.ANULADO },
+        });
+      }
+
+      // Renumerar únicamente los cortes pendientes posteriores para mantener secuencia limpia
+      const restantes = await tx.corteFacturacion.findMany({
+        where: {
+          contratoId: contrato.id,
+          estado: { not: EstadoCorteFacturacion.ANULADO },
+        },
+        orderBy: [{ fechaInicio: 'asc' }, { numeroCorte: 'asc' }],
+      });
+      for (let i = 0; i < restantes.length; i++) {
+        const expected = i + 1;
+        if (
+          restantes[i].numeroCorte !== expected &&
+          restantes[i].estado === EstadoCorteFacturacion.PENDIENTE
+        ) {
+          await tx.corteFacturacion.update({
+            where: { id: restantes[i].id },
+            data: { numeroCorte: expected },
+          });
+        }
+      }
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'CORTES_CONSOLIDADOS',
+        entidadTipo: 'CONTRATO',
+        entidadId: contrato.id,
+        detalles: {
+          codigo: contrato.codigo,
+          cortePrincipalId: principal.id,
+          cortesAbsorbidosIds: absorbidos.map((a) => a.id),
+          fechaInicio: principal.fechaInicio.toISOString(),
+          fechaFin: ultimo.fechaFin.toISOString(),
+          montoConsolidado,
+          totalCortesUnificados: seleccionados.length,
+        },
+      });
+
+      return {
+        corteConsolidado,
+        cortesAbsorbidos: absorbidos.map((a) => ({
+          id: a.id,
+          numeroCorte: a.numeroCorte,
+          fechaInicio: a.fechaInicio,
+          fechaFin: a.fechaFin,
+          monto: Number(a.monto || 0),
+        })),
+        totalCortesUnificados: seleccionados.length,
+      };
     });
   }
 
@@ -1586,6 +1739,9 @@ export class ContractsService {
             },
           },
           cortesFacturacion: {
+            include: {
+              facturas: { select: { id: true, estado: true } },
+            },
             orderBy: { numeroCorte: 'asc' },
           },
           despachos: {
@@ -1802,26 +1958,78 @@ export class ContractsService {
         },
       });
 
-      // Generar nuevos cortes PENDIENTE para el tramo ampliado preservando todos los cortes previos
-      if (diasParaCortes >= 1 && (dailyRate !== null || montoAdicional > 0)) {
-        const esContado = isContractContado(contrato);
-        const effectivePeriodoDias = dto.periodoDias
-          ? Math.max(1, dto.periodoDias)
-          : esContado
-            ? diasParaCortes
-            : Math.min(30, diasParaCortes);
+      // Generar nuevos cortes PENDIENTE o extender el último corte PENDIENTE si así se solicitó
+      let corteExtendido: {
+        id: string;
+        numeroCorte: number;
+        fechaInicio: Date;
+        fechaFin: Date;
+        montoAnterior: number;
+        montoNuevo: number;
+      } | null = null;
 
-        await this.generateCortesForContractTx(
-          tx,
-          contrato.id,
-          effectivePeriodoDias,
-          montoAdicional,
-          inicioNuevosCortes,
-          nuevaFechaFinDate,
-          esContado && !dto.periodoDias ? 1 : dto.cantidadCortes,
-          maxNumeroCorte,
-          dailyRate,
-        );
+      const ultimoTieneFacturaActiva = Boolean(
+        ultimoCorte &&
+          ((ultimoCorte as any).facturas || []).some(
+            (f: any) => f.estado !== EstadoFactura.CANCELADA,
+          ),
+      );
+      const puedeExtenderUltimoPendiente = Boolean(
+        dto.extenderCortePendiente &&
+          ultimoCorte &&
+          ultimoCorte.estado === EstadoCorteFacturacion.PENDIENTE &&
+          !ultimoTieneFacturaActiva &&
+          tx.corteFacturacion?.update,
+      );
+
+      if (diasParaCortes >= 1 && (dailyRate !== null || montoAdicional > 0)) {
+        if (puedeExtenderUltimoPendiente && ultimoCorte) {
+          const montoAnterior = Number(ultimoCorte.monto || 0);
+          const diasConsolidados = cutDays(
+            new Date(ultimoCorte.fechaInicio),
+            nuevaFechaFinDate,
+          );
+          const montoNuevo =
+            dailyRate !== null && diasConsolidados >= 1
+              ? roundMoney(dailyRate * diasConsolidados)
+              : roundMoney(montoAnterior + montoAdicional);
+
+          await tx.corteFacturacion.update({
+            where: { id: ultimoCorte.id },
+            data: {
+              fechaFin: nuevaFechaFinDate,
+              monto: montoNuevo,
+            },
+          });
+
+          corteExtendido = {
+            id: ultimoCorte.id,
+            numeroCorte: ultimoCorte.numeroCorte,
+            fechaInicio: new Date(ultimoCorte.fechaInicio),
+            fechaFin: nuevaFechaFinDate,
+            montoAnterior,
+            montoNuevo,
+          };
+        } else {
+          const esContado = isContractContado(contrato);
+          const effectivePeriodoDias = dto.periodoDias
+            ? Math.max(1, dto.periodoDias)
+            : esContado
+              ? diasParaCortes
+              : Math.min(30, diasParaCortes);
+
+          await this.generateCortesForContractTx(
+            tx,
+            contrato.id,
+            effectivePeriodoDias,
+            montoAdicional,
+            inicioNuevosCortes,
+            nuevaFechaFinDate,
+            esContado && !dto.periodoDias ? 1 : dto.cantidadCortes,
+            maxNumeroCorte,
+            dailyRate,
+          );
+        }
       }
 
       // Sincronizar Reservas activas para reflejar la ocupación extendida en Disponibilidad
@@ -1891,6 +2099,7 @@ export class ContractsService {
           periodoDias: dto.periodoDias ?? null,
           motivo: motivoClean || null,
           cortesCreados,
+          corteExtendido,
           reservasActualizadas: reservasRes?.count ?? 0,
           solicitudesRetornoActualizadas,
         },
@@ -1934,6 +2143,7 @@ export class ContractsService {
           tarifaDiaria: dailyRate !== null ? roundMoney(dailyRate) : null,
           montoAdicional,
           cortesCreados,
+          corteExtendido,
           reservasActualizadas: reservasRes?.count ?? 0,
           solicitudesRetornoActualizadas,
         },

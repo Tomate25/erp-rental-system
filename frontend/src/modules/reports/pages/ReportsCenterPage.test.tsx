@@ -198,13 +198,17 @@ describe('ReportsCenterPage & Componentes de Reportes / Anulación', () => {
     expect(html).toContain('110201');
     expect(html).toContain('Partida Cuadrada ✓');
     expect(html).toContain('Confirmar Anulación');
+    expect(html).toContain('Consolidación de cortes en factura única');
   });
 
-  it('renderiza DocumentVoidingCenter con accesos rápidos a documentos principales y reglas de protección', () => {
+  it('renderiza DocumentVoidingCenter con accesos rápidos a documentos principales, KPIs ejecutivos y reglas de protección', () => {
     const html = renderToStaticMarkup(
       <DocumentVoidingCenter canExecuteVoiding={true} />,
     );
 
+    expect(html).toContain('Documentos en Vista');
+    expect(html).toContain('Vigentes / Anulables');
+    expect(html).toContain('Anulados en Vista');
     expect(html).toContain('Principales (5)');
     expect(html).toContain('Facturas');
     expect(html).toContain('Recibos de Caja');

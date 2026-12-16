@@ -62,6 +62,7 @@ export interface CompraInsumo {
   estadoPago: EstadoPagoCompra;
   montoPagado: number;
   notas?: string | null;
+  sucursal?: { id: string; nombre: string } | null;
   proveedor?: { id: string; nombre: string; telefono?: string | null } | null;
   items: CompraInsumoItemRow[];
   pagos?: PagoCompraItem[];

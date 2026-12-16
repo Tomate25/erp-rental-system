@@ -181,4 +181,69 @@ describe('OperationsBoard', () => {
       vi.useRealTimers();
     }
   });
+
+  it('oculta la hora falsa 06:00 a. m. en fechas de contrato T12:00:00.000Z y muestra la fecha real al estar vencido', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-16T15:00:00.000Z'));
+    try {
+      const sentinelContract = {
+        ...mockContracts[0],
+        id: 'ctr-sentinel',
+        codigo: 'CTR-2026-0003',
+        fechaInicio: '2026-12-11T12:00:00.000Z',
+        fechaFin: '2026-12-11T12:00:00.000Z',
+      };
+      const html = renderToStaticMarkup(
+        <OperationsBoard
+          contracts={[sentinelContract]}
+          despachos={[]}
+          retornos={[]}
+          solicitudesDespacho={[]}
+          onProcessDespacho={vi.fn()}
+          onProcessRetorno={vi.fn()}
+        />,
+      );
+      expect(html).toContain('Vencido (5d)');
+      expect(html).toContain('11/12/2026');
+      expect(html).not.toMatch(/06:00/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('muestra la hora cuando existe una solicitud con hora específica programada', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-16T15:00:00.000Z'));
+    try {
+      const html = renderToStaticMarkup(
+        <OperationsBoard
+          contracts={[
+            {
+              ...mockContracts[0],
+              id: 'ctr-timed',
+              codigo: 'CTR-TIMED',
+              fechaInicio: '2026-12-16T12:00:00.000Z',
+            },
+          ]}
+          despachos={[]}
+          retornos={[]}
+          solicitudesDespacho={[
+            {
+              id: 'sol-1',
+              codigo: 'SOL-1',
+              contratoId: 'ctr-timed',
+              estado: 'PENDIENTE',
+              fechaProgramada: '2026-12-16T15:30:00.000Z',
+            } as any,
+          ]}
+          onProcessDespacho={vi.fn()}
+          onProcessRetorno={vi.fn()}
+        />,
+      );
+      expect(html).toContain('Hoy');
+      expect(html).toMatch(/09:30|15:30/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

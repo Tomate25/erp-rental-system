@@ -79,6 +79,7 @@ export interface ExtendContractPayload {
   cantidadCortes?: number;
   motivo?: string;
   horasPorDiaPorItem?: HorasPorDiaItem[];
+  extenderCortePendiente?: boolean;
 }
 
 export interface Contract {
@@ -354,6 +355,28 @@ export const extendContract = async (
 export const getCortes = async (contratoId: string): Promise<CorteFacturacion[]> => {
   const response = await api.get(`/contracts/${contratoId}/cortes`);
   return extractArray<CorteFacturacion>(response.data);
+};
+
+export interface ConsolidateCortesResult {
+  corteConsolidado: CorteFacturacion;
+  cortesAbsorbidos: Array<{
+    id: string;
+    numeroCorte: number;
+    fechaInicio: string;
+    fechaFin: string;
+    monto: number;
+  }>;
+  totalCortesUnificados: number;
+}
+
+export const consolidateContractCortes = async (
+  contratoId: string,
+  corteIds?: string[],
+): Promise<ConsolidateCortesResult> => {
+  const response = await api.post(`/contracts/${contratoId}/cortes/consolidar`, {
+    ...(corteIds && corteIds.length > 0 ? { corteIds } : {}),
+  });
+  return extractObject<ConsolidateCortesResult>(response.data);
 };
 
 export const createManualCorte = async (contratoId: string, fechaCorte: string, monto?: number): Promise<CorteFacturacion> => {

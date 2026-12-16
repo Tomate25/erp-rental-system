@@ -1,0 +1,308 @@
+.compra-print-preview {
+  min-height: 100vh;
+  padding: 20px;
+  background: #edf0f2;
+  color: #111;
+}
+
+.compra-print-controls {
+  width: min(100%, 8.5in);
+  margin: 0 auto 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #dce2ec;
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.compra-print-controls-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.compra-print-controls-fields label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4a5568;
+}
+
+.compra-print-controls-fields input {
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #1d2b4e;
+  width: 170px;
+}
+
+.compra-print-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: #fff;
+  border: 1px solid #b5bcc5;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1d2b4e;
+  cursor: pointer;
+}
+
+.compra-print-btn-primary {
+  background: #1d2b4e;
+  color: #fff;
+  border-color: #1d2b4e;
+}
+
+.compra-paper {
+  box-sizing: border-box;
+  width: 8.5in;
+  min-height: 10.6in;
+  padding: 0.45in 0.5in 0.5in;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 10px;
+  color: #111;
+  display: flex;
+  flex-direction: column;
+}
+
+.compra-doc-header {
+  display: grid;
+  grid-template-columns: 150px 1fr 150px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.compra-doc-logo {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.compra-doc-logo img {
+  max-height: 50px;
+  max-width: 140px;
+  object-fit: contain;
+}
+
+.compra-doc-title-block {
+  text-align: center;
+}
+
+.compra-doc-company {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.compra-doc-subtitle {
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 3px;
+}
+
+.compra-doc-meta-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 6px 24px;
+  margin-bottom: 12px;
+  font-size: 10px;
+}
+
+.compra-meta-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 6px;
+  align-items: baseline;
+  line-height: 1.5;
+}
+
+.compra-meta-label {
+  font-weight: 700;
+  color: #222;
+}
+
+.compra-meta-value {
+  color: #111;
+  word-break: break-word;
+}
+
+.compra-meta-full {
+  grid-column: 1 / -1;
+}
+
+.compra-doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 4px;
+  font-size: 9.5px;
+}
+
+.compra-doc-table thead th {
+  border-top: 1.5px solid #222;
+  border-bottom: 1.5px solid #222;
+  padding: 5px 6px;
+  font-weight: 700;
+  text-align: left;
+  letter-spacing: 0.03em;
+}
+
+.compra-doc-table thead th.num,
+.compra-doc-table tbody td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.compra-doc-table thead th.center,
+.compra-doc-table tbody td.center {
+  text-align: center;
+}
+
+.compra-subhead-row td {
+  padding: 6px 6px 4px;
+  font-weight: 700;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid #999;
+}
+
+.compra-item-row td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.compra-totals-section {
+  margin-top: 6px;
+  border-top: 1.5px solid #222;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-size: 10px;
+}
+
+.compra-total-line {
+  display: grid;
+  grid-template-columns: 160px 115px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.compra-total-line.grand {
+  font-size: 11px;
+  font-weight: 700;
+  padding-top: 3px;
+  border-top: 1px solid #222;
+}
+
+.compra-void-watermark {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1.5px solid #b91c1c;
+  color: #b91c1c;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+.compra-signatures-footer {
+  margin-top: auto;
+  padding-top: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.compra-sig-row-3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 18px;
+}
+
+.compra-sig-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+}
+
+.compra-sig-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.compra-sig-field span {
+  white-space: nowrap;
+}
+
+.compra-sig-line {
+  flex: 1;
+  border-bottom: 1px solid #111;
+  min-height: 14px;
+}
+
+@media print {
+  @page {
+    size: letter portrait;
+    margin: 0;
+  }
+
+  html,
+  body,
+  #root {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  .compra-print-preview {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    padding: 0;
+    background: #fff !important;
+    overflow: visible;
+  }
+
+  .compra-print-controls {
+    display: none !important;
+  }
+
+  .compra-paper {
+    margin: 0;
+    box-shadow: none;
+    width: 8.5in;
+    min-height: 10.6in;
+    break-inside: avoid;
+  }
+
+  * {
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+}

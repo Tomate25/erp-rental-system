@@ -1,6 +1,7 @@
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsInt,
   IsNotEmpty,
@@ -145,4 +146,16 @@ export class ExtendContractDto {
   @IsOptional()
   @ArrayMaxSize(LIMITS.ITEMS_MAX)
   horasPorDiaPorItem?: HorasPorDiaItemDto[];
+
+  @IsBoolean()
+  @IsOptional()
+  extenderCortePendiente?: boolean;
+}
+
+export class ConsolidateCortesDto {
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @IsOptional()
+  @ArrayMaxSize(120)
+  corteIds?: string[];
 }

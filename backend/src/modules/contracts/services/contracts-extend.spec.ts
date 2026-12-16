@@ -340,4 +340,119 @@ describe('ContractsService.extendContract (Ampliación de Contrato)', () => {
       service.extendContract(contratoId, { nuevaFechaFin: '2026-12-20' }, empresaId, usuarioId),
     ).rejects.toThrow(NotFoundException);
   });
+
+  it('extiende el último corte PENDIENTE sin crear uno separado cuando extenderCortePendiente es true', async () => {
+    const { service, tx, createdCortes } = buildTxMocks({
+      cortesFacturacion: [
+        {
+          id: 'corte-pend-1',
+          contratoId,
+          numeroCorte: 1,
+          fechaInicio: new Date('2026-12-04T12:00:00.000Z'),
+          fechaFin: new Date('2026-12-14T12:00:00.000Z'),
+          monto: 11500,
+          estado: EstadoCorteFacturacion.PENDIENTE,
+          facturas: [],
+        },
+      ],
+    });
+    tx.corteFacturacion.update = jest.fn().mockImplementation(async ({ where, data }) => ({
+      id: where.id,
+      ...data,
+    }));
+
+    const result: any = await service.extendContract(
+      contratoId,
+      { nuevaFechaFin: '2026-12-16', extenderCortePendiente: true },
+      empresaId,
+      usuarioId,
+    );
+
+    expect(createdCortes).toHaveLength(0);
+    expect(tx.corteFacturacion.update).toHaveBeenCalledWith({
+      where: { id: 'corte-pend-1' },
+      data: {
+        fechaFin: new Date('2026-12-16T12:00:00.000Z'),
+        monto: 13800, // 12 días * 1150
+      },
+    });
+    expect(result.ampliacionResumen.corteExtendido).toMatchObject({
+      id: 'corte-pend-1',
+      numeroCorte: 1,
+      montoAnterior: 11500,
+      montoNuevo: 13800,
+    });
+  });
+
+  it('consolida 2 cortes PENDIENTE contiguos (incluso si el #1 tuvo factura CANCELADA) en 1 solo corte', async () => {
+    const updatedCortes: any[] = [];
+    const corte1 = {
+      id: 'corte-1',
+      contratoId,
+      numeroCorte: 1,
+      fechaInicio: new Date('2026-12-12T12:00:00.000Z'),
+      fechaFin: new Date('2026-12-14T12:00:00.000Z'),
+      monto: 3201.6,
+      estado: EstadoCorteFacturacion.PENDIENTE,
+      facturas: [{ id: 'fac-10052', folio: '10052', estado: 'CANCELADA' }],
+    };
+    const corte2 = {
+      id: 'corte-2',
+      contratoId,
+      numeroCorte: 2,
+      fechaInicio: new Date('2026-12-14T12:00:00.000Z'),
+      fechaFin: new Date('2026-12-16T12:00:00.000Z'),
+      monto: 3201.6,
+      estado: EstadoCorteFacturacion.PENDIENTE,
+      facturas: [],
+    };
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      contrato: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: contratoId,
+          codigo: 'CTR-2026-0009',
+          cortesFacturacion: [corte1, corte2],
+        }),
+      },
+      corteFacturacion: {
+        update: jest.fn().mockImplementation(async ({ where, data }) => {
+          updatedCortes.push({ id: where.id, ...data });
+          return { id: where.id, numeroCorte: 1, ...data };
+        }),
+        findMany: jest.fn().mockResolvedValue([
+          { ...corte1, fechaFin: corte2.fechaFin, monto: 6403.2 },
+        ]),
+      },
+      auditoria: { create: jest.fn().mockResolvedValue({ id: 'aud-c' }) },
+    };
+    const prisma: any = {
+      $transaction: jest.fn().mockImplementation(async (cb) => cb(tx)),
+    };
+    const service = new ContractsService(prisma);
+
+    const res = await service.consolidatePendingCortes(
+      contratoId,
+      undefined,
+      empresaId,
+      usuarioId,
+    );
+
+    expect(res.totalCortesUnificados).toBe(2);
+    expect(updatedCortes).toContainEqual(
+      expect.objectContaining({
+        id: 'corte-1',
+        fechaInicio: corte1.fechaInicio,
+        fechaFin: corte2.fechaFin,
+        monto: 6403.2,
+        estado: EstadoCorteFacturacion.PENDIENTE,
+      }),
+    );
+    expect(updatedCortes).toContainEqual(
+      expect.objectContaining({
+        id: 'corte-2',
+        estado: EstadoCorteFacturacion.ANULADO,
+      }),
+    );
+  });
 });

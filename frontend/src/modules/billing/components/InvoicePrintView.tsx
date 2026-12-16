@@ -15,6 +15,7 @@ interface InvoicePrintItem {
   key: string;
   quantity: number;
   description: string;
+  meta?: string;
   unitPrice: number;
   total: number;
 }
@@ -22,12 +23,44 @@ interface InvoicePrintItem {
 const money = (value: number) =>
   `C$ ${Number(value || 0).toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+const formatPrintDate = (value?: string | null) => {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('es-NI', {
+    timeZone: 'America/Managua',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
+};
+
+const formatUnitsCount = (value: number) => {
+  const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+};
+
 export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onBack }) => {
   const companyProfile = useCompanyProfile();
   const docCompany = resolveDocumentCompany(companyProfile, factura.empresa as any);
   const issueDate = new Date(factura.fechaEmision);
   const items: InvoicePrintItem[] = [];
   const contratoCodigo = factura.contrato?.codigo || '';
+  const cortePeriodoTexto =
+    factura.corte?.fechaInicio && factura.corte?.fechaFin
+      ? `${formatPrintDate(factura.corte.fechaInicio)} al ${formatPrintDate(factura.corte.fechaFin)}`
+      : '';
+  const corteDiasCalendario =
+    factura.corte?.fechaInicio && factura.corte?.fechaFin
+      ? Math.max(
+          1,
+          Math.round(
+            (new Date(factura.corte.fechaFin).getTime() -
+              new Date(factura.corte.fechaInicio).getTime()) /
+              86400000,
+          ),
+        )
+      : 0;
 
   const contratoItemsByEquipo = new Map<string, any>();
   if (Array.isArray(factura.contrato?.items)) {
@@ -79,10 +112,40 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
             return `${hasCode ? '' : code}${rawDesc}${hasSerial ? '' : serial}`;
           })();
 
+      const unidadesTotales = Number(line.unidades) || 0;
+      const unidadTipo = line.unidad === 'HORA' ? 'HORA' : 'DIA';
+      const unidadesPorEquipo =
+        unidadesTotales > 0 && qty > 0 ? unidadesTotales / qty : corteDiasCalendario;
+      const unidadLabel =
+        unidadTipo === 'HORA'
+          ? unidadesPorEquipo === 1
+            ? 'hora'
+            : 'horas'
+          : unidadesPorEquipo === 1
+            ? 'día'
+            : 'días';
+      const tarifaNum = Number(line.tarifa) || 0;
+      const metaParts: string[] = [];
+      if (unidadesPorEquipo > 0) {
+        metaParts.push(
+          `${formatUnitsCount(unidadesPorEquipo)} ${unidadLabel}${
+            cortePeriodoTexto ? ` (${cortePeriodoTexto})` : ''
+          }`,
+        );
+      } else if (cortePeriodoTexto) {
+        metaParts.push(`Período: ${cortePeriodoTexto}`);
+      }
+      if (tarifaNum > 0) {
+        metaParts.push(
+          `Tarifa ${money(tarifaNum)}/${unidadTipo === 'HORA' ? 'hr' : 'día'}`,
+        );
+      }
+
       items.push({
         key: `${line.equipoId || index}-${index}`,
         quantity: qty,
         description: descLine,
+        meta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
         unitPrice: qty > 0 ? net / qty : 0,
         total: net,
       });
@@ -116,10 +179,41 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
         includeSerial: true,
       });
 
+      const tipoTarifa = String(item.tipoTarifa || 'DIA').toUpperCase();
+      const tarifaItem = Number(item.precioRenta) || 0;
+      const tiempoItem =
+        tipoTarifa === 'HORA'
+          ? Number(item.horasPactadas || item.dias || 0)
+          : corteDiasCalendario || Number(item.dias || 0);
+      const metaParts: string[] = [];
+      if (tiempoItem > 0) {
+        const uLabel =
+          tipoTarifa === 'HORA'
+            ? tiempoItem === 1
+              ? 'hora'
+              : 'horas'
+            : tiempoItem === 1
+              ? 'día'
+              : 'días';
+        metaParts.push(
+          `${formatUnitsCount(tiempoItem)} ${uLabel}${
+            cortePeriodoTexto ? ` (${cortePeriodoTexto})` : ''
+          }`,
+        );
+      } else if (cortePeriodoTexto) {
+        metaParts.push(`Período: ${cortePeriodoTexto}`);
+      }
+      if (tarifaItem > 0) {
+        metaParts.push(
+          `Tarifa ${money(tarifaItem)}/${tipoTarifa === 'HORA' ? 'hr' : 'día'}`,
+        );
+      }
+
       items.push({
         key: item.id || `${item.equipoId}-${index}`,
         quantity: qty,
         description: descLine,
+        meta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
         unitPrice: qty > 0 ? net / qty : 0,
         total: net,
       });
@@ -279,6 +373,14 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
               </span>
             </span>
           )}
+          {cortePeriodoTexto && (
+            <span style={{ marginLeft: '12px', flex: '0 0 auto', borderBottom: 'none' }}>
+              <b>PERÍODO:</b>{' '}
+              <span style={{ borderBottom: '1px solid #333', padding: '0 6px', fontWeight: 700 }}>
+                {cortePeriodoTexto}
+              </span>
+            </span>
+          )}
         </div>
         <table className="billing-invoice-table">
           <thead>
@@ -293,7 +395,14 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
             {items.map((item) => (
               <tr key={item.key}>
                 <td>{item.quantity}</td>
-                <td>{item.description}</td>
+                <td>
+                  <div>{item.description}</div>
+                  {item.meta && (
+                    <div style={{ fontSize: '7px', color: '#444', marginTop: '1px' }}>
+                      {item.meta}
+                    </div>
+                  )}
+                </td>
                 <td>{money(item.unitPrice)}</td>
                 <td>{money(item.total)}</td>
               </tr>

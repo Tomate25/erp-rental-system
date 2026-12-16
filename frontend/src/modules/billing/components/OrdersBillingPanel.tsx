@@ -20,6 +20,7 @@ import {
   X,
   ChevronsUpDown,
   Landmark,
+  Layers,
 } from 'lucide-react';
 import type { Factura, FacturaPago, CorteFacturacionResumen, RetornoConDanos } from '../types/billing.types';
 import { formatCurrency } from '../../../shared/utils/formatters';
@@ -51,6 +52,7 @@ interface OrdersBillingPanelProps {
   onOpenReceipt: (data: { factura: Factura; pago: FacturaPago }) => void;
   onRegisterPayment: (inv: Factura) => void;
   onInvoiceCorte: (corteId: string) => void;
+  onConsolidateCortes?: (pedido: PedidoGrupo) => void;
   canManage?: boolean;
 }
 
@@ -145,6 +147,7 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
   onOpenReceipt,
   onRegisterPayment,
   onInvoiceCorte,
+  onConsolidateCortes,
   canManage = true,
 }) => {
   const [filtroEstado, setFiltroEstado] = useState<'ALL' | 'NEW' | 'CREDIT_CORTES' | 'PAID'>('ALL');
@@ -430,10 +433,26 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
         {pedidosFiltrados.map((pedido) => {
           const isExpanded = pedidosExpandidos[pedido.id] ?? false;
           const billedCortesCount = pedido.cortes.filter((c) => c.estado === 'FACTURADO').length;
+          const pendingCortesList = pedido.cortes.filter((c) => c.estado === 'PENDIENTE');
+          const canConsolidatePending =
+            pedido.tipo === 'CONTRATO' &&
+            pendingCortesList.length >= 2 &&
+            (() => {
+              const idxs = pendingCortesList.map((pc) =>
+                pedido.cortes.findIndex((c) => c.id === pc.id),
+              );
+              return idxs.every((idx, i) => i === 0 || idx === idxs[i - 1] + 1);
+            })();
           const totalCortesCount = pedido.cortes.length;
           const facturasExtra = pedido.cortes.length > 0
             ? pedido.facturas.filter(
-                (f) => !pedido.cortes.some((c) => c.id === f.corteId || (f.corteNumero === c.numeroCorte && f.corteNumero !== undefined)),
+                (f) =>
+                  f.estado === 'CANCELADA' ||
+                  !pedido.cortes.some(
+                    (c) =>
+                      c.id === f.corteId ||
+                      (f.corteNumero === c.numeroCorte && f.corteNumero !== undefined),
+                  ),
               )
             : [];
 
@@ -572,11 +591,24 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
               {/* Desglose Estructurado de Facturas y Cortes (100% Responsivo) */}
               {isExpanded && (
                 <div className="p-3.5 sm:p-4 bg-[#F8FAFC] border-t border-[#E5E8EE] space-y-3">
-                  <div className="text-[11px] font-semibold text-[#686B76] uppercase tracking-wider flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-semibold text-[#686B76] uppercase tracking-wider flex flex-wrap items-center justify-between gap-2">
                     <span>Secuencia de facturación y cortes</span>
-                    <span className="font-normal normal-case tabular-nums">
-                      {pedido.facturas.length} factura(s) · {pedido.cortes.length} corte(s)
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canManage && canConsolidatePending && onConsolidateCortes && (
+                        <button
+                          type="button"
+                          onClick={() => onConsolidateCortes(pedido)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1D2B4E] hover:bg-[#14203C] text-white text-[11px] font-semibold normal-case tracking-normal transition-colors cursor-pointer"
+                          title="Unificar los cortes pendientes en uno solo para emitir una única factura consolidada"
+                        >
+                          <Layers className="w-3.5 h-3.5 text-[#FDC62B]" />
+                          Consolidar {pendingCortesList.length} cortes en 1 factura
+                        </button>
+                      )}
+                      <span className="font-normal normal-case tabular-nums">
+                        {pedido.facturas.length} factura(s) · {pedido.cortes.length} corte(s)
+                      </span>
+                    </div>
                   </div>
 
                   {/* Vista Escritorio: Tabla de alta densidad */}
@@ -598,7 +630,11 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
                             <>
                               {pedido.cortes.map((corte) => {
                                 const factura = pedido.facturas.find(
-                                  (f) => f.corteId === corte.id || (f.corteNumero === corte.numeroCorte && f.corteNumero !== undefined),
+                                  (f) =>
+                                    f.estado !== 'CANCELADA' &&
+                                    (f.corteId === corte.id ||
+                                      (f.corteNumero === corte.numeroCorte &&
+                                        f.corteNumero !== undefined)),
                                 );
                                 const status = factura ? getFacturaStatus(factura) : null;
 
@@ -911,7 +947,11 @@ export const OrdersBillingPanel: React.FC<OrdersBillingPanelProps> = ({
                       <>
                         {pedido.cortes.map((corte) => {
                           const factura = pedido.facturas.find(
-                            (f) => f.corteId === corte.id || (f.corteNumero === corte.numeroCorte && f.corteNumero !== undefined),
+                            (f) =>
+                              f.estado !== 'CANCELADA' &&
+                              (f.corteId === corte.id ||
+                                (f.corteNumero === corte.numeroCorte &&
+                                  f.corteNumero !== undefined)),
                           );
                           const status = factura ? getFacturaStatus(factura) : null;
 

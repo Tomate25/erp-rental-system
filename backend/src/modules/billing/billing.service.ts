@@ -161,15 +161,17 @@ export class BillingService {
     const previousPeriodEnd = new Map<string, Date>();
     return cortes.map((corte) => {
       const priorComplete = previousBilled.get(corte.contratoId) ?? true;
-      const billed = corte.estado === EstadoCorteFacturacion.FACTURADO || corte.facturas.length > 0;
+      const activeFacturas = (corte.facturas || []).filter(
+        (f) => f.estado !== EstadoFactura.CANCELADA,
+      );
+      const billed =
+        corte.estado === EstadoCorteFacturacion.FACTURADO ||
+        activeFacturas.length > 0;
       previousBilled.set(corte.contratoId, priorComplete && billed);
       previousPeriodEnd.set(corte.contratoId, corte.fechaFin);
       const usage = rentalCutUsage(corte.contrato, corte.fechaInicio, corte.fechaFin);
       const actualMonto = usage?.total ?? null;
-      const activeFactura =
-        corte.facturas.find((f) => f.estado !== EstadoFactura.CANCELADA) ??
-        corte.facturas[0] ??
-        null;
+      const activeFactura = activeFacturas[0] ?? null;
       const finalMonto = billed
         ? activeFactura?.total !== undefined && activeFactura?.total !== null
           ? Number(activeFactura.total)
@@ -188,7 +190,7 @@ export class BillingService {
         detalleProyectado: usage?.lines ?? [],
         fechaDisponible: corte.fechaInicio,
         estado: corte.estado, disponibleParaFacturar: available, motivoBloqueo: reason,
-        factura: corte.facturas[0] ?? null,
+        factura: activeFactura,
         contrato: {
           id: corte.contrato.id,
           codigo: corte.contrato.codigo,
@@ -403,9 +405,12 @@ export class BillingService {
       );
     }
 
+    const activeCotizacionFacturas = (cotizacion.facturas || []).filter(
+      (f) => f.estado !== EstadoFactura.CANCELADA,
+    );
     if (
       cotizacion.estado === EstadoCotizacion.FACTURADA ||
-      (cotizacion.facturas && cotizacion.facturas.length > 0)
+      activeCotizacionFacturas.length > 0
     ) {
       throw new ConflictException(
         'Esta cotización ya fue facturada previamente.',
@@ -442,7 +447,10 @@ export class BillingService {
       await tx.$executeRaw`SELECT id FROM "cotizaciones" WHERE id = ${id} FOR UPDATE`;
 
       const existingInvoice = await tx.factura.findFirst({
-        where: { cotizacionId: cotizacion.id },
+        where: {
+          cotizacionId: cotizacion.id,
+          estado: { not: EstadoFactura.CANCELADA },
+        },
       });
       if (existingInvoice) {
         throw new ConflictException(
@@ -642,9 +650,12 @@ export class BillingService {
       );
     }
 
+    const activeCorteFacturas = (corte.facturas || []).filter(
+      (f) => f.estado !== EstadoFactura.CANCELADA,
+    );
     if (
       corte.estado === EstadoCorteFacturacion.FACTURADO ||
-      (corte.facturas && corte.facturas.length > 0)
+      activeCorteFacturas.length > 0
     ) {
       throw new ConflictException(
         `El corte de facturación #${corte.numeroCorte} del contrato ya ha sido facturado previamente.`,
@@ -684,13 +695,21 @@ export class BillingService {
             },
           })
         : corte;
-      if (!currentCorte || currentCorte.estado !== EstadoCorteFacturacion.PENDIENTE || currentCorte.facturas?.length) {
+      const currentActiveFacturas = (currentCorte?.facturas || []).filter(
+        (f) => f.estado !== EstadoFactura.CANCELADA,
+      );
+      if (
+        !currentCorte ||
+        currentCorte.estado !== EstadoCorteFacturacion.PENDIENTE ||
+        currentActiveFacturas.length > 0
+      ) {
         throw new ConflictException('El corte ya no está pendiente o fue facturado previamente.');
       }
       const previousCortes = await tx.corteFacturacion.findMany({
         where: {
           contratoId: currentCorte.contratoId,
           numeroCorte: { lt: currentCorte.numeroCorte },
+          estado: { not: EstadoCorteFacturacion.ANULADO },
         },
         select: { estado: true, fechaFin: true },
       });

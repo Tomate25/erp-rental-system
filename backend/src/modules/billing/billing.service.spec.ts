@@ -599,6 +599,41 @@ describe('BillingService', () => {
         expect(result.retencionIva).toBe(150);
         expect(tx.factura.create).toHaveBeenCalledTimes(1);
       });
+
+      it('permite refacturar un corte PENDIENTE cuya factura previa fue anulada (CANCELADA)', async () => {
+        prisma.corteFacturacion.findFirst.mockResolvedValue({
+          id: 'corte-re',
+          contratoId: 'ctr-9',
+          numeroCorte: 1,
+          monto: 6403.2,
+          estado: 'PENDIENTE',
+          fechaInicio: new Date('2026-12-12T12:00:00Z'),
+          fechaFin: new Date('2026-12-16T12:00:00Z'),
+          contrato: {
+            codigo: 'CTR-2026-0009',
+            clienteId: 'cli-1',
+            sucursalId: 'suc-1',
+            sucursal: { empresaId: 'emp-1' },
+          },
+          facturas: [{ id: 'fac-10052', folio: '10052', estado: 'CANCELADA' }],
+        });
+        const tx = {
+          factura: {
+            create: jest.fn().mockImplementation((args) => args.data),
+          },
+          corteFacturacion: {
+            findMany: jest.fn().mockResolvedValue([]),
+            update: jest.fn().mockResolvedValue({}),
+          },
+          auditoria: prisma.auditoria,
+          $executeRaw: jest.fn(),
+        };
+        prisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+
+        const result = await service.invoiceCorte('corte-re', { tipoFactura: 'ESTANDAR' }, 'emp-1');
+        expect(result.total).toBe(6403.2);
+        expect(tx.factura.create).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('bloquea la fila con SELECT FOR UPDATE y registra pago parcial con saldo actualizado', async () => {

@@ -7,6 +7,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useModuleAccess } from '../../../shared/context/ModuleAccessContext';
+import { readTabFromUrl, syncTabToUrl } from '../../../shared/utils/module-navigation';
 import { reportsApi } from '../services/reports.api';
 import {
   exportConsolidatedReportToExcel,
@@ -21,9 +22,18 @@ import type {
 import { ReportViewerPanel } from '../components/ReportViewerPanel';
 import { DocumentVoidingCenter } from '../components/DocumentVoidingCenter';
 
+const REPORT_SECTIONS = ['reportes', 'anulaciones'] as const;
+type ReportSection = (typeof REPORT_SECTIONS)[number];
+
 export function ReportsCenterPage() {
   const { canWrite } = useModuleAccess();
-  const [section, setSection] = useState<'reportes' | 'anulaciones'>('reportes');
+  const [section, setSectionState] = useState<ReportSection>(() =>
+    readTabFromUrl(REPORT_SECTIONS, 'reportes'),
+  );
+  const setSection = (next: ReportSection) => {
+    setSectionState(next);
+    syncTabToUrl(next);
+  };
   const [catalog, setCatalog] = useState<ReportCatalogItem[]>([]);
   const [selectedTipo, setSelectedTipo] = useState<ReportType>('cotizaciones');
   const [filters, setFilters] = useState<ReportFilters>({});
@@ -103,47 +113,69 @@ export function ReportsCenterPage() {
 
   return (
     <div className="max-w-[1600px] mx-auto space-y-5">
-      {/* Cabecera Superior y Selector de Modo */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-md shrink-0">
-            <BarChart3 className="w-6 h-6" />
+      {/* Cabecera Superior Corporativa BM y Selector de Modo */}
+      <div className="bg-white border border-[#DCE2EC] rounded-2xl px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs">
+        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+          <div
+            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+              section === 'anulaciones'
+                ? 'bg-[#1D2B4E] text-[#FDC62B] ring-2 ring-[#FDC62B]/30'
+                : 'bg-[#1D2B4E] text-[#FDC62B]'
+            }`}
+          >
+            {section === 'anulaciones' ? (
+              <Ban className="w-5 h-5" />
+            ) : (
+              <BarChart3 className="w-5 h-5" />
+            )}
           </div>
-          <div>
-            <h1 className="text-xl font-black text-slate-900 tracking-tight">
-              Centro de Reportes y Anulaciones
-            </h1>
-            <p className="text-xs text-slate-500">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-bold text-[#1D2B4E] tracking-tight">
+                Centro de Reportes y Anulaciones
+              </h1>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FDC62B]" />
+                {section === 'anulaciones'
+                  ? 'Control Forense · Inventario y Contabilidad'
+                  : 'Inteligencia Operativa · Excel Dinámico'}
+              </span>
+            </div>
+            <p className="text-xs text-[#686B76] mt-0.5">
               Informes gerenciales de todos los módulos con Excel dinámico filtrable + Control de anulación de documentos con trazabilidad en Inventario y Contabilidad
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-2xl shrink-0">
+        <div className="flex items-center gap-1.5 bg-[#F4F6F9] border border-[#E5E8EE] p-1 rounded-xl shrink-0 self-start lg:self-auto">
           <button
             type="button"
             onClick={() => setSection('reportes')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
               section === 'reportes'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                : 'text-[#686B76] hover:text-[#1D2B4E] hover:bg-white/70'
             }`}
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            Centro de Reportes ({catalog.length || 10})
+            <FileSpreadsheet
+              className={`w-4 h-4 ${section === 'reportes' ? 'text-[#FDC62B]' : 'text-emerald-600'}`}
+            />
+            <span>Centro de Reportes ({catalog.length || 10})</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSection('anulaciones')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
               section === 'anulaciones'
-                ? 'bg-white text-rose-700 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[#1D2B4E] text-white shadow-2xs'
+                : 'text-[#686B76] hover:text-[#1D2B4E] hover:bg-white/70'
             }`}
           >
-            <Ban className="w-4 h-4 text-rose-600" />
-            Anular Documentos
+            <Ban
+              className={`w-4 h-4 ${section === 'anulaciones' ? 'text-[#FDC62B]' : 'text-rose-600'}`}
+            />
+            <span>Anular Documentos</span>
           </button>
         </div>
       </div>

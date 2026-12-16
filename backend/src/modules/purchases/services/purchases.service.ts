@@ -40,6 +40,15 @@ const CUENTAS_PAGO_VALIDAS: Record<string, { codigo: string; nombre: string }> =
 export class PurchasesService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private parseDatePreservingCalendarDay(raw?: string): Date {
+    if (!raw) return new Date();
+    const trimmed = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return new Date(`${trimmed}T12:00:00.000Z`);
+    }
+    return new Date(trimmed);
+  }
+
   private resolverCuentaPago(cuentaCodigo?: string | null, metodoPago?: string | null) {
     const code = String(cuentaCodigo || '').trim();
     if (code && CUENTAS_PAGO_VALIDAS[code]) {
@@ -162,6 +171,7 @@ export class PurchasesService {
       where,
       orderBy: [{ fechaCompra: 'desc' }, { createdAt: 'desc' }],
       include: {
+        sucursal: { select: { id: true, nombre: true } },
         proveedor: { select: { id: true, nombre: true, telefono: true } },
         items: {
           include: {
@@ -185,6 +195,7 @@ export class PurchasesService {
     const compra = await this.prisma.compraInsumo.findFirst({
       where: { id, empresaId },
       include: {
+        sucursal: { select: { id: true, nombre: true } },
         proveedor: { select: { id: true, nombre: true, telefono: true, identificacion: true } },
         items: {
           include: {
@@ -264,7 +275,7 @@ export class PurchasesService {
     });
     const total = round2Accounting(subtotal + ivaTotal);
 
-    const fechaCompra = dto.fechaCompra ? new Date(dto.fechaCompra) : new Date();
+    const fechaCompra = this.parseDatePreservingCalendarDay(dto.fechaCompra);
     if (Number.isNaN(fechaCompra.getTime())) {
       throw new BadRequestException('La fecha de compra no es válida.');
     }
@@ -682,7 +693,7 @@ export class PurchasesService {
     if (!Number.isFinite(monto) || monto <= 0) {
       throw new BadRequestException('El monto del abono debe ser mayor a cero.');
     }
-    const fechaPago = dto.fechaPago ? new Date(dto.fechaPago) : new Date();
+    const fechaPago = this.parseDatePreservingCalendarDay(dto.fechaPago);
     if (Number.isNaN(fechaPago.getTime())) {
       throw new BadRequestException('La fecha de pago no es válida.');
     }
@@ -1657,7 +1668,7 @@ export class PurchasesService {
     if (!Number.isFinite(monto) || monto <= 0) {
       throw new BadRequestException('El monto del pago debe ser mayor a cero.');
     }
-    const fechaPago = dto.fechaPago ? new Date(dto.fechaPago) : new Date();
+    const fechaPago = this.parseDatePreservingCalendarDay(dto.fechaPago);
     if (Number.isNaN(fechaPago.getTime())) {
       throw new BadRequestException('La fecha de pago no es válida.');
     }

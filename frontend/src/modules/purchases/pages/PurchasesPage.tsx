@@ -20,6 +20,7 @@ import {
   Eye,
   FileText,
   Pencil,
+  Printer,
 } from 'lucide-react';
 import {
   getResumenCompras,
@@ -45,6 +46,7 @@ import { CompraInsumoModal } from '../components/CompraInsumoModal';
 import { SubarriendoModal } from '../components/SubarriendoModal';
 import { EditMaquinariaExternaModal } from '../components/EditMaquinariaExternaModal';
 import { PagoCompraModal } from '../components/PagoCompraModal';
+import { CompraTransaccionPrintView } from '../components/CompraTransaccionPrintView';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import { readTabFromUrl, syncTabToUrl } from '../../../shared/utils/module-navigation';
 
@@ -61,13 +63,17 @@ const MODALIDAD_LABEL: Record<string, string> = {
 const formatDate = (value?: string | null): string => {
   if (!value) return '—';
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? '—'
-    : parsed.toLocaleDateString('es-NI', {
-        year: 'numeric',
-        month: 'short',
-        day: '2-digit',
-      });
+  if (Number.isNaN(parsed.getTime())) return '—';
+  const isUtcMidnight =
+    parsed.getUTCHours() === 0 &&
+    parsed.getUTCMinutes() === 0 &&
+    parsed.getUTCSeconds() === 0;
+  return parsed.toLocaleDateString('es-NI', {
+    timeZone: isUtcMidnight ? 'UTC' : 'America/Managua',
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+  });
 };
 
 const calcPeriodProgress = (startStr: string, endStr: string): number => {
@@ -142,6 +148,7 @@ export const PurchasesPage: React.FC = () => {
   const [devolucionError, setDevolucionError] = useState<string | null>(null);
 
   const [detalleCompraTarget, setDetalleCompraTarget] = useState<CompraInsumo | null>(null);
+  const [printingCompra, setPrintingCompra] = useState<CompraInsumo | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setFeedback(msg);
@@ -333,6 +340,15 @@ export const PurchasesPage: React.FC = () => {
     setEstadoCompraFilter('');
     setEstadoPagoFilter('');
   };
+
+  if (printingCompra) {
+    return (
+      <CompraTransaccionPrintView
+        compra={printingCompra}
+        onBack={() => setPrintingCompra(null)}
+      />
+    );
+  }
 
   return (
     <div className="w-full space-y-4 pb-8 font-sans">
@@ -1370,6 +1386,15 @@ export const PurchasesPage: React.FC = () => {
                               )}
                               <button
                                 type="button"
+                                onClick={() => setPrintingCompra(cmp)}
+                                title="Imprimir Transacción de Inventario Bodega"
+                                aria-label={`Imprimir comprobante de compra ${cmp.codigo}`}
+                                className="p-1.5 text-[#1D2B4E] hover:bg-[#EEF2F8] border border-[#DCE2EC] rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setDetalleCompraTarget(cmp)}
                                 title="Ver detalle de compra"
                                 aria-label={`Ver detalle de compra ${cmp.codigo}`}
@@ -1377,17 +1402,19 @@ export const PurchasesPage: React.FC = () => {
                               >
                                 <Eye className="w-3.5 h-3.5" />
                               </button>
-                              {cmp.estado === 'RECIBIDA' && pagado === 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => openCompraAction('ANULAR', cmp)}
-                                  title="Anular compra y revertir stock"
-                                  aria-label={`Anular compra ${cmp.codigo}`}
-                                  className="p-1.5 text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-colors cursor-pointer"
-                                >
-                                  <Ban className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              {cmp.estado !== 'ANULADA' &&
+                                (cmp.pagos?.length ?? 0) === 0 &&
+                                !(cmp.condicionPago === 'CREDITO' && pagado > 0) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCompraAction('ANULAR', cmp)}
+                                    title="Anular compra y revertir stock"
+                                    aria-label={`Anular compra ${cmp.codigo}`}
+                                    className="p-1.5 text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                             </div>
                           </td>
                         </tr>
@@ -1532,22 +1559,32 @@ export const PurchasesPage: React.FC = () => {
                         )}
                         <button
                           type="button"
+                          onClick={() => setPrintingCompra(cmp)}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#EEF2F8] hover:bg-[#DCE2EC] text-[#1D2B4E] border border-[#DCE2EC] rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Imprimir</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setDetalleCompraTarget(cmp)}
                           className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F4F6F9] text-[#1D2B4E] border border-[#DCE2EC] rounded-xl text-xs font-semibold cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>Detalle</span>
                         </button>
-                        {cmp.estado === 'RECIBIDA' && pagado === 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openCompraAction('ANULAR', cmp)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-semibold cursor-pointer"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                            <span>Anular</span>
-                          </button>
-                        )}
+                        {cmp.estado !== 'ANULADA' &&
+                          (cmp.pagos?.length ?? 0) === 0 &&
+                          !(cmp.condicionPago === 'CREDITO' && pagado > 0) && (
+                            <button
+                              type="button"
+                              onClick={() => openCompraAction('ANULAR', cmp)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-semibold cursor-pointer"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Anular</span>
+                            </button>
+                          )}
                       </div>
                     </div>
                   );
@@ -2010,6 +2047,18 @@ export const PurchasesPage: React.FC = () => {
                 className="btn-precision-outline w-full sm:w-auto cursor-pointer"
               >
                 Cerrar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = detalleCompraTarget;
+                  setDetalleCompraTarget(null);
+                  setPrintingCompra(target);
+                }}
+                className="btn-precision-primary w-full sm:w-auto cursor-pointer"
+              >
+                <Printer className="w-4 h-4 text-[#FDC62B]" />
+                <span>Imprimir Transacción</span>
               </button>
               {detalleCompraTarget.estado === 'RECIBIDA' &&
                 Math.max(

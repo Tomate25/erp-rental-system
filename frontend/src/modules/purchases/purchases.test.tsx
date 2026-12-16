@@ -5,6 +5,7 @@ import * as purchasesApi from './services/purchases.api';
 import { CompraInsumoModal } from './components/CompraInsumoModal';
 import { SubarriendoModal } from './components/SubarriendoModal';
 import { PagoCompraModal } from './components/PagoCompraModal';
+import { CompraTransaccionPrintView } from './components/CompraTransaccionPrintView';
 import { PurchasesPage } from './pages/PurchasesPage';
 import type { Provider } from '../providers/types/provider.types';
 import type { Insumo } from '../insumos/types/insumo.types';
@@ -122,5 +123,64 @@ describe('Módulo de Compras y Maquinaria Externa - Frontend Tests', () => {
     expect(html).toContain('Compras y Subarriendo de Maquinaria');
     expect(html).toContain('Maquinaria de Proveedores');
     expect(html).toContain('Compras de Insumos');
+  });
+
+  it('CompraTransaccionPrintView renderiza el formato oficial Transacción de Inventario Bodega sin desfase de fecha', () => {
+    const html = renderToStaticMarkup(
+      <CompraTransaccionPrintView
+        compra={{
+          id: 'cmp-1',
+          codigo: 'OC-2026-00001',
+          proveedorNombre: 'COMERCIAL INDUSTRIAL',
+          numeroFactura: '00170773',
+          fechaCompra: '2026-12-15T00:00:00.000Z',
+          condicionPago: 'CONTADO',
+          plazoCreditoDias: 0,
+          metodoPago: 'EFECTIVO',
+          aplicaIva: true,
+          subtotal: 3156.28,
+          ivaTotal: 473.44,
+          total: 3629.72,
+          estado: 'RECIBIDA',
+          estadoPago: 'PAGADO',
+          montoPagado: 3629.72,
+          notas: 'PARA ALLANADORA 02-116',
+          sucursal: { id: 'suc-1', nombre: 'BODEGA 10 1/5' },
+          items: [
+            {
+              id: 'it-1',
+              insumoId: 'ins-1',
+              cantidad: 4,
+              costoUnitario: 789.07,
+              incluyeIva: true,
+              ivaMonto: 473.44,
+              subtotal: 3156.28,
+              total: 3629.72,
+              insumo: {
+                id: 'ins-1',
+                codigo: 'ASP-71',
+                nombre: 'ASPAS DE ALLANADORA RTI',
+                unidadMedida: 'UNIDAD',
+                categoria: 'REPUESTOS',
+              },
+            },
+          ],
+        }}
+        onBack={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('Transacción de Inventario Bodega');
+    expect(html).toContain('OC-2026-00001');
+    expect(html).toContain('00170773');
+    expect(html).toContain('15/12/2026');
+    expect(html).toContain('PARA ALLANADORA 02-116');
+    expect(html).toContain('BODEGA 10 1/5');
+    expect(html).toContain('ASPAS DE ALLANADORA RTI');
+    expect(html).toContain('ENTREGADO POR');
+    expect(html).toContain('AUTORIZADO POR');
+    expect(html).toContain('FIRMA CONDUCTOR');
+    expect(html).toContain('RECIBIDO POR');
+    expect(html).toContain('REVISIÓN DE SALIDA');
   });
 });

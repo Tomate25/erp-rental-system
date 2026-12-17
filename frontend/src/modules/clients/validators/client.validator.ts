@@ -43,6 +43,7 @@ export const clientSchema = z.object({
   telClaro: textoOpcional('El teléfono Claro', L.telClaro),
   telConvencional: textoOpcional('El teléfono convencional', L.telConvencional),
   vendedor: textoOpcional('El vendedor', L.vendedor),
+  vendedorId: z.string().optional().or(z.literal('')),
   limiteCredito: limiteCreditoSchema,
   condicionPago: textoOpcional('La condición de pago', L.condicionPago),
   whatsappHabilitado: z.boolean(),

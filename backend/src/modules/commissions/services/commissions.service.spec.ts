@@ -436,4 +436,80 @@ describe('CommissionsService', () => {
     expect(bismarck?.comisionTotal).toBe(0);
     expect(bismarck?.estado).toBe('SIN_VENTAS');
   });
+
+  it('acredita 100% de la venta y comisión al vendedor titular del cliente aunque otro vendedor atienda en su ausencia', async () => {
+    prisma.usuario.findMany.mockResolvedValue([
+      {
+        id: 'arles-id',
+        nombre: 'Arles',
+        apellido: 'Centeno',
+        email: 'arles@bm.com',
+      },
+      {
+        id: 'carlos-id',
+        nombre: 'Carlos',
+        apellido: 'Sánchez',
+        email: 'carlos@bm.com',
+      },
+    ]);
+
+    prisma.cotizacion.findMany.mockResolvedValue([
+      {
+        id: 'cot-apoyo-1',
+        numeroCotizacion: 'COT-0015',
+        version: 1,
+        asesorId: 'carlos-id',
+        asesor: {
+          id: 'carlos-id',
+          nombre: 'Carlos',
+          apellido: 'Sánchez',
+          email: 'carlos@bm.com',
+        },
+        cliente: {
+          id: 'cli-1',
+          nombre: 'CONSTRUMARKET S.A.',
+          vendedorId: 'arles-id',
+        },
+        subtotal: 2784,
+        total: 3201.6,
+        estado: 'FACTURADA',
+        createdAt: new Date('2026-12-11T22:49:00Z'),
+        contratos: [{ id: 'ctr-9', estado: 'ACTIVO' }],
+      },
+    ]);
+
+    prisma.reglaComision.findMany.mockResolvedValue([
+      {
+        id: 'regla-univ',
+        empresaId: 'empresa-a',
+        usuarioId: null,
+        nombreVendedor: null,
+        montoMinimo: 1,
+        montoMaximo: 800000,
+        porcentaje: 3,
+        activo: true,
+      },
+    ]);
+
+    const settlement = await service.getTeamSettlement('empresa-a');
+
+    const arles = settlement.liquidaciones.find((l) => l.usuarioId === 'arles-id');
+    const carlos = settlement.liquidaciones.find((l) => l.usuarioId === 'carlos-id');
+
+    expect(arles?.totalVendido).toBe(3201.6);
+    expect(arles?.comisionTotal).toBe(96.05);
+    expect(arles?.ventasAtendidasPorApoyo).toBe(1);
+    expect(arles?.detalleVentas).toHaveLength(1);
+    expect(arles?.detalleVentas[0]).toMatchObject({
+      numeroCotizacion: 'COT-0015',
+      clienteNombre: 'CONSTRUMARKET S.A.',
+      atendidoPor: 'Carlos Sánchez',
+      fueApoyo: true,
+    });
+
+    expect(carlos?.totalVendido).toBe(0);
+    expect(carlos?.comisionTotal).toBe(0);
+    expect(carlos?.apoyosBrindados).toBe(1);
+    expect(settlement.resumen.totalVentasPorApoyo).toBe(1);
+  });
 });

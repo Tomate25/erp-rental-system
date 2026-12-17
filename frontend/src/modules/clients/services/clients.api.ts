@@ -13,6 +13,19 @@ const extractObject = <T>(resData: any): T => {
   return resData;
 };
 
+export interface ClientAdvisorOption {
+  id: string;
+  nombre: string;
+  apellido: string;
+  email: string;
+  nombreCompleto: string;
+}
+
+export const getClientAdvisors = async (): Promise<ClientAdvisorOption[]> => {
+  const response = await api.get('/clients/advisors');
+  return extractArray<ClientAdvisorOption>(response.data);
+};
+
 export const getClients = async (): Promise<Client[]> => {
   const response = await api.get('/clients');
   return extractArray<Client>(response.data);

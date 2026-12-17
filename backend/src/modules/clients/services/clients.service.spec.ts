@@ -190,4 +190,60 @@ describe('ClientsService', () => {
       ),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('resuelve vendedorId automáticamente cuando llega solo texto abreviado como AGNEL CASTILLO', async () => {
+    prisma.usuario.findMany = jest.fn().mockResolvedValue([
+      {
+        id: 'usr-agnel',
+        nombre: 'Agnel Onmaybren',
+        apellido: 'Castillo Moreno',
+      },
+      {
+        id: 'usr-yessel',
+        nombre: 'Yessel Anahy De Fátima',
+        apellido: 'Cerpas Artola',
+      },
+    ]);
+    prisma.cliente.create.mockResolvedValue({
+      id: 'cli-new',
+      vendedorId: 'usr-agnel',
+      vendedor: 'Agnel Onmaybren Castillo Moreno',
+    });
+
+    await service.create(
+      { nombre: 'CESAR JAVIER SUAZO CANALES', vendedor: 'AGNEL CASTILLO' },
+      'empresa-a',
+      'usr-agnel',
+    );
+
+    expect(prisma.cliente.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        nombre: 'CESAR JAVIER SUAZO CANALES',
+        vendedorId: 'usr-agnel',
+        vendedor: 'Agnel Onmaybren Castillo Moreno',
+      }),
+    });
+  });
+
+  it('asigna automáticamente al creador logueado cuando no se envía vendedorId ni texto', async () => {
+    prisma.usuario.findFirst.mockResolvedValue({
+      id: 'usr-carlos',
+      nombre: 'Carlos Juan',
+      apellido: 'Sánchez Ríos',
+    });
+    prisma.cliente.create.mockResolvedValue({
+      id: 'cli-carlos',
+      vendedorId: 'usr-carlos',
+      vendedor: 'Carlos Juan Sánchez Ríos',
+    });
+
+    await service.create({ nombre: 'ADIBSA' }, 'empresa-a', 'usr-carlos');
+
+    expect(prisma.cliente.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        vendedorId: 'usr-carlos',
+        vendedor: 'Carlos Juan Sánchez Ríos',
+      }),
+    });
+  });
 });

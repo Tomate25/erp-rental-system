@@ -78,9 +78,13 @@ interface AdvisorStats {
   cotizacionesRechazadas: number;
   montoTotalCotizado: number;
   montoTotalVendido: number;
+  montoFacturado: number;
+  facturasEmitidas: number;
   ticketPromedio: number;
   tasaConversion: number;
   contratosGenerados: number;
+  ventasAtendidasPorApoyo: number;
+  apoyosBrindados: number;
 }
 
 @Injectable()
@@ -298,7 +302,7 @@ export class QuotationsService {
     }
   }
 
-  private readonly rolesAsesor = ['COMERCIAL', 'VENTAS', 'ASESOR'];
+  private readonly rolesAsesor = ['COMERCIAL', 'VENTAS', 'ASESOR', 'VENDEDOR'];
 
   private validateRentalPeriod(start?: string | Date | null, end?: string | Date | null) {
     if (!start && !end) return;
@@ -334,17 +338,35 @@ export class QuotationsService {
     let vendedorAsignadoId = cliente.vendedorId || undefined;
 
     if (!vendedorAsignadoId && cliente.vendedor) {
-      const nombreVendedor = this.normalizarNombre(cliente.vendedor);
+      const stripAccents = (v: string) =>
+        v
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const nombreVendedor = stripAccents(cliente.vendedor);
+      const queryTokens = nombreVendedor.split(' ').filter((t) => t.length >= 2);
       const usuarios = await db.usuario.findMany({
         where: { empresaId },
         select: { id: true, nombre: true, apellido: true, email: true },
       });
-      const vendedorAsignado = usuarios.find((usuario) => {
-        const nombreCompleto = `${usuario.nombre} ${usuario.apellido}`.trim();
-        return [usuario.nombre, nombreCompleto, usuario.email]
-          .map((value) => this.normalizarNombre(value))
-          .includes(nombreVendedor);
+      const candidatos = usuarios.filter((usuario) => {
+        const full = stripAccents(`${usuario.nombre} ${usuario.apellido}`);
+        const mail = stripAccents(usuario.email);
+        if (full === nombreVendedor || mail === nombreVendedor || full.includes(nombreVendedor)) {
+          return true;
+        }
+        const fullTokens = full.split(' ').filter((t) => t.length >= 2);
+        return (
+          queryTokens.length >= 2 &&
+          queryTokens.every((qt) =>
+            fullTokens.some((ft) => ft === qt || ft.startsWith(qt)),
+          )
+        );
       });
+      const vendedorAsignado = candidatos.length === 1 ? candidatos[0] : undefined;
 
       if (vendedorAsignado) {
         vendedorAsignadoId = vendedorAsignado.id;
@@ -1211,7 +1233,13 @@ export class QuotationsService {
     return this.prisma.cotizacion.findMany({
       where: whereClause,
       include: {
-        cliente: true,
+        cliente: {
+          include: {
+            vendedorAsignado: {
+              select: { id: true, nombre: true, apellido: true, email: true },
+            },
+          },
+        },
         asesor: {
           select: { id: true, nombre: true, apellido: true, email: true },
         },
@@ -1242,7 +1270,13 @@ export class QuotationsService {
     const cotizacion = await this.prisma.cotizacion.findFirst({
       where: whereClause,
       include: {
-        cliente: true,
+        cliente: {
+          include: {
+            vendedorAsignado: {
+              select: { id: true, nombre: true, apellido: true, email: true },
+            },
+          },
+        },
         asesor: {
           select: { id: true, nombre: true, apellido: true, email: true },
         },
@@ -1278,7 +1312,13 @@ export class QuotationsService {
     const cotizacion = await this.prisma.cotizacion.findFirst({
       where: whereClause,
       include: {
-        cliente: true,
+        cliente: {
+          include: {
+            vendedorAsignado: {
+              select: { id: true, nombre: true, apellido: true, email: true },
+            },
+          },
+        },
         asesor: {
           select: { id: true, nombre: true, apellido: true, email: true },
         },
@@ -3647,80 +3687,143 @@ export class QuotationsService {
     });
   }
 
-  async getSalesRanking(empresaId: string) {
+  async getSalesRanking(empresaId: string, mes?: string) {
+    let dateRangeFilter: { gte: Date; lte: Date } | undefined;
+    if (mes && /^\d{4}-\d{2}$/.test(mes.trim())) {
+      const [y, m] = mes.trim().split('-').map(Number);
+      dateRangeFilter = {
+        gte: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
+        lte: new Date(Date.UTC(y, m, 0, 23, 59, 59, 999)),
+      };
+    }
+
     const comercialUsers = await this.prisma.usuario.findMany({
       where: {
         empresaId,
+        activo: true,
         roles: {
           some: {
-            rol: { nombre: { in: ['COMERCIAL', 'GERENTE'] } },
+            rol: { nombre: { in: ['COMERCIAL', 'VENDEDOR', 'GERENTE', 'ADMIN'] } },
           },
         },
       },
       select: { id: true, nombre: true, apellido: true, email: true },
     });
 
-    const cotizaciones = await this.prisma.cotizacion.findMany({
+    const cotizacionesRaw = await this.prisma.cotizacion.findMany({
       where: {
         OR: [{ empresaId }, { cliente: { empresaId } }],
+        ...(dateRangeFilter ? { createdAt: dateRangeFilter } : {}),
       },
       include: {
-        cliente: true,
+        cliente: {
+          include: {
+            vendedorAsignado: {
+              select: { id: true, nombre: true, apellido: true, email: true },
+            },
+          },
+        },
         asesor: {
           select: { id: true, nombre: true, apellido: true, email: true },
         },
-        contratos: true,
+        contratos: {
+          select: { id: true, estado: true },
+        },
       },
     });
 
+    // Deduplicar versiones: contar únicamente la versión más reciente por cotización original
+    const latestByGroup = new Map<string, (typeof cotizacionesRaw)[number]>();
+    for (const q of cotizacionesRaw) {
+      const groupKey = q.numeroCotizacion || q.id;
+      const prev = latestByGroup.get(groupKey);
+      if (!prev || Number(q.version || 1) >= Number(prev.version || 1)) {
+        latestByGroup.set(groupKey, q);
+      }
+    }
+    const cotizaciones = Array.from(latestByGroup.values());
+
+    // Facturas reales emitidas (no canceladas, excluyendo cargos por daños)
+    const facturas = this.prisma.factura?.findMany
+      ? await this.prisma.factura.findMany({
+          where: {
+            OR: [{ empresaId }, { cliente: { empresaId } }],
+            estado: { not: 'CANCELADA' as any },
+            tipoFactura: { not: 'CARGO_DANOS' as any },
+            ...(dateRangeFilter ? { fechaEmision: dateRangeFilter } : {}),
+          },
+          include: {
+            cliente: {
+              include: {
+                vendedorAsignado: {
+                  select: { id: true, nombre: true, apellido: true, email: true },
+                },
+              },
+            },
+            vendedor: {
+              include: {
+                usuario: {
+                  select: { id: true, nombre: true, apellido: true, email: true },
+                },
+              },
+            },
+            cotizacion: {
+              select: { asesorId: true },
+            },
+            contrato: {
+              select: { cotizacion: { select: { asesorId: true } } },
+            },
+          },
+        })
+      : [];
+
+    const userLookup = new Map(comercialUsers.map((u) => [u.id, u]));
     const statsByAdvisor = new Map<string, AdvisorStats>();
 
-    for (const u of comercialUsers) {
-      statsByAdvisor.set(u.id, {
-        asesorId: u.id,
-        nombre: `${u.nombre} ${u.apellido}`.trim(),
-        email: u.email,
-        totalCotizaciones: 0,
-        cotizacionesAprobadas: 0,
-        cotizacionesPendientes: 0,
-        cotizacionesRechazadas: 0,
-        montoTotalCotizado: 0,
-        montoTotalVendido: 0,
-        ticketPromedio: 0,
-        tasaConversion: 0,
-        contratosGenerados: 0,
-      });
-    }
-
-    for (const q of cotizaciones) {
-      let asesorId = q.asesorId || q.cliente?.vendedorId;
-      if (!asesorId && q.asesor?.id) asesorId = q.asesor.id;
-
-      if (!asesorId) {
-        asesorId = 'sin-asignar';
-      }
-
-      if (!statsByAdvisor.has(asesorId)) {
-        const nombre = q.asesor
-          ? `${q.asesor.nombre} ${q.asesor.apellido}`.trim()
-          : q.cliente?.vendedor || 'Sin Asesor Asignado';
-        statsByAdvisor.set(asesorId, {
-          asesorId,
-          nombre,
-          email: q.asesor?.email || 'N/A',
+    const ensureAdvisor = (
+      id: string,
+      fallbackNombre?: string,
+      fallbackEmail?: string,
+    ) => {
+      if (!statsByAdvisor.has(id)) {
+        const u = userLookup.get(id);
+        statsByAdvisor.set(id, {
+          asesorId: id,
+          nombre: u
+            ? `${u.nombre} ${u.apellido}`.trim()
+            : fallbackNombre || 'Sin Asesor Asignado',
+          email: u?.email || fallbackEmail || 'N/A',
           totalCotizaciones: 0,
           cotizacionesAprobadas: 0,
           cotizacionesPendientes: 0,
           cotizacionesRechazadas: 0,
           montoTotalCotizado: 0,
           montoTotalVendido: 0,
+          montoFacturado: 0,
+          facturasEmitidas: 0,
           ticketPromedio: 0,
           tasaConversion: 0,
           contratosGenerados: 0,
+          ventasAtendidasPorApoyo: 0,
+          apoyosBrindados: 0,
         });
       }
+      return statsByAdvisor.get(id)!;
+    };
 
-      const st = statsByAdvisor.get(asesorId)!;
+    for (const q of cotizaciones) {
+      // REGLA DE PROPIEDAD DEL CLIENTE:
+      // Si el cliente tiene vendedor titular asignado, las ventas/ganancias SIEMPRE son del titular,
+      // aunque otro vendedor haya atendido la cotización en su ausencia.
+      const titularId = q.cliente?.vendedorId || q.asesorId || q.asesor?.id || 'sin-asignar';
+      const atendioId = q.asesorId || q.asesor?.id || null;
+      const titularUser = q.cliente?.vendedorAsignado || q.asesor;
+      const titularNombre = titularUser
+        ? `${titularUser.nombre} ${titularUser.apellido}`.trim()
+        : q.cliente?.vendedor || 'Sin Asesor Asignado';
+      const titularEmail = titularUser?.email || 'N/A';
+
+      const st = ensureAdvisor(titularId, titularNombre, titularEmail);
       st.totalCotizaciones += 1;
       st.montoTotalCotizado += Number(q.total || 0);
 
@@ -3739,14 +3842,67 @@ export class QuotationsService {
         q.estado === EstadoCotizacion.CANCELADA ||
         q.estado === EstadoCotizacion.VENCIDA;
 
+      const fueApoyo = Boolean(
+        q.cliente?.vendedorId && atendioId && atendioId !== q.cliente.vendedorId,
+      );
+
       if (isWon) {
         st.cotizacionesAprobadas += 1;
         st.montoTotalVendido += Number(q.total || 0);
-        st.contratosGenerados += q.contratos?.length || 0;
+        st.contratosGenerados += (q.contratos || []).filter(
+          (c) => c.estado !== 'CANCELADO',
+        ).length;
+        if (fueApoyo) {
+          st.ventasAtendidasPorApoyo += 1;
+        }
       } else if (isPending) {
         st.cotizacionesPendientes += 1;
       } else if (isLost) {
         st.cotizacionesRechazadas += 1;
+      }
+
+      if (fueApoyo && atendioId) {
+        const apoyoSt = ensureAdvisor(
+          atendioId,
+          q.asesor ? `${q.asesor.nombre} ${q.asesor.apellido}`.trim() : undefined,
+          q.asesor?.email,
+        );
+        apoyoSt.apoyosBrindados += 1;
+      }
+    }
+
+    // Sumar facturación real por titular del cliente
+    for (const f of facturas) {
+      const titularId =
+        f.cliente?.vendedorId ||
+        f.vendedor?.usuarioId ||
+        f.cotizacion?.asesorId ||
+        f.contrato?.cotizacion?.asesorId ||
+        'sin-asignar';
+      const titularUser = f.cliente?.vendedorAsignado || f.vendedor?.usuario;
+      const st = ensureAdvisor(
+        titularId,
+        titularUser
+          ? `${titularUser.nombre} ${titularUser.apellido}`.trim()
+          : f.cliente?.vendedor || 'Sin Asesor Asignado',
+        titularUser?.email,
+      );
+      st.montoFacturado += Number(f.total || 0);
+      st.facturasEmitidas += 1;
+    }
+
+    // Incluir también asesores comerciales puros activos aunque tengan 0 ventas en el período
+    for (const u of comercialUsers) {
+      if (!statsByAdvisor.has(u.id)) {
+        const emailLower = (u.email || '').toLowerCase();
+        const isTestUser =
+          emailLower.includes('prueba') ||
+          emailLower.includes('preuba') ||
+          emailLower.includes('rentaaal') ||
+          emailLower === 'admin@rental.com';
+        if (!isTestUser) {
+          ensureAdvisor(u.id);
+        }
       }
     }
 
@@ -3769,6 +3925,7 @@ export class QuotationsService {
         ...advisor,
         montoTotalCotizado: Math.round(advisor.montoTotalCotizado * 100) / 100,
         montoTotalVendido: Math.round(advisor.montoTotalVendido * 100) / 100,
+        montoFacturado: Math.round(advisor.montoFacturado * 100) / 100,
         tasaConversion: conversion,
         ticketPromedio: ticket,
       };
@@ -3777,6 +3934,9 @@ export class QuotationsService {
     ranking.sort((a, b) => {
       if (b.montoTotalVendido !== a.montoTotalVendido) {
         return b.montoTotalVendido - a.montoTotalVendido;
+      }
+      if (b.montoFacturado !== a.montoFacturado) {
+        return b.montoFacturado - a.montoFacturado;
       }
       return b.cotizacionesAprobadas - a.cotizacionesAprobadas;
     });
@@ -3806,6 +3966,18 @@ export class QuotationsService {
           rankedWithPosition.reduce((sum, a) => sum + a.montoTotalVendido, 0) *
             100,
         ) / 100,
+      montoGlobalFacturado:
+        Math.round(
+          rankedWithPosition.reduce((sum, a) => sum + a.montoFacturado, 0) * 100,
+        ) / 100,
+      totalFacturasEmitidas: rankedWithPosition.reduce(
+        (sum, a) => sum + a.facturasEmitidas,
+        0,
+      ),
+      totalVentasPorApoyo: rankedWithPosition.reduce(
+        (sum, a) => sum + a.ventasAtendidasPorApoyo,
+        0,
+      ),
       tasaConversionPromedio:
         cotizaciones.length > 0
           ? Math.round(
@@ -3820,6 +3992,7 @@ export class QuotationsService {
     };
 
     return {
+      periodo: mes || 'TODOS',
       ranking: rankedWithPosition,
       globalTotals,
     };

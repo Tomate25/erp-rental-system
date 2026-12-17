@@ -1,10 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { clientSchema } from '../validators/client.validator';
 import type { ClientFormValues } from '../validators/client.validator';
 import type { Client } from '../types/client.types';
-import { createClient, updateClient } from '../services/clients.api';
+import {
+  createClient,
+  updateClient,
+  getClientAdvisors,
+  type ClientAdvisorOption,
+} from '../services/clients.api';
+import { getStoredUser } from '../../../shared/utils/auth-storage';
 import { AlertTriangle } from 'lucide-react';
 
 interface ClientFormProps {
@@ -41,13 +47,80 @@ const formatCedulaOrRuc = (val: string): string => {
 export const ClientForm: React.FC<ClientFormProps> = ({ initialData, onCancel, onSubmitSuccess }) => {
   const [apiError, setApiError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [advisors, setAdvisors] = useState<ClientAdvisorOption[]>([]);
 
   const isEditMode = !!initialData;
+  const currentUser = useMemo(() => getStoredUser<any>(), []);
+  const currentUserFullName = useMemo(
+    () => `${currentUser?.nombre || ''} ${currentUser?.apellido || ''}`.trim(),
+    [currentUser],
+  );
+  const currentUserRoles: string[] = useMemo(
+    () =>
+      (currentUser?.roles || []).map((r: any) =>
+        String(typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '').toUpperCase(),
+      ),
+    [currentUser],
+  );
+  const canReassignSeller =
+    currentUserRoles.includes('ADMIN') || currentUserRoles.includes('GERENTE');
+
+  const defaultVendedorId = isEditMode
+    ? initialData?.vendedorId || initialData?.vendedorAsignado?.id || ''
+    : currentUser?.id || '';
+  const defaultVendedorName = isEditMode
+    ? initialData?.vendedor ||
+      (initialData?.vendedorAsignado
+        ? `${initialData.vendedorAsignado.nombre} ${initialData.vendedorAsignado.apellido}`.trim()
+        : '')
+    : currentUserFullName;
+
+  useEffect(() => {
+    let active = true;
+    getClientAdvisors()
+      .then((list) => {
+        if (active) setAdvisors(list);
+      })
+      .catch(() => {
+        // Fallback silencioso: el selector mantiene al usuario actual
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const advisorOptions = useMemo(() => {
+    const map = new Map<string, ClientAdvisorOption>();
+    for (const a of advisors) {
+      map.set(a.id, a);
+    }
+    if (currentUser?.id && !map.has(currentUser.id)) {
+      map.set(currentUser.id, {
+        id: currentUser.id,
+        nombre: currentUser.nombre || '',
+        apellido: currentUser.apellido || '',
+        email: currentUser.email || '',
+        nombreCompleto: currentUserFullName || currentUser.email || 'Usuario actual',
+      });
+    }
+    if (initialData?.vendedorAsignado?.id && !map.has(initialData.vendedorAsignado.id)) {
+      const va = initialData.vendedorAsignado;
+      map.set(va.id, {
+        id: va.id,
+        nombre: va.nombre || '',
+        apellido: va.apellido || '',
+        email: va.email || '',
+        nombreCompleto: `${va.nombre || ''} ${va.apellido || ''}`.trim(),
+      });
+    }
+    return Array.from(map.values());
+  }, [advisors, currentUser, currentUserFullName, initialData]);
 
   const {
     register,
     handleSubmit,
     setValue,
+    watch,
     formState: { errors },
   } = useForm<ClientFormValues>({
     resolver: zodResolver(clientSchema),
@@ -56,7 +129,8 @@ export const ClientForm: React.FC<ClientFormProps> = ({ initialData, onCancel, o
       nombre: initialData?.nombre || '',
       cedula: initialData?.cedula || '',
       rfc: initialData?.rfc || '',
-      vendedor: initialData?.vendedor || '',
+      vendedor: defaultVendedorName,
+      vendedorId: defaultVendedorId,
       direccion: initialData?.direccion || '',
       emailFacturacion: initialData?.emailFacturacion || '',
       telMovistar: initialData?.telMovistar || '',
@@ -71,6 +145,8 @@ export const ClientForm: React.FC<ClientFormProps> = ({ initialData, onCancel, o
       observaciones: initialData?.observaciones || '',
     },
   });
+
+  const selectedVendedorId = watch('vendedorId') || '';
 
   // Errores de campos que no muestran su mensaje junto al input (nombre y correo sí lo hacen).
   const otherErrors = Object.entries(errors)
@@ -92,8 +168,18 @@ export const ClientForm: React.FC<ClientFormProps> = ({ initialData, onCancel, o
         ? Number(rawLimite)
         : undefined;
 
+    const resolvedVendedorId =
+      data.vendedorId && data.vendedorId.trim() !== ''
+        ? data.vendedorId.trim()
+        : undefined;
+    const matchedAdvisor = resolvedVendedorId
+      ? advisorOptions.find((a) => a.id === resolvedVendedorId)
+      : undefined;
+
     const payload = {
       ...data,
+      vendedorId: resolvedVendedorId,
+      vendedor: matchedAdvisor?.nombreCompleto || data.vendedor?.trim() || undefined,
       emailFacturacion: data.emailFacturacion === '' ? undefined : data.emailFacturacion,
       limiteCredito: parsedLimite,
     };
@@ -229,12 +315,33 @@ export const ClientForm: React.FC<ClientFormProps> = ({ initialData, onCancel, o
           <label className="block text-[11px] font-extrabold text-[#747780] uppercase tracking-wider">
             Vendedor Asignado
           </label>
-          <input
-            type="text"
-            {...register('vendedor')}
-            placeholder="Nombre del asesor"
-            className="precision-input text-xs font-bold"
-          />
+          <select
+            value={selectedVendedorId}
+            disabled={!canReassignSeller && !isEditMode && Boolean(currentUser?.id)}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setValue('vendedorId', nextId, { shouldDirty: true });
+              const found = advisorOptions.find((a) => a.id === nextId);
+              setValue('vendedor', found ? found.nombreCompleto : '', { shouldDirty: true });
+            }}
+            className="precision-input text-xs font-bold bg-white disabled:bg-[#F4F6F9] disabled:text-[#4A5568]"
+          >
+            <option value="">
+              {defaultVendedorName && !selectedVendedorId
+                ? `${defaultVendedorName} (sin vínculo — seleccione asesor)`
+                : 'Sin asignar'}
+            </option>
+            {advisorOptions.map((adv) => (
+              <option key={adv.id} value={adv.id}>
+                {adv.nombreCompleto}
+              </option>
+            ))}
+          </select>
+          {!canReassignSeller && !isEditMode && Boolean(currentUser?.id) && (
+            <p className="text-[10px] text-[#686B76]">
+              Asignado automáticamente a tu cartera ("Mis clientes").
+            </p>
+          )}
         </div>
 
         {/* Dirección */}

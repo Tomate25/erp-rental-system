@@ -481,19 +481,38 @@ export class BillingService {
         ? (estaPagada ? EstadoCxcFactura.PAGADA : EstadoCxcFactura.PENDIENTE)
         : EstadoCxcFactura.NO_APLICA;
 
-      let resolvedVendedorId = cotizacion.vendedorId;
-      if (!resolvedVendedorId && (cotizacion.asesorId || (cotizacion.cliente as any)?.vendedorId) && tx.vendedor?.findFirst) {
-        const asesorUserId = cotizacion.asesorId || (cotizacion.cliente as any)?.vendedorId;
-        const vend = await tx.vendedor.findFirst({
-          where: {
-            empresaId: empId,
-            OR: [
-              { usuarioId: asesorUserId },
-              { id: asesorUserId },
-            ],
-          },
-        });
-        if (vend) resolvedVendedorId = vend.id;
+      let resolvedVendedorId: string | null | undefined = undefined;
+      const titularClienteUserId = (cotizacion.cliente as any)?.vendedorId;
+      if (tx.vendedor?.findFirst) {
+        if (titularClienteUserId) {
+          const vendTitular = await tx.vendedor.findFirst({
+            where: {
+              empresaId: empId,
+              OR: [
+                { usuarioId: titularClienteUserId },
+                { id: titularClienteUserId },
+              ],
+            },
+          });
+          if (vendTitular) resolvedVendedorId = vendTitular.id;
+        }
+        if (!resolvedVendedorId && cotizacion.vendedorId) {
+          resolvedVendedorId = cotizacion.vendedorId;
+        }
+        if (!resolvedVendedorId && cotizacion.asesorId) {
+          const vendAsesor = await tx.vendedor.findFirst({
+            where: {
+              empresaId: empId,
+              OR: [
+                { usuarioId: cotizacion.asesorId },
+                { id: cotizacion.asesorId },
+              ],
+            },
+          });
+          if (vendAsesor) resolvedVendedorId = vendAsesor.id;
+        }
+      } else {
+        resolvedVendedorId = cotizacion.vendedorId;
       }
 
       const folio = await this.numberingService.next(tx, {
@@ -757,19 +776,39 @@ export class BillingService {
         ? (estaPagada ? EstadoCxcFactura.PAGADA : EstadoCxcFactura.PENDIENTE)
         : EstadoCxcFactura.NO_APLICA;
 
-      let resolvedVendedorId = contrato.cotizacion?.vendedorId;
-      if (!resolvedVendedorId && (contrato.cotizacion?.asesorId || (contrato.cliente as any)?.vendedorId) && tx.vendedor?.findFirst) {
-        const asesorUserId = contrato.cotizacion?.asesorId || (contrato.cliente as any)?.vendedorId;
-        const vend = await tx.vendedor.findFirst({
-          where: {
-            empresaId: contrato.sucursal.empresaId || empresaId,
-            OR: [
-              { usuarioId: asesorUserId },
-              { id: asesorUserId },
-            ],
-          },
-        });
-        if (vend) resolvedVendedorId = vend.id;
+      let resolvedVendedorId: string | null | undefined = undefined;
+      const titularClienteUserId = (contrato.cliente as any)?.vendedorId;
+      if (tx.vendedor?.findFirst) {
+        const targetEmpresa = contrato.sucursal.empresaId || empresaId;
+        if (titularClienteUserId) {
+          const vendTitular = await tx.vendedor.findFirst({
+            where: {
+              empresaId: targetEmpresa,
+              OR: [
+                { usuarioId: titularClienteUserId },
+                { id: titularClienteUserId },
+              ],
+            },
+          });
+          if (vendTitular) resolvedVendedorId = vendTitular.id;
+        }
+        if (!resolvedVendedorId && contrato.cotizacion?.vendedorId) {
+          resolvedVendedorId = contrato.cotizacion.vendedorId;
+        }
+        if (!resolvedVendedorId && contrato.cotizacion?.asesorId) {
+          const vendAsesor = await tx.vendedor.findFirst({
+            where: {
+              empresaId: targetEmpresa,
+              OR: [
+                { usuarioId: contrato.cotizacion.asesorId },
+                { id: contrato.cotizacion.asesorId },
+              ],
+            },
+          });
+          if (vendAsesor) resolvedVendedorId = vendAsesor.id;
+        }
+      } else {
+        resolvedVendedorId = contrato.cotizacion?.vendedorId;
       }
 
       const folio = await this.numberingService.next(tx, {

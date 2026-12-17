@@ -23,7 +23,7 @@ export class ClientsController {
   constructor(private readonly clientsService: ClientsService) {}
 
   @Post()
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL') // Solo estos roles pueden registrar clientes
+  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR') // Solo estos roles pueden registrar clientes
   async create(
     @Body() createClientDto: CreateClientDto,
     @GetUser('empresaId') empresaId: string,
@@ -41,11 +41,29 @@ export class ClientsController {
     };
   }
 
+  @Get('advisors')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'COMERCIAL',
+    'VENDEDOR',
+    'OPERACIONES',
+    'FACTURACION',
+  )
+  async listAdvisors(@GetUser('empresaId') empresaId: string) {
+    const data = await this.clientsService.listAdvisors(empresaId);
+    return {
+      success: true,
+      data,
+    };
+  }
+
   @Get()
   @Roles(
     'ADMIN',
     'GERENTE',
     'COMERCIAL',
+    'VENDEDOR',
     'OPERACIONES',
     'FACTURACION',
     'INVENTARIO',
@@ -64,6 +82,7 @@ export class ClientsController {
     'ADMIN',
     'GERENTE',
     'COMERCIAL',
+    'VENDEDOR',
     'OPERACIONES',
     'FACTURACION',
     'INVENTARIO',
@@ -81,7 +100,7 @@ export class ClientsController {
   }
 
   @Put(':id')
-  @Roles('ADMIN', 'GERENTE', 'COMERCIAL')
+  @Roles('ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR')
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateClientDto: UpdateClientDto,

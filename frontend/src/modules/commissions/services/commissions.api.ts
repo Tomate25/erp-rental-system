@@ -52,6 +52,18 @@ export interface ResultadoComision {
   montoComision?: number;
 }
 
+export interface SettlementSaleDetail {
+  cotizacionId: string;
+  numeroCotizacion: string;
+  clienteNombre: string;
+  fecha: string;
+  subtotal: number;
+  total: number;
+  estado: string;
+  atendidoPor: string | null;
+  fueApoyo: boolean;
+}
+
 export interface SettlementItem {
   usuarioId: string;
   nombre: string;
@@ -60,16 +72,23 @@ export interface SettlementItem {
   cotizacionesAprobadas: number;
   contratosGenerados: number;
   totalVendido: number;
+  totalFacturado: number;
+  facturasEmitidas: number;
+  ventasAtendidasPorApoyo: number;
+  apoyosBrindados: number;
   porcentajeAplicado: number;
   comisionTotal: number;
   tramoAplicado: string;
   estado: string;
+  detalleVentas: SettlementSaleDetail[];
 }
 
 export interface TeamSettlementSummary {
   totalVendidoEquipo: number;
+  totalFacturadoEquipo: number;
   totalComisionesEquipo: number;
   totalContratos: number;
+  totalVentasPorApoyo: number;
   vendedoresConVentas: number;
   totalVendedores: number;
   vendedorLider: {
@@ -82,6 +101,7 @@ export interface TeamSettlementSummary {
 }
 
 export interface TeamSettlementResponse {
+  periodo?: string;
   resumen: TeamSettlementSummary;
   liquidaciones: SettlementItem[];
 }
@@ -229,8 +249,13 @@ export const calculateCommission = async (
   };
 };
 
-export const getTeamSettlement = async (): Promise<TeamSettlementResponse> => {
-  const response = await api.get<ApiResponse<TeamSettlementResponse>>('/commissions/team-settlement');
+export const getTeamSettlement = async (mes?: string): Promise<TeamSettlementResponse> => {
+  const response = await api.get<ApiResponse<TeamSettlementResponse>>(
+    '/commissions/team-settlement',
+    {
+      params: mes && mes !== 'TODOS' ? { mes } : undefined,
+    },
+  );
   return response.data.data;
 };
 

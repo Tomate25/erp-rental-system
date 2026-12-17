@@ -9,9 +9,13 @@ export interface AdvisorSalesStat {
   cotizacionesRechazadas: number;
   montoTotalCotizado: number;
   montoTotalVendido: number;
+  montoFacturado: number;
+  facturasEmitidas: number;
   ticketPromedio: number;
   tasaConversion: number;
   contratosGenerados: number;
+  ventasAtendidasPorApoyo: number;
+  apoyosBrindados: number;
 }
 
 export interface GlobalSalesTotals {
@@ -20,10 +24,14 @@ export interface GlobalSalesTotals {
   totalPendientes: number;
   montoGlobalCotizado: number;
   montoGlobalVendido: number;
+  montoGlobalFacturado: number;
+  totalFacturasEmitidas: number;
+  totalVentasPorApoyo: number;
   tasaConversionPromedio: number;
 }
 
 export interface SalesRankingResponse {
+  periodo?: string;
   ranking: AdvisorSalesStat[];
   globalTotals: GlobalSalesTotals;
 }

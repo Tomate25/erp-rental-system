@@ -13,8 +13,10 @@ const extractObject = <T>(resData: any): T => {
   return resData;
 };
 
-export const getSalesRanking = async (): Promise<SalesRankingResponse> => {
-  const response = await api.get('/quotations/sales-ranking');
+export const getSalesRanking = async (mes?: string): Promise<SalesRankingResponse> => {
+  const response = await api.get('/quotations/sales-ranking', {
+    params: mes && mes !== 'TODOS' ? { mes } : undefined,
+  });
   return extractObject<SalesRankingResponse>(response.data);
 };
 

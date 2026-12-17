@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
@@ -33,10 +34,13 @@ export class CommissionsController {
   }
 
   @Get('team-settlement')
-  async getTeamSettlement(@GetUser('empresaId') empresaId: string) {
+  async getTeamSettlement(
+    @GetUser('empresaId') empresaId: string,
+    @Query('mes') mes?: string,
+  ) {
     return {
       success: true,
-      data: await this.commissionsService.getTeamSettlement(empresaId),
+      data: await this.commissionsService.getTeamSettlement(empresaId, mes),
     };
   }
 

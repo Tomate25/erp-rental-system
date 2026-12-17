@@ -180,8 +180,11 @@ export class QuotationsController {
   @Get('sales-ranking')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'GERENTE')
-  async getSalesRanking(@GetUser('empresaId') empresaId: string) {
-    const data = await this.quotationsService.getSalesRanking(empresaId);
+  async getSalesRanking(
+    @GetUser('empresaId') empresaId: string,
+    @Query('mes') mes?: string,
+  ) {
+    const data = await this.quotationsService.getSalesRanking(empresaId, mes);
     return {
       success: true,
       data,

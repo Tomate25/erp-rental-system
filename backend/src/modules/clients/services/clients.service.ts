@@ -13,6 +13,79 @@ import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
 export class ClientsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private normalizeName(value?: string | null): string {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private matchesSellerText(
+    texto: string,
+    usuario: { nombre?: string | null; apellido?: string | null },
+  ): boolean {
+    const queryNorm = this.normalizeName(texto);
+    if (!queryNorm) return false;
+    const fullNorm = this.normalizeName(
+      `${usuario.nombre || ''} ${usuario.apellido || ''}`,
+    );
+    if (!fullNorm) return false;
+    if (fullNorm === queryNorm || fullNorm.includes(queryNorm)) return true;
+
+    const queryTokens = queryNorm.split(' ').filter((t) => t.length >= 2);
+    const fullTokens = fullNorm.split(' ').filter((t) => t.length >= 2);
+    if (queryTokens.length === 0 || fullTokens.length === 0) return false;
+
+    return queryTokens.every((qt) =>
+      fullTokens.some((ft) => ft === qt || ft.startsWith(qt)),
+    );
+  }
+
+  private async resolveVendedorByText(texto: string, empresaId: string) {
+    if (!this.prisma.usuario?.findMany) return null;
+    const trimmed = String(texto || '').trim();
+    if (!trimmed) return null;
+
+    const usuarios = await this.prisma.usuario.findMany({
+      where: { empresaId },
+      select: { id: true, nombre: true, apellido: true },
+    });
+    const matches = usuarios.filter((u) => this.matchesSellerText(trimmed, u));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  async listAdvisors(empresaId: string) {
+    const usuarios = await this.prisma.usuario.findMany({
+      where: {
+        empresaId,
+        activo: true,
+        roles: {
+          some: {
+            rol: {
+              nombre: {
+                in: ['ADMIN', 'GERENTE', 'COMERCIAL', 'VENDEDOR', 'VENTAS', 'ASESOR'],
+              },
+            },
+          },
+        },
+      },
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        email: true,
+      },
+      orderBy: [{ nombre: 'asc' }, { apellido: 'asc' }],
+    });
+    return usuarios.map((u) => ({
+      ...u,
+      nombreCompleto: `${u.nombre || ''} ${u.apellido || ''}`.trim(),
+    }));
+  }
+
   private async findVendedor(vendedorId: string, empresaId: string) {
     const vendedor = await this.prisma.usuario.findFirst({
       where: { id: vendedorId, empresaId },
@@ -48,29 +121,37 @@ export class ClientsService {
       }
     }
 
-    let vendedor = createClientDto.vendedor;
-    let vendedorId = createClientDto.vendedorId;
+    let vendedor = createClientDto.vendedor?.trim() || undefined;
+    let vendedorId = createClientDto.vendedorId || undefined;
 
     if (vendedorId) {
       const vendedorAsignado = await this.findVendedor(vendedorId, empresaId);
-      vendedor ||=
-        `${vendedorAsignado.nombre} ${vendedorAsignado.apellido}`.trim();
-    } else if (!vendedor && usuarioId) {
-      const creadorAsesor = await this.prisma.usuario.findFirst({
-        where: {
-          id: usuarioId,
-          empresaId,
-          roles: {
-            some: {
-              rol: { nombre: { in: ['COMERCIAL', 'VENTAS', 'ASESOR'] } },
-            },
-          },
-        },
+      vendedor = `${vendedorAsignado.nombre} ${vendedorAsignado.apellido}`.trim();
+    } else if (vendedor) {
+      const matched = await this.resolveVendedorByText(vendedor, empresaId);
+      if (matched) {
+        vendedorId = matched.id;
+        vendedor = `${matched.nombre} ${matched.apellido}`.trim();
+      } else if (usuarioId) {
+        // Si el usuario escribió un texto libre que no coincide con otro asesor,
+        // vinculamos al creador logueado para que aparezca en "Mis clientes".
+        const creador = await this.prisma.usuario.findFirst({
+          where: { id: usuarioId, empresaId },
+          select: { id: true, nombre: true, apellido: true },
+        });
+        if (creador) {
+          vendedorId = creador.id;
+          vendedor = `${creador.nombre} ${creador.apellido}`.trim();
+        }
+      }
+    } else if (usuarioId) {
+      const creador = await this.prisma.usuario.findFirst({
+        where: { id: usuarioId, empresaId },
         select: { id: true, nombre: true, apellido: true },
       });
-      if (creadorAsesor) {
-        vendedorId = creadorAsesor.id;
-        vendedor = `${creadorAsesor.nombre} ${creadorAsesor.apellido}`.trim();
+      if (creador) {
+        vendedorId = creador.id;
+        vendedor = `${creador.nombre} ${creador.apellido}`.trim();
       }
     }
 
@@ -143,13 +224,17 @@ export class ClientsService {
     const anterior = await this.findOne(id, empresaId);
 
     let vendedor = updateClientDto.vendedor;
-    if (updateClientDto.vendedorId) {
-      const vendedorAsignado = await this.findVendedor(
-        updateClientDto.vendedorId,
-        empresaId,
-      );
-      vendedor ||=
+    let vendedorId = updateClientDto.vendedorId;
+    if (vendedorId) {
+      const vendedorAsignado = await this.findVendedor(vendedorId, empresaId);
+      vendedor =
         `${vendedorAsignado.nombre} ${vendedorAsignado.apellido}`.trim();
+    } else if (vendedor && vendedor.trim()) {
+      const matched = await this.resolveVendedorByText(vendedor, empresaId);
+      if (matched) {
+        vendedorId = matched.id;
+        vendedor = `${matched.nombre} ${matched.apellido}`.trim();
+      }
     }
 
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
@@ -158,6 +243,7 @@ export class ClientsService {
         data: {
           ...updateClientDto,
           ...(vendedor !== undefined ? { vendedor } : {}),
+          ...(vendedorId !== undefined ? { vendedorId } : {}),
         },
       });
       await recordAuditInTx(tx, {

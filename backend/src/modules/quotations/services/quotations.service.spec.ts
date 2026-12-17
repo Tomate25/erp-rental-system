@@ -378,7 +378,7 @@ describe('QuotationsService', () => {
         id: 'asesor-a',
         empresaId: 'empresa-a',
         roles: {
-          some: { rol: { nombre: { in: ['COMERCIAL', 'VENTAS', 'ASESOR'] } } },
+          some: { rol: { nombre: { in: ['COMERCIAL', 'VENTAS', 'ASESOR', 'VENDEDOR'] } } },
         },
       },
       select: { id: true, nombre: true, apellido: true },
@@ -1921,6 +1921,100 @@ describe('QuotationsService', () => {
       ).rejects.toThrow(
         /No hay suficiente stock de Andamio tubular: solicitado 2, disponible 1 del 2026-10-10 al 2026-10-12\./,
       );
+    });
+  });
+
+  describe('getSalesRanking (regla de propiedad del cliente)', () => {
+    it('acredita la venta y facturación al vendedor titular del cliente cuando otro asesor atiende en ausencia', async () => {
+      prisma.usuario.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'arles-id',
+          nombre: 'Arles',
+          apellido: 'Centeno',
+          email: 'arles@bm.com',
+          roles: [{ rol: { nombre: 'COMERCIAL' } }],
+        },
+        {
+          id: 'carlos-id',
+          nombre: 'Carlos',
+          apellido: 'Sánchez',
+          email: 'carlos@bm.com',
+          roles: [{ rol: { nombre: 'COMERCIAL' } }],
+        },
+      ]);
+
+      prisma.cotizacion.findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'cot-15',
+          numeroCotizacion: 'COT-0015',
+          version: 1,
+          asesorId: 'carlos-id',
+          asesor: {
+            id: 'carlos-id',
+            nombre: 'Carlos',
+            apellido: 'Sánchez',
+            email: 'carlos@bm.com',
+          },
+          cliente: {
+            id: 'cli-1',
+            vendedorId: 'arles-id',
+            vendedorAsignado: {
+              id: 'arles-id',
+              nombre: 'Arles',
+              apellido: 'Centeno',
+              email: 'arles@bm.com',
+            },
+          },
+          total: 3201.6,
+          estado: EstadoCotizacion.FACTURADA,
+          contratos: [{ id: 'ctr-9', estado: 'ACTIVO' }],
+        },
+      ]);
+
+      prisma.factura = {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'fac-10052',
+            total: 3201.6,
+            cliente: {
+              vendedorId: 'arles-id',
+              vendedorAsignado: {
+                id: 'arles-id',
+                nombre: 'Arles',
+                apellido: 'Centeno',
+                email: 'arles@bm.com',
+              },
+            },
+            vendedor: {
+              usuarioId: 'carlos-id',
+              usuario: {
+                id: 'carlos-id',
+                nombre: 'Carlos',
+                apellido: 'Sánchez',
+                email: 'carlos@bm.com',
+              },
+            },
+            cotizacion: { asesorId: 'carlos-id' },
+            contrato: null,
+          },
+        ]),
+      };
+
+      const result = await service.getSalesRanking('empresa-1');
+
+      const arles = result.ranking.find((r) => r.asesorId === 'arles-id');
+      const carlos = result.ranking.find((r) => r.asesorId === 'carlos-id');
+
+      expect(arles?.posicion).toBe(1);
+      expect(arles?.montoTotalVendido).toBe(3201.6);
+      expect(arles?.montoFacturado).toBe(3201.6);
+      expect(arles?.facturasEmitidas).toBe(1);
+      expect(arles?.ventasAtendidasPorApoyo).toBe(1);
+
+      expect(carlos?.montoTotalVendido).toBe(0);
+      expect(carlos?.montoFacturado).toBe(0);
+      expect(carlos?.apoyosBrindados).toBe(1);
+      expect(result.globalTotals.totalVentasPorApoyo).toBe(1);
     });
   });
 });

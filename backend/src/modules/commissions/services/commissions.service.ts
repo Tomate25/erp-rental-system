@@ -476,17 +476,27 @@ export class CommissionsService {
   }
 
   /**
-   * Genera el tablero y reporte consolidado de liquidación de comisiones para todo el equipo de ventas,
-   * calculando ventas reales ganadas (cotizaciones aceptadas/convertidas a contrato/facturadas) y
-   * aplicando las escalas correspondientes según la directriz universal.
+   * Genera el tablero y reporte consolidado de liquidación de comisiones para todo el equipo de ventas.
+   * REGLA OFICIAL DE PROPIEDAD: Las ventas, ganancias y comisiones se acreditan SIEMPRE al vendedor
+   * titular del cliente (`cliente.vendedorId`), incluso cuando otro asesor atendió la operación en su ausencia.
    */
-  async getTeamSettlement(empresaId: string) {
+  async getTeamSettlement(empresaId: string, mes?: string) {
+    let dateRangeFilter: { gte: Date; lte: Date } | undefined;
+    if (mes && /^\d{4}-\d{2}$/.test(mes.trim())) {
+      const [y, m] = mes.trim().split('-').map(Number);
+      dateRangeFilter = {
+        gte: new Date(Date.UTC(y, m - 1, 1, 0, 0, 0)),
+        lte: new Date(Date.UTC(y, m, 0, 23, 59, 59, 999)),
+      };
+    }
+
     const usuarios = await this.prisma.usuario.findMany({
       where: {
         empresaId,
+        activo: true,
         roles: {
           some: {
-            rol: { nombre: { in: ['COMERCIAL', 'GERENTE', 'ADMIN'] } },
+            rol: { nombre: { in: ['COMERCIAL', 'VENDEDOR', 'GERENTE', 'ADMIN'] } },
           },
         },
       },
@@ -494,23 +504,74 @@ export class CommissionsService {
       orderBy: { nombre: 'asc' },
     });
 
-    const cotizaciones = await this.prisma.cotizacion.findMany({
+    const cotizacionesRaw = await this.prisma.cotizacion.findMany({
       where: {
         OR: [{ empresaId }, { cliente: { empresaId } }],
+        ...(dateRangeFilter ? { createdAt: dateRangeFilter } : {}),
       },
       include: {
-        cliente: true,
+        cliente: {
+          include: {
+            vendedorAsignado: {
+              select: { id: true, nombre: true, apellido: true, email: true },
+            },
+          },
+        },
         asesor: {
           select: { id: true, nombre: true, apellido: true, email: true },
         },
-        contratos: true,
+        contratos: {
+          select: { id: true, estado: true },
+        },
       },
+      orderBy: { createdAt: 'desc' },
     });
+
+    // Deduplicar versiones: tomar únicamente la versión vigente de cada cotización
+    const latestByGroup = new Map<string, (typeof cotizacionesRaw)[number]>();
+    for (const q of cotizacionesRaw) {
+      const groupKey = q.numeroCotizacion || q.id;
+      const prev = latestByGroup.get(groupKey);
+      if (!prev || Number(q.version || 1) >= Number(prev.version || 1)) {
+        latestByGroup.set(groupKey, q);
+      }
+    }
+    const cotizaciones = Array.from(latestByGroup.values());
+
+    // Facturas reales no canceladas para reflejar lo facturado por titular
+    const facturas = this.prisma.factura?.findMany
+      ? await this.prisma.factura.findMany({
+          where: {
+            OR: [{ empresaId }, { cliente: { empresaId } }],
+            estado: { not: 'CANCELADA' as any },
+            tipoFactura: { not: 'CARGO_DANOS' as any },
+            ...(dateRangeFilter ? { fechaEmision: dateRangeFilter } : {}),
+          },
+          include: {
+            cliente: { select: { vendedorId: true } },
+            vendedor: { select: { usuarioId: true } },
+            cotizacion: { select: { asesorId: true } },
+            contrato: { select: { cotizacion: { select: { asesorId: true } } } },
+          },
+        })
+      : [];
 
     const reglas = await this.prisma.reglaComision.findMany({
       where: { empresaId, activo: true },
       orderBy: { montoMinimo: 'desc' },
     });
+
+    type VentaDetalle = {
+      cotizacionId: string;
+      numeroCotizacion: string;
+      clienteNombre: string;
+      fecha: string;
+      subtotal: number;
+      total: number;
+      estado: string;
+      atendidoPor: string | null;
+      fueApoyo: boolean;
+    };
 
     const statsByUser = new Map<
       string,
@@ -519,6 +580,11 @@ export class CommissionsService {
         cotizacionesAprobadas: number;
         contratosGenerados: number;
         montoTotalVendido: number;
+        montoFacturado: number;
+        facturasEmitidas: number;
+        ventasAtendidasPorApoyo: number;
+        apoyosBrindados: number;
+        detalleVentas: VentaDetalle[];
       }
     >();
 
@@ -528,15 +594,25 @@ export class CommissionsService {
         cotizacionesAprobadas: 0,
         contratosGenerados: 0,
         montoTotalVendido: 0,
+        montoFacturado: 0,
+        facturasEmitidas: 0,
+        ventasAtendidasPorApoyo: 0,
+        apoyosBrindados: 0,
+        detalleVentas: [],
       });
     }
 
     for (const q of cotizaciones) {
-      let asesorId = q.asesorId || q.cliente?.vendedorId;
-      if (!asesorId && q.asesor?.id) asesorId = q.asesor.id;
-      if (!asesorId || !statsByUser.has(asesorId)) continue;
+      // REGLA DE PROPIEDAD: Prioridad absoluta al titular del cliente (cliente.vendedorId)
+      const ownerId = q.cliente?.vendedorId || q.asesorId || q.asesor?.id;
+      if (!ownerId || !statsByUser.has(ownerId)) continue;
 
-      const st = statsByUser.get(asesorId)!;
+      const atendioId = q.asesorId || q.asesor?.id || null;
+      const fueApoyo = Boolean(
+        q.cliente?.vendedorId && atendioId && atendioId !== q.cliente.vendedorId,
+      );
+
+      const st = statsByUser.get(ownerId)!;
       st.totalCotizaciones += 1;
 
       const isWon =
@@ -547,19 +623,75 @@ export class CommissionsService {
       if (isWon) {
         st.cotizacionesAprobadas += 1;
         st.montoTotalVendido += Number(q.total || 0);
-        st.contratosGenerados += q.contratos?.length || 0;
+        st.contratosGenerados += (q.contratos || []).filter(
+          (c) => c.estado !== 'CANCELADO',
+        ).length;
+        if (fueApoyo) {
+          st.ventasAtendidasPorApoyo += 1;
+        }
+        st.detalleVentas.push({
+          cotizacionId: q.id,
+          numeroCotizacion: q.numeroCotizacion,
+          clienteNombre: q.cliente?.nombre || 'Cliente',
+          fecha: q.createdAt
+            ? new Date(q.createdAt).toISOString()
+            : new Date().toISOString(),
+          subtotal: Math.round(Number(q.subtotal || 0) * 100) / 100,
+          total: Math.round(Number(q.total || 0) * 100) / 100,
+          estado: q.estado,
+          atendidoPor: q.asesor
+            ? `${q.asesor.nombre} ${q.asesor.apellido}`.trim()
+            : null,
+          fueApoyo,
+        });
+      }
+
+      if (fueApoyo && atendioId && statsByUser.has(atendioId)) {
+        statsByUser.get(atendioId)!.apoyosBrindados += 1;
       }
     }
 
-    const liquidaciones = usuarios.map((u) => {
+    for (const f of facturas) {
+      const ownerId =
+        f.cliente?.vendedorId ||
+        f.vendedor?.usuarioId ||
+        f.cotizacion?.asesorId ||
+        f.contrato?.cotizacion?.asesorId;
+      if (!ownerId || !statsByUser.has(ownerId)) continue;
+      const st = statsByUser.get(ownerId)!;
+      st.montoFacturado += Number(f.total || 0);
+      st.facturasEmitidas += 1;
+    }
+
+    const usuariosVisibles = usuarios.filter((u) => {
+      const st = statsByUser.get(u.id);
+      if (st && (st.montoTotalVendido > 0 || st.totalCotizaciones > 0 || st.montoFacturado > 0)) {
+        return true;
+      }
+      const mail = (u.email || '').toLowerCase();
+      return !(
+        mail.includes('prueba') ||
+        mail.includes('preuba') ||
+        mail.includes('rentaaal') ||
+        mail === 'admin@rental.com'
+      );
+    });
+
+    const liquidaciones = usuariosVisibles.map((u) => {
       const stats = statsByUser.get(u.id) || {
         totalCotizaciones: 0,
         cotizacionesAprobadas: 0,
         contratosGenerados: 0,
         montoTotalVendido: 0,
+        montoFacturado: 0,
+        facturasEmitidas: 0,
+        ventasAtendidasPorApoyo: 0,
+        apoyosBrindados: 0,
+        detalleVentas: [],
       };
 
       const montoVentas = Math.round(stats.montoTotalVendido * 100) / 100;
+      const montoFacturado = Math.round(stats.montoFacturado * 100) / 100;
       let porcentaje = 0;
       let comisionTotal = 0;
       let tramoAplicado = 'Sin ventas registradas';
@@ -612,7 +744,6 @@ export class CommissionsService {
           tramoAplicado = `De C$ ${rMin.toLocaleString()} a ${rMax ? `C$ ${rMax.toLocaleString()}` : 'más'} (${regla.porcentaje}%)`;
           estado = 'POR_LIQUIDAR';
         } else {
-          // Fallback al formato estándar universal si aún no se han sembrado reglas
           if (montoVentas <= 800000) {
             porcentaje = 3;
             tramoAplicado = 'De C$ 1 a C$ 800,000 (3%)';
@@ -637,17 +768,29 @@ export class CommissionsService {
         cotizacionesAprobadas: stats.cotizacionesAprobadas,
         contratosGenerados: stats.contratosGenerados,
         totalVendido: montoVentas,
+        totalFacturado: montoFacturado,
+        facturasEmitidas: stats.facturasEmitidas,
+        ventasAtendidasPorApoyo: stats.ventasAtendidasPorApoyo,
+        apoyosBrindados: stats.apoyosBrindados,
         porcentajeAplicado: porcentaje,
         comisionTotal,
         tramoAplicado,
         estado,
+        detalleVentas: stats.detalleVentas,
       };
     });
 
-    liquidaciones.sort((a, b) => b.totalVendido - a.totalVendido);
+    liquidaciones.sort((a, b) => {
+      if (b.totalVendido !== a.totalVendido) return b.totalVendido - a.totalVendido;
+      return b.totalFacturado - a.totalFacturado;
+    });
 
     const totalVendidoEquipo = liquidaciones.reduce(
       (acc, l) => acc + l.totalVendido,
+      0,
+    );
+    const totalFacturadoEquipo = liquidaciones.reduce(
+      (acc, l) => acc + l.totalFacturado,
       0,
     );
     const totalComisionesEquipo = liquidaciones.reduce(
@@ -658,20 +801,27 @@ export class CommissionsService {
       (acc, l) => acc + l.contratosGenerados,
       0,
     );
+    const totalVentasPorApoyo = liquidaciones.reduce(
+      (acc, l) => acc + l.ventasAtendidasPorApoyo,
+      0,
+    );
     const vendedoresConVentas = liquidaciones.filter(
       (l) => l.totalVendido > 0,
     ).length;
-    const vendedorLider = liquidaciones[0] || null;
+    const vendedorLider = liquidaciones.find((l) => l.totalVendido > 0) || liquidaciones[0] || null;
     const tasaEfectivaPromedio =
       totalVendidoEquipo > 0
         ? Math.round((totalComisionesEquipo / totalVendidoEquipo) * 1000) / 10
         : 0;
 
     return {
+      periodo: mes || 'TODOS',
       resumen: {
         totalVendidoEquipo: Math.round(totalVendidoEquipo * 100) / 100,
+        totalFacturadoEquipo: Math.round(totalFacturadoEquipo * 100) / 100,
         totalComisionesEquipo: Math.round(totalComisionesEquipo * 100) / 100,
         totalContratos,
+        totalVentasPorApoyo,
         vendedoresConVentas,
         totalVendedores: liquidaciones.length,
         vendedorLider: vendedorLider

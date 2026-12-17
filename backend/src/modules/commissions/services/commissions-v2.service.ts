@@ -442,15 +442,30 @@ export class CommissionsV2Service {
       const facturas = await tx.factura.findMany({
         where: {
           empresaId,
-          vendedorId: vendedor.id,
           tipoFactura: { not: TipoFactura.CARGO_DANOS },
           fechaEmision: { lte: periodo.fechaFin },
           ...(soloPagadas
             ? { estado: EstadoFactura.PAGADA }
             : { estado: { not: EstadoFactura.CANCELADA } }),
-          OR: [
-            { periodoComisionId: null },
-            { periodoComisionId: periodo.id },
+          AND: [
+            {
+              OR: [
+                { periodoComisionId: null },
+                { periodoComisionId: periodo.id },
+              ],
+            },
+            vendedor.usuarioId
+              ? {
+                  OR: [
+                    // Regla de propiedad: si el cliente tiene vendedor titular, las ganancias son del titular
+                    { cliente: { vendedorId: vendedor.usuarioId } },
+                    {
+                      vendedorId: vendedor.id,
+                      cliente: { vendedorId: null },
+                    },
+                  ],
+                }
+              : { vendedorId: vendedor.id },
           ],
         },
         include: { cliente: true },

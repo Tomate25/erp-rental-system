@@ -64,10 +64,31 @@ export const ClientsPage: React.FC = () => {
       if (c.vendedorId && c.vendedorId === currentUser.id) return true;
       if (c.vendedorAsignado?.id && c.vendedorAsignado.id === currentUser.id) return true;
 
-      const userName = `${currentUser.nombre || ''} ${currentUser.apellido || ''}`.trim().toLowerCase();
-      const clientVendedor = (c.vendedor || '').trim().toLowerCase();
-      if (userName && clientVendedor && (clientVendedor.includes(userName) || userName.includes(clientVendedor))) {
-        return true;
+      const normalize = (val?: string | null) =>
+        String(val || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      const userNorm = normalize(`${currentUser.nombre || ''} ${currentUser.apellido || ''}`);
+      const clientVendedor = normalize(c.vendedor);
+      if (userNorm && clientVendedor) {
+        if (clientVendedor.includes(userNorm) || userNorm.includes(clientVendedor)) {
+          return true;
+        }
+        const vendedorTokens = clientVendedor.split(' ').filter((t) => t.length >= 2);
+        const userTokens = userNorm.split(' ').filter((t) => t.length >= 2);
+        if (
+          vendedorTokens.length >= 2 &&
+          vendedorTokens.every((vt) =>
+            userTokens.some((ut) => ut === vt || ut.startsWith(vt)),
+          )
+        ) {
+          return true;
+        }
       }
       return false;
     },

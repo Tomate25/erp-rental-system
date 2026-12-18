@@ -53,6 +53,18 @@ describe('impresión de kardex', () => {
     expect(doc.ivaTotal).toBe(0);
   });
 
+  it('conserva un costo unitario de 5 decimales y el importe del movimiento en centavos', () => {
+    const doc = kardexMovimientoToPrint({
+      ...salida,
+      cantidad: 3,
+      costoUnitario: 12.34567,
+      costoTotal: 37.04,
+    });
+    expect(doc.groups[0].items[0].costoUnitario).toBe(12.34567);
+    expect(doc.groups[0].items[0].costoTotal).toBe(37.04);
+    expect(doc.total).toBe(37.04);
+  });
+
   it('un rango agrupa por tipo y rotula las fechas locales sin recorrer el día', () => {
     const entrada: InsumoMovimiento = {
       ...salida,

@@ -17,6 +17,7 @@ import {
   BM_CUENTAS,
   registrarAsientoAutomaticoInTx,
   round2Accounting,
+  roundUnitCost,
 } from '../../accounting/utils/bm-accounting.util';
 import { nextSequenceValue } from '../../../common/utils/numbering.util';
 import { CreateCompraInsumoDto } from '../dto/create-compra-insumo.dto';
@@ -256,7 +257,9 @@ export class PurchasesService {
     let ivaTotal = 0;
     const computedItems = dto.items.map((item) => {
       const cantidad = round2Accounting(item.cantidad);
-      const costoUnitario = round2Accounting(item.costoUnitario);
+      // El costo unitario se guarda con hasta 5 decimales. El importe de la
+      // línea (y el IVA, el total y el asiento) se redondea a centavos.
+      const costoUnitario = roundUnitCost(item.costoUnitario);
       const sub = round2Accounting(cantidad * costoUnitario);
       const itemAplicaIva = aplicaIvaGlobal && item.incluyeIva !== false;
       const iva = itemAplicaIva ? round2Accounting(sub * IVA_RATE) : 0;

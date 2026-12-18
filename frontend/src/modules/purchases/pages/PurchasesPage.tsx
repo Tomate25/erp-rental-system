@@ -47,7 +47,7 @@ import { SubarriendoModal } from '../components/SubarriendoModal';
 import { EditMaquinariaExternaModal } from '../components/EditMaquinariaExternaModal';
 import { PagoCompraModal } from '../components/PagoCompraModal';
 import { CompraTransaccionPrintView } from '../components/CompraTransaccionPrintView';
-import { formatCurrency } from '../../../shared/utils/formatters';
+import { formatCurrency, formatUnitCost } from '../../../shared/utils/formatters';
 import { readTabFromUrl, syncTabToUrl } from '../../../shared/utils/module-navigation';
 
 type PurchasesTab = 'maquinaria' | 'insumos';
@@ -1292,7 +1292,7 @@ export const PurchasesPage: React.FC = () => {
                                   </strong>
                                   <span className="font-medium">{it.insumo?.nombre || 'Insumo'}</span>
                                   <span className="text-[#686B76] tabular-nums">
-                                    ({formatCurrency(Number(it.costoUnitario))})
+                                    ({formatUnitCost(Number(it.costoUnitario))})
                                   </span>
                                 </span>
                               ))}
@@ -1975,7 +1975,7 @@ export const PurchasesPage: React.FC = () => {
                             {Number(it.cantidad)}
                           </td>
                           <td className="py-2 px-3 text-right text-[#686B76]">
-                            {formatCurrency(Number(it.costoUnitario))}
+                            {formatUnitCost(Number(it.costoUnitario))}
                           </td>
                           <td className="py-2 px-3.5 text-right font-semibold text-[#1D2B4E]">
                             {formatCurrency(Number(it.total))}

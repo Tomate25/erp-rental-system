@@ -23,6 +23,7 @@ export type TipoDocumentoAnulable =
 export type ReportColumnType =
   | 'text'
   | 'currency'
+  | 'unit_cost'
   | 'number'
   | 'percent'
   | 'date'

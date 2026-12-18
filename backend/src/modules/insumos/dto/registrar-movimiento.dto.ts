@@ -38,7 +38,10 @@ export class RegistrarMovimientoDto {
   @MaxLength(LIMITS.TEXT.SHORT)
   referencia?: string;
 
-  @IsNumber()
+  @IsNumber(
+    { maxDecimalPlaces: 5 },
+    { message: 'El costo unitario admite hasta 5 decimales' },
+  )
   @Min(0)
   @IsOptional()
   costoUnitario?: number;

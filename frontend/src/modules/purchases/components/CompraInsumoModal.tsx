@@ -4,6 +4,11 @@ import type { Provider } from '../../providers/types/provider.types';
 import type { Insumo } from '../../insumos/types/insumo.types';
 import { createCompraInsumo } from '../services/purchases.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
+import {
+  UNIT_COST_INPUT_STEP,
+  roundMoney2,
+  unitCostExceedsPrecision,
+} from '../utils/compra-insumo-cost';
 
 interface CompraInsumoModalProps {
   isOpen: boolean;
@@ -18,6 +23,22 @@ interface LineDraft {
   cantidad: string;
   costoUnitario: string;
   incluyeIva: boolean;
+}
+
+function costInputValue(costo: number | string | null | undefined): string {
+  return Number(costo || 0) > 0 ? String(Number(costo)) : '';
+}
+
+function draftLine(insumo: Insumo | undefined): LineDraft[] {
+  if (!insumo) return [];
+  return [
+    {
+      insumoId: insumo.id,
+      cantidad: '1',
+      costoUnitario: costInputValue(insumo.costoUnitario),
+      incluyeIva: insumo.costoIncluyeIva !== false,
+    },
+  ];
 }
 
 export const CUENTAS_EGRESO = [
@@ -47,7 +68,9 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
   const [aplicaIva, setAplicaIva] = useState(true);
   const [recibirInmediato, setRecibirInmediato] = useState(true);
   const [notas, setNotas] = useState('');
-  const [lines, setLines] = useState<LineDraft[]>([]);
+  const [lines, setLines] = useState<LineDraft[]>(() =>
+    isOpen ? draftLine(insumos[0]) : [],
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,22 +88,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       setAplicaIva(true);
       setRecibirInmediato(true);
       setNotas('');
-      const firstInsumo = insumos[0];
-      setLines(
-        firstInsumo
-          ? [
-              {
-                insumoId: firstInsumo.id,
-                cantidad: '1',
-                costoUnitario:
-                  Number(firstInsumo.costoUnitario || 0) > 0
-                    ? String(Number(firstInsumo.costoUnitario))
-                    : '',
-                incluyeIva: firstInsumo.costoIncluyeIva !== false,
-              },
-            ]
-          : [],
-      );
+      setLines(draftLine(insumos[0]));
       setError(null);
     }
   }, [isOpen, providers, insumos]);
@@ -100,17 +108,15 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
     let subtotal = 0;
     let iva = 0;
     for (const l of lines) {
-      const q = Number(l.cantidad) || 0;
-      const c = Number(l.costoUnitario) || 0;
-      const sub = Math.round(q * c * 100) / 100;
-      const lineIva = aplicaIva && l.incluyeIva ? Math.round(sub * 0.15 * 100) / 100 : 0;
-      subtotal = Math.round((subtotal + sub) * 100) / 100;
-      iva = Math.round((iva + lineIva) * 100) / 100;
+      const sub = roundMoney2((Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0));
+      const lineIva = aplicaIva && l.incluyeIva ? roundMoney2(sub * 0.15) : 0;
+      subtotal = roundMoney2(subtotal + sub);
+      iva = roundMoney2(iva + lineIva);
     }
     return {
       subtotal,
       iva,
-      total: Math.round((subtotal + iva) * 100) / 100,
+      total: roundMoney2(subtotal + iva),
     };
   }, [lines, aplicaIva]);
 
@@ -134,8 +140,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       {
         insumoId: first.id,
         cantidad: '1',
-        costoUnitario:
-          Number(first.costoUnitario || 0) > 0 ? String(Number(first.costoUnitario)) : '',
+        costoUnitario: costInputValue(first.costoUnitario),
         incluyeIva: first.costoIncluyeIva !== false,
       },
     ]);
@@ -149,8 +154,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
         if (patch.insumoId) {
           const ins = insumos.find((x) => x.id === patch.insumoId);
           if (ins) {
-            next.costoUnitario =
-              Number(ins.costoUnitario || 0) > 0 ? String(Number(ins.costoUnitario)) : '';
+            next.costoUnitario = costInputValue(ins.costoUnitario);
             next.incluyeIva = ins.costoIncluyeIva !== false;
           }
         }
@@ -179,9 +183,12 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
         Number(l.cantidad) <= 0 ||
         l.costoUnitario.trim() === '' ||
         Number.isNaN(Number(l.costoUnitario)) ||
-        Number(l.costoUnitario) < 0
+        Number(l.costoUnitario) < 0 ||
+        unitCostExceedsPrecision(l.costoUnitario)
       ) {
-        setError('Verifica que cada línea tenga insumo, cantidad > 0 y costo unitario válido.');
+        setError(
+          'Verifica que cada línea tenga insumo, cantidad > 0 y un costo unitario válido de hasta 5 decimales.',
+        );
         return;
       }
     }
@@ -447,12 +454,10 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                       </thead>
                       <tbody className="divide-y divide-[#E5E8EE]">
                         {lines.map((line, idx) => {
-                          const sub =
-                            Math.round(
-                              (Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0) * 100,
-                            ) / 100;
-                          const iva =
-                            aplicaIva && line.incluyeIva ? Math.round(sub * 0.15 * 100) / 100 : 0;
+                          const sub = roundMoney2(
+                            (Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0),
+                          );
+                          const iva = aplicaIva && line.incluyeIva ? roundMoney2(sub * 0.15) : 0;
                           return (
                             <tr key={idx} className="hover:bg-[#F8FAFC]/80">
                               <td className="py-2.5 px-3.5">
@@ -488,9 +493,10 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                               <td className="py-2.5 px-3">
                                 <input
                                   type="number"
-                                  step="0.01"
+                                  step={UNIT_COST_INPUT_STEP}
                                   min="0"
-                                  placeholder="0.00"
+                                  placeholder="0.00000"
+                                  inputMode="decimal"
                                   value={line.costoUnitario}
                                   onChange={(e) =>
                                     handleLineChange(idx, { costoUnitario: e.target.value })
@@ -538,12 +544,10 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                   {/* Vista Móvil: Tarjetas Táctiles */}
                   <div className="md:hidden divide-y divide-[#E5E8EE]">
                     {lines.map((line, idx) => {
-                      const sub =
-                        Math.round(
-                          (Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0) * 100,
-                        ) / 100;
-                      const iva =
-                        aplicaIva && line.incluyeIva ? Math.round(sub * 0.15 * 100) / 100 : 0;
+                      const sub = roundMoney2(
+                        (Number(line.cantidad) || 0) * (Number(line.costoUnitario) || 0),
+                      );
+                      const iva = aplicaIva && line.incluyeIva ? roundMoney2(sub * 0.15) : 0;
                       return (
                         <div key={idx} className="p-3.5 space-y-3 bg-white">
                           <div className="flex items-center justify-between gap-2">
@@ -603,9 +607,10 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                               </label>
                               <input
                                 type="number"
-                                step="0.01"
+                                step={UNIT_COST_INPUT_STEP}
                                 min="0"
-                                placeholder="0.00"
+                                placeholder="0.00000"
+                                inputMode="decimal"
                                 value={line.costoUnitario}
                                 onChange={(e) =>
                                   handleLineChange(idx, { costoUnitario: e.target.value })

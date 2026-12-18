@@ -197,6 +197,17 @@ export function round2Accounting(value: number): number {
 }
 
 /**
+ * Costo unitario de insumos (compra, inventario y kardex): hasta 5 decimales.
+ * Los importes monetarios (subtotal, IVA, total, asientos y saldos) siguen en
+ * `round2Accounting`.
+ */
+export function roundUnitCost(value: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Number(n.toFixed(5));
+}
+
+/**
  * Resuelve la cuenta de costo operativo BM (5101xx) según categoría del insumo consumido.
  */
 export function resolverCuentaConsumoInsumo(categoria?: string | null): {

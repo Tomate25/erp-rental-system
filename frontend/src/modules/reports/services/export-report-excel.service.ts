@@ -58,6 +58,7 @@ const CELL_BORDER: Partial<ExcelJS.Borders> = {
 };
 
 const CURRENCY_FMT = '"C$"#,##0.00';
+const UNIT_COST_FMT = '"C$"#,##0.00###';
 const NUMBER_FMT = '#,##0.##';
 const INT_FMT = '#,##0';
 const PERCENT_FMT = '0.0%';
@@ -173,12 +174,17 @@ function autoFitColumns(
 
 function formatCellValue(col: ReportColumnDef, raw: unknown): string | number | null {
   if (raw === null || raw === undefined || raw === '') {
-    if (col.type === 'currency' || col.type === 'number' || col.type === 'percent') {
+    if (
+      col.type === 'currency' ||
+      col.type === 'unit_cost' ||
+      col.type === 'number' ||
+      col.type === 'percent'
+    ) {
       return 0;
     }
     return '-';
   }
-  if (col.type === 'currency' || col.type === 'number') {
+  if (col.type === 'currency' || col.type === 'unit_cost' || col.type === 'number') {
     const n = Number(raw);
     return Number.isFinite(n) ? n : 0;
   }
@@ -222,8 +228,8 @@ function styleStructuredTable(
       cell.border = CELL_BORDER;
       if (isEven) cell.fill = ZEBRA_FILL;
 
-      if (col.type === 'currency') {
-        cell.numFmt = CURRENCY_FMT;
+      if (col.type === 'currency' || col.type === 'unit_cost') {
+        cell.numFmt = col.type === 'unit_cost' ? UNIT_COST_FMT : CURRENCY_FMT;
         cell.alignment = { vertical: 'middle', horizontal: 'right' };
       } else if (col.type === 'number') {
         cell.numFmt = NUMBER_FMT;
@@ -252,8 +258,8 @@ function styleStructuredTable(
         left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
         right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
       };
-      if (col.type === 'currency') {
-        cell.numFmt = CURRENCY_FMT;
+      if (col.type === 'currency' || col.type === 'unit_cost') {
+        cell.numFmt = col.type === 'unit_cost' ? UNIT_COST_FMT : CURRENCY_FMT;
         cell.alignment = { vertical: 'middle', horizontal: 'right' };
       } else if (col.type === 'number') {
         cell.numFmt = NUMBER_FMT;
@@ -320,7 +326,7 @@ function addFilterableDataSheet(
   const rows =
     filas.length > 0
       ? filas.map((r) => columnas.map((c) => formatCellValue(c, r[c.key])))
-      : [columnas.map((c, idx) => (idx === 0 ? 'Sin registros en el período' : c.type === 'currency' || c.type === 'number' ? 0 : '-'))];
+      : [columnas.map((c, idx) => (idx === 0 ? 'Sin registros en el período' : c.type === 'currency' || c.type === 'unit_cost' || c.type === 'number' ? 0 : '-'))];
 
   ws.addTable({
     name: tableName,

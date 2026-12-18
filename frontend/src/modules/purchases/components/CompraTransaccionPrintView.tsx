@@ -52,6 +52,12 @@ const fmtNumber = (value: number) =>
     maximumFractionDigits: 2,
   });
 
+const fmtUnitCost = (value: number) =>
+  Number(value || 0).toLocaleString('es-NI', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 5,
+  });
+
 const formatPurchaseDate = (value?: string | null): string => {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -251,7 +257,7 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
                     <td>{item.descripcion}</td>
                     <td className="num">{fmtNumber(Number(item.cantidad))}</td>
                     <td className="center">{item.unidad || 'UNIDAD'}</td>
-                    <td className="num">{fmtNumber(Number(item.costoUnitario))}</td>
+                    <td className="num">{fmtUnitCost(Number(item.costoUnitario))}</td>
                     <td className="num">{fmtNumber(Number(item.costoTotal))}</td>
                   </tr>
                 ))}

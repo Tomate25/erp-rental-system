@@ -161,6 +161,97 @@ describe('PurchasesService', () => {
     );
   });
 
+  it('guarda el costo unitario con 5 decimales y redondea a 2 solo el asiento y los totales', async () => {
+    const { prisma, service } = setup();
+    prisma.proveedor.findFirst.mockResolvedValue({
+      id: 'prov-1',
+      nombre: 'Lubricantes S.A.',
+    });
+    prisma.insumo.findMany.mockResolvedValue([
+      {
+        id: 'ins-1',
+        nombre: 'Aceite 15W-40',
+        stockActual: 5,
+        costoUnitario: 10,
+        proveedorId: null,
+      },
+    ]);
+    prisma.compraInsumo.create.mockImplementation(async ({ data }: any) => {
+      const stored = {
+        id: 'cmp-5dec',
+        ...data,
+        items: (data.items?.create ?? []).map((item: any, index: number) => ({
+          id: `item-5-${index + 1}`,
+          ...item,
+        })),
+      };
+      prisma.compraInsumo.findFirst.mockResolvedValue({
+        ...stored,
+        codigo: data.codigo,
+        estado: EstadoCompraInsumo.RECIBIDA,
+      });
+      return stored;
+    });
+
+    const res = await service.createCompraInsumo(
+      {
+        proveedorId: 'prov-1',
+        numeroFactura: 'FAC-5DEC',
+        condicionPago: 'CREDITO',
+        aplicaIva: true,
+        items: [{ insumoId: 'ins-1', cantidad: 3, costoUnitario: 12.34567, incluyeIva: true }],
+      },
+      empresaId,
+      usuarioId,
+    );
+
+    // 3 × 12.34567 = 37.03701 → subtotal 37.04; IVA 15% = 5.56; total CxP 42.60
+    expect(res?.items?.[0].costoUnitario).toBe(12.34567);
+    const createData = prisma.compraInsumo.create.mock.calls[0][0].data;
+    expect(createData.items.create[0]).toEqual(
+      expect.objectContaining({
+        costoUnitario: 12.34567,
+        cantidad: 3,
+        subtotal: 37.04,
+        ivaMonto: 5.56,
+        total: 42.6,
+      }),
+    );
+    expect(createData.subtotal).toBe(37.04);
+    expect(createData.ivaTotal).toBe(5.56);
+    expect(createData.total).toBe(42.6);
+    expect(createData.items.create[0].costoUnitario).not.toBe(12.35);
+
+    expect(prisma.insumo.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'ins-1' },
+        data: expect.objectContaining({ stockActual: 8, costoUnitario: 12.34567 }),
+      }),
+    );
+    expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tipo: 'ENTRADA',
+          cantidad: 3,
+          costoUnitario: 12.34567,
+          costoTotal: 37.04,
+          referencia: 'FAC-5DEC',
+        }),
+      }),
+    );
+
+    const asientoArg = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoArg.totalDebe).toBe(42.6);
+    expect(asientoArg.totalHaber).toBe(42.6);
+    expect(asientoArg.lineas.create).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ cuentaCodigo: '121002', debe: 37.04, haber: 0 }),
+        expect.objectContaining({ cuentaCodigo: '110702', debe: 5.56, haber: 0 }),
+        expect.objectContaining({ cuentaCodigo: '210101', debe: 0, haber: 42.6 }),
+      ]),
+    );
+  });
+
   it('registra abono a compra a crédito y actualiza estadoPago a PARCIAL y PAGADO', async () => {
     const { prisma, service } = setup();
     prisma.compraInsumo.findFirst.mockResolvedValue({

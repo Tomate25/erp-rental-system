@@ -5,11 +5,13 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AccountingService } from '../../accounting/services/accounting.service';
+import { roundUnitCost } from '../../accounting/utils/bm-accounting.util';
 import { ReportFilterQueryDto, ReportType } from '../dto/reports.dto';
 
 export type ReportColumnType =
   | 'text'
   | 'currency'
+  | 'unit_cost'
   | 'number'
   | 'percent'
   | 'date'
@@ -1603,7 +1605,7 @@ export class ReportsService {
     const insumoRows = insumos.map((i) => {
       const stock = round2(Number(i.stockActual || 0));
       const minimo = round2(Number(i.stockMinimo || 0));
-      const costo = round2(Number(i.costoUnitario || 0));
+      const costo = roundUnitCost(Number(i.costoUnitario || 0));
       return {
         codigo: i.codigo || '-',
         nombre: i.nombre,
@@ -1725,7 +1727,7 @@ export class ReportsService {
             { key: 'stockActual', label: 'Stock Actual', type: 'number', sumInTotals: true },
             { key: 'stockMinimo', label: 'Stock Mínimo', type: 'number' },
             { key: 'alerta', label: 'Estado Stock', type: 'badge' },
-            { key: 'costoUnitario', label: 'Costo Unit. (C$)', type: 'currency' },
+            { key: 'costoUnitario', label: 'Costo Unit. (C$)', type: 'unit_cost' },
             { key: 'valorInventario', label: 'Valor Total (C$)', type: 'currency', sumInTotals: true },
           ],
           filas: insumoRows,
@@ -1783,7 +1785,7 @@ export class ReportsService {
           categoriaInsumo: ci.insumo?.categoria || 'General',
           unidad: ci.insumo?.unidadMedida || 'UNIDAD',
           cantidad: round2(Number(ci.cantidad || 0)),
-          costoUnitario: round2(Number(ci.costoUnitario || 0)),
+          costoUnitario: roundUnitCost(Number(ci.costoUnitario || 0)),
           total: round2(Number(ci.total || 0)),
           fecha: toIsoDate(ci.createdAt),
         });
@@ -1886,7 +1888,7 @@ export class ReportsService {
             { key: 'categoriaInsumo', label: 'Categoría', type: 'text' },
             { key: 'unidad', label: 'Unidad', type: 'text' },
             { key: 'cantidad', label: 'Cantidad', type: 'number', sumInTotals: true },
-            { key: 'costoUnitario', label: 'Costo Unit. (C$)', type: 'currency' },
+            { key: 'costoUnitario', label: 'Costo Unit. (C$)', type: 'unit_cost' },
             { key: 'total', label: 'Total (C$)', type: 'currency', sumInTotals: true },
           ],
           filas: consumosRows,

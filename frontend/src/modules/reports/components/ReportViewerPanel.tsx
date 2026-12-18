@@ -33,6 +33,12 @@ const fmtCurrency = (val: number) =>
     maximumFractionDigits: 2,
   })}`;
 
+const fmtUnitCost = (val: number) =>
+  `C$ ${Number(val || 0).toLocaleString('es-NI', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 5,
+  })}`;
+
 const fmtNumber = (val: number) =>
   Number(val || 0).toLocaleString('es-NI', { maximumFractionDigits: 2 });
 
@@ -45,6 +51,7 @@ function formatKpiValue(val: number, format: 'currency' | 'number' | 'percent'):
 function formatCell(col: ReportColumnDef, raw: unknown): string {
   if (raw === null || raw === undefined || raw === '') return '-';
   if (col.type === 'currency') return fmtCurrency(Number(raw));
+  if (col.type === 'unit_cost') return fmtUnitCost(Number(raw));
   if (col.type === 'percent') return `${Number(raw).toFixed(1)}%`;
   if (col.type === 'number') return fmtNumber(Number(raw));
   return String(raw);
@@ -516,6 +523,7 @@ export function ReportViewerPanel({
                           key={col.key}
                           className={`px-3 py-2.5 font-bold whitespace-nowrap ${
                             col.type === 'currency' ||
+                            col.type === 'unit_cost' ||
                             col.type === 'number' ||
                             col.type === 'percent'
                               ? 'text-right'
@@ -547,6 +555,7 @@ export function ReportViewerPanel({
                               key={col.key}
                               className={`px-3 py-2 whitespace-nowrap ${
                                 col.type === 'currency' ||
+                                col.type === 'unit_cost' ||
                                 col.type === 'number' ||
                                 col.type === 'percent'
                                   ? 'text-right tabular-nums font-semibold text-slate-800'

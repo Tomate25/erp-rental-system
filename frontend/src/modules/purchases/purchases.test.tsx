@@ -81,6 +81,8 @@ describe('Módulo de Compras y Maquinaria Externa - Frontend Tests', () => {
     expect(html).toContain('Detalle de Insumos a Comprar');
     expect(html).toContain('IVA Acreditable (15%)');
     expect(html).toContain('TOTAL COMPRA:');
+    expect(html).toContain('step="0.00001"');
+    expect(html).toContain('placeholder="0.00000"');
   });
 
   it('SubarriendoModal renderiza campos de período de maquinaria externa', () => {
@@ -182,5 +184,54 @@ describe('Módulo de Compras y Maquinaria Externa - Frontend Tests', () => {
     expect(html).toContain('FIRMA CONDUCTOR');
     expect(html).toContain('RECIBIDO POR');
     expect(html).toContain('REVISIÓN DE SALIDA');
+  });
+
+  it('la impresión conserva los 5 decimales del costo unitario y deja el total en centavos', () => {
+    const html = renderToStaticMarkup(
+      <CompraTransaccionPrintView
+        compra={{
+          id: 'cmp-5',
+          codigo: 'OC-2026-00009',
+          proveedorNombre: 'LUBRICANTES',
+          numeroFactura: 'FAC-5DEC',
+          fechaCompra: '2026-12-18T00:00:00.000Z',
+          condicionPago: 'CREDITO',
+          plazoCreditoDias: 30,
+          metodoPago: 'TRANSFERENCIA',
+          aplicaIva: true,
+          subtotal: 37.04,
+          ivaTotal: 5.56,
+          total: 42.6,
+          estado: 'RECIBIDA',
+          estadoPago: 'PENDIENTE',
+          montoPagado: 0,
+          notas: '',
+          items: [
+            {
+              id: 'it-5',
+              insumoId: 'ins-1',
+              cantidad: 3,
+              costoUnitario: 12.34567,
+              incluyeIva: true,
+              ivaMonto: 5.56,
+              subtotal: 37.04,
+              total: 42.6,
+              insumo: {
+                id: 'ins-1',
+                codigo: 'ACE-1',
+                nombre: 'Aceite 15W-40',
+                unidadMedida: 'GALON',
+                categoria: 'LUBRICANTES',
+              },
+            },
+          ],
+        }}
+        onBack={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('12.34567');
+    expect(html).toContain('37.04');
+    expect(html).toContain('42.60');
   });
 });

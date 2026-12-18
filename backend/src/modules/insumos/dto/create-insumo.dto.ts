@@ -46,7 +46,10 @@ export class CreateInsumoDto {
   @IsOptional()
   stockMinimo?: number;
 
-  @IsNumber({}, { message: 'El costo unitario debe ser un número' })
+  @IsNumber(
+    { maxDecimalPlaces: 5 },
+    { message: 'El costo unitario debe ser un número y admite hasta 5 decimales' },
+  )
   @Min(0, { message: 'El costo unitario no puede ser negativo' })
   @IsOptional()
   costoUnitario?: number;

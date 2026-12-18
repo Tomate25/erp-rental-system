@@ -16,6 +16,7 @@ import {
   BM_CUENTAS,
   registrarAsientoAutomaticoInTx,
   resolverCuentaConsumoInsumo,
+  roundUnitCost,
 } from '../../accounting/utils/bm-accounting.util';
 import { managuaDayRange } from '../../../common/utils/managua-day';
 
@@ -62,7 +63,7 @@ export class InsumosService {
           unidadMedida: createDto.unidadMedida ?? 'UNIDAD',
           stockActual: createDto.stockActual ?? 0,
           stockMinimo: createDto.stockMinimo ?? 0,
-          costoUnitario: createDto.costoUnitario ?? 0,
+          costoUnitario: roundUnitCost(createDto.costoUnitario ?? 0),
           costoIncluyeIva: createDto.costoIncluyeIva ?? true,
           aplicaIva: createDto.aplicaIva ?? true,
           precioVenta: createDto.precioVenta ?? null,
@@ -230,7 +231,9 @@ export class InsumosService {
           ...(updateDto.categoria?.trim() && { categoria: updateDto.categoria.trim().toUpperCase() }),
           ...(updateDto.unidadMedida && { unidadMedida: updateDto.unidadMedida }),
           ...(updateDto.stockMinimo !== undefined && { stockMinimo: updateDto.stockMinimo }),
-          ...(updateDto.costoUnitario !== undefined && { costoUnitario: updateDto.costoUnitario }),
+          ...(updateDto.costoUnitario !== undefined && {
+            costoUnitario: roundUnitCost(updateDto.costoUnitario),
+          }),
           ...(updateDto.costoIncluyeIva !== undefined && { costoIncluyeIva: updateDto.costoIncluyeIva }),
           ...(updateDto.aplicaIva !== undefined && { aplicaIva: updateDto.aplicaIva }),
           ...(updateDto.precioVenta !== undefined && { precioVenta: updateDto.precioVenta }),
@@ -323,10 +326,11 @@ export class InsumosService {
         nuevoStock = cantidadNum;
       }
 
-      const costoUnit =
+      const costoUnit = roundUnitCost(
         dto.costoUnitario !== undefined
           ? Number(dto.costoUnitario)
-          : Number(insumo.costoUnitario);
+          : Number(insumo.costoUnitario),
+      );
       // En un AJUSTE la "cantidad" es el conteo físico: el impacto monetario es la diferencia
       const cantidadValorizada =
         dto.tipo === 'AJUSTE'
@@ -341,7 +345,7 @@ export class InsumosService {
           stockActual: nuevoStock,
           ...(dto.tipo === 'ENTRADA' &&
             dto.costoUnitario !== undefined && {
-              costoUnitario: dto.costoUnitario,
+              costoUnitario: costoUnit,
             }),
         },
         include: {

@@ -26,7 +26,10 @@ export class CreateCompraInsumoItemDto {
   cantidad: number;
 
   @Type(() => Number)
-  @IsNumber({}, { message: 'El costo unitario debe ser numérico' })
+  @IsNumber(
+    { maxDecimalPlaces: 5 },
+    { message: 'El costo unitario debe ser numérico y admite hasta 5 decimales' },
+  )
   @Min(0, { message: 'El costo unitario no puede ser negativo' })
   costoUnitario: number;
 

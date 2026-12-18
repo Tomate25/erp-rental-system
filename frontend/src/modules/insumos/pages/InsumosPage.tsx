@@ -28,7 +28,7 @@ import {
 } from '../../purchases/components/CompraTransaccionPrintView';
 import { CrearCategoriaModal } from '../components/CrearCategoriaModal';
 import { ModalShell, btnOutlineCls } from '../components/ModalShell';
-import { formatCurrency } from '../../../shared/utils/formatters';
+import { formatCurrency, formatUnitCost } from '../../../shared/utils/formatters';
 
 export const InsumosPage: React.FC = () => {
   const [insumos, setInsumos] = useState<Insumo[]>([]);
@@ -604,7 +604,7 @@ export const InsumosPage: React.FC = () => {
 
                             <td className="px-4 py-2.5 text-right tabular-nums">
                               <div className="font-semibold text-[#1D2B4E]">
-                                {formatCurrency(Number(item.costoUnitario))}
+                                {formatUnitCost(Number(item.costoUnitario))}
                               </div>
                               {item.precioVenta !== null && item.precioVenta !== undefined && (
                                 <div className="text-[11px] text-[#686B76] mt-0.5">
@@ -739,7 +739,7 @@ export const InsumosPage: React.FC = () => {
                               Costo compra
                             </span>
                             <div className="text-sm font-bold text-[#1D2B4E] tabular-nums">
-                              {formatCurrency(Number(item.costoUnitario))}
+                              {formatUnitCost(Number(item.costoUnitario))}
                             </div>
                             {item.precioVenta !== null && item.precioVenta !== undefined && (
                               <div className="text-[11px] text-[#686B76] tabular-nums mt-0.5">

@@ -82,17 +82,41 @@ export function buildCatalogDescription(equipo: EquipoDescripcion, max: number =
 
 // --- Duracion al cambiar las fechas de renta ---------------------------------------------------
 
+export function esLineaHorariaCotizacion(item: {
+  tipoCobro?: string | null;
+  tipoTarifa?: string | null;
+}): boolean {
+  return item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA';
+}
+
 /**
- * Reescala la duracion de una linea cuando cambian los dias de renta: DIA a entero (minimo 1); HORA a
- * 2 decimales (minimo 0,01), sin perder decimales.
- *
- * Si la duracion actual esta vacia o no es un numero valido ("", "12abc") devuelve `NaN`: NO se inventa un 1.
- * Quien llama debe dejar el valor escrito tal cual (el usuario lo ve y zod lo rechaza al guardar).
+ * Cotización definida por hora: todas las líneas son horarias y ninguna es combo.
+ * En ese caso los días del período no definen el cobro. Una mezcla con líneas por
+ * día, o un combo, sigue usando el período.
  */
+export function cotizacionDefinidaPorHora(items: Array<{
+  tipoCobro?: string | null;
+  tipoTarifa?: string | null;
+  descripcion?: string | null;
+}>): boolean {
+  if (items.length === 0) return false;
+  return items.every((item) => {
+    const esCombo = Boolean(item.descripcion?.trim().toUpperCase().startsWith('[COMBO]'));
+    return !esCombo && esLineaHorariaCotizacion(item);
+  });
+}
+
+/** Días de vigencia mínimos para que el contrato cubra las horas, sin cobrar esos días. */
+export function diasVentanaParaHoras(horas: number[]): number {
+  const validas = horas.filter((n) => Number.isFinite(n) && n > 0);
+  const maxHoras = validas.length > 0 ? Math.max(...validas) : 1;
+  return Math.max(1, Math.ceil(maxHoras / 24 - 1e-9));
+}
+
 /**
- * Una línea horaria con horas escritas por el usuario (o ya guardadas) no sigue
- * al período de renta. Así, 5 horas se mantienen en 5 aunque cambien las fechas.
- * Los combos y las líneas que todavía usan jornada × días sí se reescalan.
+ * Una línea horaria que no es combo no sigue al período de renta.
+ * Así, 5 horas se mantienen en 5 aunque cambien las fechas.
+ * Los combos horarios y las líneas por día sí se reescalan con el período.
  */
 export function conservarHorasAlCambiarPeriodo(item: {
   tipoCobro?: string | null;
@@ -100,11 +124,17 @@ export function conservarHorasAlCambiarPeriodo(item: {
   horasEditadas?: boolean;
   descripcion?: string | null;
 }): boolean {
-  const esHoraria = item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA';
-  const isCombo = Boolean(item.descripcion?.trim().toUpperCase().startsWith('[COMBO]'));
-  return esHoraria && !isCombo && item.horasEditadas === true;
+  const esCombo = Boolean(item.descripcion?.trim().toUpperCase().startsWith('[COMBO]'));
+  return esLineaHorariaCotizacion(item) && !esCombo;
 }
 
+/**
+ * Reescala la duracion de una linea cuando cambian los dias de renta: DIA a entero (minimo 1); HORA a
+ * 2 decimales (minimo 0,01), sin perder decimales.
+ *
+ * Si la duracion actual esta vacia o no es un numero valido ("", "12abc") devuelve `NaN`: NO se inventa un 1.
+ * Quien llama debe dejar el valor escrito tal cual (el usuario lo ve y zod lo rechaza al guardar).
+ */
 export function reescalarDuracion(dias: unknown, esHoraria: boolean, diasNuevos: number, diasPrevios: number): number {
   const actual = parseNumberOrNaN(dias);
   if (!Number.isFinite(actual)) return Number.NaN;

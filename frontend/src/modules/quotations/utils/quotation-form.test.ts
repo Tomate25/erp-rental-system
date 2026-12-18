@@ -5,6 +5,8 @@ import {
   buildCatalogDescription,
   calcularImporteLinea,
   conservarHorasAlCambiarPeriodo,
+  cotizacionDefinidaPorHora,
+  diasVentanaParaHoras,
   composeClientPhone,
   prepareQuotationSubmit,
   reescalarDuracion,
@@ -147,20 +149,34 @@ describe('calcularImporteLinea (importe mostrado en pantalla)', () => {
   );
 });
 
-describe('conservarHorasAlCambiarPeriodo', () => {
-  it('mantiene las horas que el usuario escribió y sigue reescalando días y combos', () => {
+describe('cotización por hora y período de renta', () => {
+  it('una línea horaria conserva sus horas aunque no se hayan editado a mano', () => {
     expect(conservarHorasAlCambiarPeriodo({
-      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', horasEditadas: true, descripcion: 'Retro',
+      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', descripcion: 'Retro',
     })).toBe(true);
     expect(conservarHorasAlCambiarPeriodo({
-      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', horasEditadas: false, descripcion: 'Retro',
+      tipoCobro: 'POR_DIA', tipoTarifa: 'DIA', descripcion: 'Retro',
     })).toBe(false);
     expect(conservarHorasAlCambiarPeriodo({
-      tipoCobro: 'POR_DIA', tipoTarifa: 'DIA', horasEditadas: true, descripcion: 'Retro',
+      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', descripcion: '[COMBO] Paquete',
     })).toBe(false);
-    expect(conservarHorasAlCambiarPeriodo({
-      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', horasEditadas: true, descripcion: '[COMBO] Paquete',
-    })).toBe(false);
+  });
+
+  it('solo inhabilita los días cuando toda la cotización es por hora', () => {
+    const hora = { tipoCobro: 'POR_HORA' as const, tipoTarifa: 'HORA' as const, descripcion: 'Bobcat' };
+    const dia = { tipoCobro: 'POR_DIA' as const, tipoTarifa: 'DIA' as const, descripcion: 'Andamio' };
+    expect(cotizacionDefinidaPorHora([])).toBe(false);
+    expect(cotizacionDefinidaPorHora([hora])).toBe(true);
+    expect(cotizacionDefinidaPorHora([hora, hora])).toBe(true);
+    expect(cotizacionDefinidaPorHora([hora, dia])).toBe(false);
+    expect(cotizacionDefinidaPorHora([{ ...hora, descripcion: '[COMBO] Turno' }])).toBe(false);
+  });
+
+  it('la vigencia cubre las horas sin convertirlas en días de cobro', () => {
+    expect(diasVentanaParaHoras([5])).toBe(1);
+    expect(diasVentanaParaHoras([24])).toBe(1);
+    expect(diasVentanaParaHoras([25, 5])).toBe(2);
+    expect(diasVentanaParaHoras([])).toBe(1);
   });
 });
 

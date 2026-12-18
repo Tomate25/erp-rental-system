@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { Cotizacion, DetalleCotizacion } from '../types/quotation.types';
 import type { EstadoCotizacion } from '../types/quotation.types';
 import { EstadoCotizacionValues } from '../types/quotation.types';
@@ -28,6 +28,8 @@ import {
   prepareQuotationSubmit,
   reescalarDuracion,
   conservarHorasAlCambiarPeriodo,
+  cotizacionDefinidaPorHora,
+  diasVentanaParaHoras,
   calcularImporteLinea,
   isYellowLineEquipment,
   resolveTierPrice,
@@ -210,6 +212,18 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   };
 
   const [items, setItems] = useState<DetalleCotizacion[]>((initialData?.items || []).map(normalizeItem));
+  const cotizacionSoloHora = useMemo(() => cotizacionDefinidaPorHora(items), [items]);
+
+  // Cotización solo por hora: la vigencia cubre las horas, pero no las convierte en días de cobro.
+  useEffect(() => {
+    if (!cotizacionSoloHora || !isFormEditable || !fechaInicioRenta) return;
+    const diasVentana = diasVentanaParaHoras(items.map((item) => Number(item.dias)));
+    const end = addDaysToDateStr(fechaInicioRenta, diasVentana);
+    if (!end || (end === fechaFinRenta && Number(cantidadDiasInput) === diasVentana)) return;
+    lastValidDuration.current = diasVentana;
+    setCantidadDiasInput(diasVentana);
+    setFechaFinRenta(end);
+  }, [cotizacionSoloHora, isFormEditable, fechaInicioRenta, fechaFinRenta, cantidadDiasInput, items]);
   const [periodAvailability, setPeriodAvailability] = useState<
     Record<string, StockDisponibilidadReferencia>
   >({});
@@ -696,6 +710,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   };
 
   const handleDaysChange = (daysVal: number | string) => {
+    if (cotizacionSoloHora) return;
     setCantidadDiasInput(daysVal);
     const numDays =
       typeof daysVal === 'number'
@@ -769,7 +784,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     const newItems = [...items];
     const current = newItems[index];
     const newTipoCobro = newTarifa === 'HORA' ? 'POR_HORA' : 'POR_DIA';
-    const newDias = newTarifa === 'HORA' ? (diasRenta || 1) * 8 : (diasRenta || 1);
+    const newDias = newTarifa === 'HORA' ? 8 : (diasRenta || 1);
 
     let newPrecio = current.precioUnitario;
     if (current.equipo) {
@@ -800,7 +815,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       ...current,
       dias: newDias,
       horas: newTarifa === 'HORA' ? newDias : undefined,
-      horasEditadas: false,
+      horasEditadas: newTarifa === 'HORA',
       tipoCobro: newTipoCobro,
       tipoTarifa: newTarifa,
       precioUnitario: newPrecio,
@@ -2091,7 +2106,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                   <span>Período de Renta y Duración</span>
                 </h3>
                 <p className="text-xs text-[#686B76] mt-0.5">
-                  Define la fecha de inicio y los días de renta. La fecha de fin se calcula automáticamente.
+                  {cotizacionSoloHora
+                    ? 'La maquinaria se cobra por hora. La fecha de inicio sigue activa; los días del período no definen el cobro.'
+                    : 'Define la fecha de inicio y los días de renta. La fecha de fin se calcula automáticamente.'}
                 </p>
               </div>
             </div>
@@ -2138,10 +2155,14 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                         key={d}
                         type="button"
                         onClick={() => handleDaysChange(d)}
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer tabular-nums ${
-                          Number(cantidadDiasInput) === d
-                            ? 'bg-[#1D2B4E] text-[#FDC62B] border-[#1D2B4E]'
-                            : 'bg-white text-[#4A5568] border-[#DCE2EC] hover:border-[#1D2B4E] hover:text-[#1D2B4E]'
+                        disabled={cotizacionSoloHora}
+                        aria-label={`${d} días`}
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors tabular-nums ${
+                          cotizacionSoloHora
+                            ? 'bg-[#EEF1F5] text-[#686B76] border-[#DCE2EC] cursor-not-allowed'
+                            : Number(cantidadDiasInput) === d
+                            ? 'bg-[#1D2B4E] text-[#FDC62B] border-[#1D2B4E] cursor-pointer'
+                            : 'bg-white text-[#4A5568] border-[#DCE2EC] hover:border-[#1D2B4E] hover:text-[#1D2B4E] cursor-pointer'
                         }`}
                       >
                         {d}d
@@ -2157,9 +2178,14 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                   max="3650"
                   value={cantidadDiasInput}
                   onChange={(e) => handleDaysChange(e.target.value)}
-                  disabled={!isFormEditable}
+                  disabled={!isFormEditable || cotizacionSoloHora}
                   placeholder="30"
-                  className="precision-input w-full text-xs font-semibold bg-white pr-14 h-10 tabular-nums"
+                  aria-label="Cantidad de días"
+                  className={`precision-input w-full text-xs font-semibold pr-14 h-10 tabular-nums ${
+                    cotizacionSoloHora
+                      ? 'bg-[#EEF1F5] text-[#4A5568] border-[#DCE2EC] cursor-not-allowed'
+                      : 'bg-white'
+                  }`}
                   required
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-[#686B76] pointer-events-none">
@@ -2167,7 +2193,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                 </span>
               </div>
               <span className="text-[11px] text-[#686B76] block mt-1">
-                Duración del contrato
+                {cotizacionSoloHora
+                  ? 'Inhabilitado: el cobro lo definen las horas de cada equipo'
+                  : 'Duración del contrato'}
               </span>
             </div>
 
@@ -2185,7 +2213,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                 title="Calculada automáticamente a partir del día de inicio y los días de renta"
               />
               <span className="text-[11px] text-[#686B76] block mt-1">
-                Calculada automáticamente por días
+                {cotizacionSoloHora
+                  ? 'Cubre las horas cotizadas; no cambia lo que se cobra'
+                  : 'Calculada automáticamente por días'}
               </span>
             </div>
           </div>
@@ -3525,7 +3555,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
             isHourly = precioHora > 0 && precioDia <= 0;
           }
 
-          const duracion = isHourly ? 8 * (diasRenta || 1) : (diasRenta || 1);
+          const duracion = isHourly ? 8 : (diasRenta || 1);
           const diasEquiv = isHourly ? duracion / 8 : duracion;
           const initialTier: NivelPrecio = resolveAutoTier(diasEquiv);
 
@@ -3567,6 +3597,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
               cantidad: initialQty,
               dias: duracion,
               horas: isHourly ? duracion : undefined,
+              horasEditadas: isHourly ? true : undefined,
               nivelPrecio: initialTier,
               precioUnitario: defaultPrice,
               tipoDescuento: 'MONTO',

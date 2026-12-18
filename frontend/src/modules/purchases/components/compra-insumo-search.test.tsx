@@ -99,12 +99,20 @@ async function renderModal(onClose = vi.fn()) {
   return onClose;
 }
 
+function catalogDialog(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-catalog-search]');
+}
+
 async function search(label: string, text: string) {
-  const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-  if (!input) throw new Error(`No está el buscador ${label}`);
-  await act(async () => {
-    input.focus();
-  });
+  if (!catalogDialog()) {
+    const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (!trigger) throw new Error(`No está el buscador ${label}`);
+    await act(async () => {
+      trigger.click();
+    });
+  }
+  const input = catalogDialog()?.querySelector<HTMLInputElement>('input[aria-label="Texto de búsqueda"]');
+  if (!input) throw new Error(`La ventana de ${label} no tiene buscador`);
   await act(async () => {
     setNativeValue(input, text);
   });
@@ -112,17 +120,21 @@ async function search(label: string, text: string) {
 }
 
 function optionTexts(): string[] {
-  return [...document.querySelectorAll('[role="option"]')].map((node) => node.textContent || '');
+  return [...document.querySelectorAll('[data-catalog-option]')].map((node) => node.textContent || '');
 }
 
 async function chooseOption(text: string) {
-  const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((node) =>
+  const option = [...document.querySelectorAll<HTMLButtonElement>('[data-catalog-option]')].find((node) =>
     (node.textContent || '').includes(text),
   );
   if (!option) throw new Error(`No está la opción ${text}. Opciones: ${optionTexts().join(' | ')}`);
   await act(async () => {
     option.click();
   });
+}
+
+function triggerText(label: string): string {
+  return document.querySelector(`button[aria-label="${label}"]`)?.textContent || '';
 }
 
 afterEach(async () => {
@@ -142,9 +154,10 @@ describe('buscadores del modal de compra', () => {
     expect(proveedoresVisibles.some((text) => text.includes('Comercial Industrial Agrícola'))).toBe(true);
     expect(proveedoresVisibles.some((text) => text.includes('Maquinter'))).toBe(false);
 
+    expect(catalogDialog()?.getAttribute('role')).toBe('dialog');
     await chooseOption('Comercial Industrial Agrícola');
-    const proveedor = document.querySelector<HTMLInputElement>('input[aria-label="Buscar proveedor"]');
-    expect(proveedor?.value).toBe('Comercial Industrial Agrícola');
+    expect(catalogDialog()).toBeNull();
+    expect(triggerText('Buscar proveedor')).toContain('Comercial Industrial Agrícola');
 
     await search('Buscar proveedor', 'zzzz');
     expect(optionTexts().some((text) => text.includes('Otro / Manual'))).toBe(true);
@@ -160,9 +173,8 @@ describe('buscadores del modal de compra', () => {
     expect(optionTexts().some((text) => text.includes('Broca para madera'))).toBe(true);
     expect(optionTexts().some((text) => text.includes('Aceite hidráulico'))).toBe(false);
     await chooseOption('Broca para madera');
-    expect(document.querySelector<HTMLInputElement>(`input[aria-label="${linea}"]`)?.value).toContain(
-      'FER-01',
-    );
+    expect(catalogDialog()).toBeNull();
+    expect(triggerText(linea)).toContain('FER-01');
 
     await search(linea, 'Bosch 2608');
     expect(optionTexts().some((text) => text.includes('Broca para madera'))).toBe(true);
@@ -172,21 +184,29 @@ describe('buscadores del modal de compra', () => {
     expect(optionTexts().some((text) => text.includes('Aceite hidráulico'))).toBe(true);
     expect(optionTexts().some((text) => text.includes('Broca para madera'))).toBe(false);
     await chooseOption('Aceite hidráulico');
-    expect(document.querySelector<HTMLInputElement>(`input[aria-label="${linea}"]`)?.value).toContain(
-      'LUB-15',
-    );
+    expect(triggerText(linea)).toContain('LUB-15');
   });
 
-  it('Escape cierra el buscador y deja abierto el modal de compra', async () => {
+  it('Escape y el botón cerrar cierran solo la ventana, no la compra', async () => {
     const onClose = await renderModal();
     await search('Buscar proveedor', 'Maquinter');
-    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(catalogDialog()).not.toBeNull();
 
+    const cerrar = document.querySelector<HTMLButtonElement>(
+      '[data-catalog-search] button[aria-label="Cerrar Buscar proveedor"]',
+    );
+    await act(async () => {
+      cerrar?.click();
+    });
+    expect(catalogDialog()).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await search('Buscar proveedor', 'Maquinter');
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
 
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(catalogDialog()).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('Nueva Compra de Insumos y Repuestos');
   });

@@ -17,6 +17,7 @@ import {
   registrarAsientoAutomaticoInTx,
   resolverCuentaConsumoInsumo,
 } from '../../accounting/utils/bm-accounting.util';
+import { managuaDayRange } from '../../../common/utils/managua-day';
 
 @Injectable()
 export class InsumosService {
@@ -520,9 +521,23 @@ export class InsumosService {
       search?: string;
       limit?: number;
       offset?: number;
+      fechaDesde?: string;
+      fechaHasta?: string;
     },
   ) {
     const where: any = { empresaId };
+
+    if (query.fechaDesde || query.fechaHasta) {
+      const createdAt: { gte?: Date; lt?: Date } = {};
+      if (query.fechaDesde) createdAt.gte = managuaDayRange(query.fechaDesde).gte;
+      if (query.fechaHasta) createdAt.lt = managuaDayRange(query.fechaHasta).lt;
+      if (createdAt.gte && createdAt.lt && createdAt.gte >= createdAt.lt) {
+        throw new BadRequestException(
+          'La fecha inicial no puede ser posterior a la fecha final.',
+        );
+      }
+      where.createdAt = createdAt;
+    }
 
     if (query.insumoId) {
       where.insumoId = query.insumoId;

@@ -22,6 +22,7 @@ import {
 
 import type { CorteFacturacionResumen } from '../../billing/types/billing.types';
 import { amountForCumulativeDays, calendarDays, dailyGrossRate, getItemUnitsPerDay } from '../utils/cutPricing';
+import { horasPorDiaSugeridas } from '../utils/hourly-package';
 import {
   X,
   CreditCard,
@@ -130,11 +131,15 @@ export const ContractCortesModal: React.FC<ContractCortesModalProps> = ({
 
   // Configuración editable de horas estimadas por día para cada ítem tarifado por HORA
   const [horasPorDiaMap, setHorasPorDiaMap] = useState<Record<string, number>>(() => {
+    const days = calendarDays(new Date(contract.fechaInicio), new Date(contract.fechaFin)) || 1;
     const initialMap: Record<string, number> = {};
     (contract.items || []).forEach((item) => {
       if (item.tipoTarifa === 'HORA') {
+        const pactadas = Number(item.horasPactadas || 0);
         if (item.horasPorDia && Number(item.horasPorDia) > 0) {
           initialMap[item.id] = Number(item.horasPorDia);
+        } else if (pactadas > 0) {
+          initialMap[item.id] = horasPorDiaSugeridas(pactadas, days);
         } else {
           initialMap[item.id] = 8;
         }

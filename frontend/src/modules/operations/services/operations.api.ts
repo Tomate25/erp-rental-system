@@ -36,6 +36,7 @@ export interface ContractItem {
   precioRenta: number;
   dias?: number | null;
   horasPorDia?: number | null;
+  horasPactadas?: number | null;
   tipoTarifa?: 'DIA' | 'HORA' | null;
   horometroInicial: number;
 }

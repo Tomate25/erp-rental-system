@@ -89,6 +89,22 @@ export function buildCatalogDescription(equipo: EquipoDescripcion, max: number =
  * Si la duracion actual esta vacia o no es un numero valido ("", "12abc") devuelve `NaN`: NO se inventa un 1.
  * Quien llama debe dejar el valor escrito tal cual (el usuario lo ve y zod lo rechaza al guardar).
  */
+/**
+ * Una línea horaria con horas escritas por el usuario (o ya guardadas) no sigue
+ * al período de renta. Así, 5 horas se mantienen en 5 aunque cambien las fechas.
+ * Los combos y las líneas que todavía usan jornada × días sí se reescalan.
+ */
+export function conservarHorasAlCambiarPeriodo(item: {
+  tipoCobro?: string | null;
+  tipoTarifa?: string | null;
+  horasEditadas?: boolean;
+  descripcion?: string | null;
+}): boolean {
+  const esHoraria = item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA';
+  const isCombo = Boolean(item.descripcion?.trim().toUpperCase().startsWith('[COMBO]'));
+  return esHoraria && !isCombo && item.horasEditadas === true;
+}
+
 export function reescalarDuracion(dias: unknown, esHoraria: boolean, diasNuevos: number, diasPrevios: number): number {
   const actual = parseNumberOrNaN(dias);
   if (!Number.isFinite(actual)) return Number.NaN;

@@ -116,6 +116,8 @@ export class InsumosController {
     @Query('search') search?: string,
     @Query('limit') limit?: number,
     @Query('offset') offset?: number,
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
   ) {
     const data = await this.insumosService.findMovimientos(empresaId, {
       insumoId,
@@ -123,6 +125,8 @@ export class InsumosController {
       search,
       limit,
       offset,
+      fechaDesde,
+      fechaHasta,
     });
     return {
       success: true,

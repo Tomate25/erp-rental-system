@@ -407,6 +407,28 @@ describe('InsumosService', () => {
       expect(res.total).toBe(1);
       expect(res.items).toHaveLength(1);
     });
+
+    it('acota fechaDesde y fechaHasta a la jornada completa de Managua', async () => {
+      prisma.insumoMovimiento.count.mockResolvedValue(0);
+      prisma.insumoMovimiento.findMany.mockResolvedValue([]);
+
+      await service.findMovimientos(empresaId, {
+        fechaDesde: '2026-12-15',
+        fechaHasta: '2026-12-16',
+      });
+
+      expect(prisma.insumoMovimiento.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            empresaId,
+            createdAt: {
+              gte: new Date('2026-12-15T06:00:00.000Z'),
+              lt: new Date('2026-12-17T06:00:00.000Z'),
+            },
+          }),
+        }),
+      );
+    });
   });
 
   describe('createCategoria y getCategorias', () => {

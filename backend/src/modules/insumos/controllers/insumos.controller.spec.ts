@@ -138,6 +138,8 @@ describe('InsumosController', () => {
       search: 'Obra',
       limit: 10,
       offset: 0,
+      fechaDesde: undefined,
+      fechaHasta: undefined,
     });
   });
 

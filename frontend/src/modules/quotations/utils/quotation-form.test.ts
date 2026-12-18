@@ -4,6 +4,7 @@ import type { DetalleCotizacion } from '../types/quotation.types';
 import {
   buildCatalogDescription,
   calcularImporteLinea,
+  conservarHorasAlCambiarPeriodo,
   composeClientPhone,
   prepareQuotationSubmit,
   reescalarDuracion,
@@ -144,6 +145,23 @@ describe('calcularImporteLinea (importe mostrado en pantalla)', () => {
       expect(calcularImporteLinea({ ...base, [campo]: valor } as typeof base).subtotal).toBe(0);
     }
   );
+});
+
+describe('conservarHorasAlCambiarPeriodo', () => {
+  it('mantiene las horas que el usuario escribió y sigue reescalando días y combos', () => {
+    expect(conservarHorasAlCambiarPeriodo({
+      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', horasEditadas: true, descripcion: 'Retro',
+    })).toBe(true);
+    expect(conservarHorasAlCambiarPeriodo({
+      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', horasEditadas: false, descripcion: 'Retro',
+    })).toBe(false);
+    expect(conservarHorasAlCambiarPeriodo({
+      tipoCobro: 'POR_DIA', tipoTarifa: 'DIA', horasEditadas: true, descripcion: 'Retro',
+    })).toBe(false);
+    expect(conservarHorasAlCambiarPeriodo({
+      tipoCobro: 'POR_HORA', tipoTarifa: 'HORA', horasEditadas: true, descripcion: '[COMBO] Paquete',
+    })).toBe(false);
+  });
 });
 
 describe('prepareQuotationSubmit (lo que hace handleSubmit antes de llamar a la API)', () => {
@@ -292,6 +310,17 @@ describe('prepareQuotationSubmit (lo que hace handleSubmit antes de llamar a la 
       const r = prepareQuotationSubmit(estado({ items: [hora(12.5)], subtotal: 0, iva: 0, total: 0 }));
       expect(r.ok).toBe(true);
       if (r.ok) expect(r.payload.items[0]).toMatchObject({ tipoTarifa: 'HORA', tipoCobro: 'POR_HORA', dias: 12.5, horas: 12.5 });
+    });
+
+    it('5 horas se envían como 5 horas, no como días de renta', () => {
+      const r = prepareQuotationSubmit(estado({
+        items: [hora(5)],
+        subtotal: 500,
+        iva: 75,
+        total: 575,
+      }));
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.payload.items[0]).toMatchObject({ dias: 5, horas: 5, precioUnitario: 100 });
     });
 
     it('catalogo: 8 x 10950 dias de renta (87600 horas) pasa y 8 x 10951 falla', () => {

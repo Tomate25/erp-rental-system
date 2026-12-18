@@ -42,6 +42,7 @@ import {
 } from '../../../common/utils/financial-calculator';
 import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
 import { cutDays, plannedDailyGrossRate, quotationMultiplier } from '../utils/contract-cut-pricing';
+import { resolverHorasPactadas } from '../utils/hourly-package';
 import { nextContractCode, nextDispatchRequestCode } from '../../../common/utils/numbering.util';
 import { assertEmpresaId } from '../../../common/utils/tenant.util';
 import { calcularBalanceRetorno } from '../utils/return-balance';
@@ -937,15 +938,16 @@ export class ContractsService {
       throw new BadRequestException('Defina las horas previstas por día de cada producto cobrado por hora.');
     }
     // Horas redondeadas a 2 decimales (como Decimal(10,2)) ANTES de calcular dinero.
-    const planHoras = (id: string) => {
-      const horasPorDia = assertPositiveHoras(byId.get(id), 'horasPorDia');
+    const planHoras = (item: { id: string; horasPactadas?: DecimalLike; dias?: DecimalLike }) => {
+      const horasPorDia = assertPositiveHoras(byId.get(item.id), 'horasPorDia');
+      const quoted = toNumberHoras(item.horasPactadas ?? item.dias, 0);
       return {
         horasPorDia,
-        horasPactadas: toNumberHoras(multiplyDecimal(horasPorDia, duracionDias)),
+        horasPactadas: resolverHorasPactadas(horasPorDia, quoted, duracionDias),
       };
     };
     const pricedItems = contrato.items.map((item) => item.tipoTarifa === 'HORA'
-      ? { ...item, ...planHoras(item.id) }
+      ? { ...item, ...planHoras(item) }
       : { ...item, dias: Math.max(Number(item.dias || 0), duracionDias) });
     const pricedContract = {
       ...contrato, items: pricedItems,
@@ -989,7 +991,7 @@ export class ContractsService {
         await tx.detalleContrato.update({
           where: { id: item.id },
           data: item.tipoTarifa === 'HORA'
-            ? planHoras(item.id)
+            ? planHoras(item)
             : { dias: duracionDias },
         });
       }

@@ -181,6 +181,24 @@ export function rentalCutUsage(
   return { total: totalCents / 100, lines };
 }
 
+/**
+ * Unidades de una línea en un corte todavía sin despacho.
+ * DIA: los días del corte. HORA: la parte del paquete pactado que cae en el corte
+ * (5 h en un contrato de 1 día → 5, no el conteo de días).
+ */
+export function plannedCutUnits(
+  item: { tipoTarifa?: string | null; horasPactadas?: DecimalLike; dias?: DecimalLike },
+  diasCorte: number,
+  contractDays: number,
+): number {
+  const dias = Math.max(1, diasCorte);
+  if (item.tipoTarifa !== 'HORA') return dias;
+  const horas = toNumberHoras(item.horasPactadas ?? item.dias, 0);
+  if (!(horas > 0)) return dias;
+  const baseDays = contractDays > 0 ? contractDays : dias;
+  return (horas * dias) / baseDays;
+}
+
 export function actualDailyRentalAmount(
   contract: DailyRentalContract,
   start: Date,

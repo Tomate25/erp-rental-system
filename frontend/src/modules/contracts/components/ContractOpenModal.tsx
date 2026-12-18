@@ -19,6 +19,7 @@ import {
   calendarDays,
   dailyGrossRate,
 } from '../utils/cutPricing';
+import { horasPorDiaSugeridas, resolverHorasPactadas } from '../utils/hourly-package';
 import { isContractContado } from '../utils/contractCondition';
 import { serverErrorMessage } from '../../../shared/utils/errors';
 
@@ -135,10 +136,17 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
 
   // Horas por día para ítems por hora
   const [horasPorDiaMap, setHorasPorDiaMap] = useState<Record<string, number>>(() => {
+    const days = calendarDays(new Date(contract.fechaInicio), new Date(contract.fechaFin)) || 1;
     const map: Record<string, number> = {};
     (contract.items || []).forEach((it) => {
-      if (it.tipoTarifa === 'HORA') {
-        map[it.id] = Number(it.horasPorDia || 8);
+      if (it.tipoTarifa !== 'HORA') return;
+      const pactadas = Number(it.horasPactadas || 0);
+      if (it.horasPorDia && Number(it.horasPorDia) > 0) {
+        map[it.id] = Number(it.horasPorDia);
+      } else if (pactadas > 0) {
+        map[it.id] = horasPorDiaSugeridas(pactadas, days);
+      } else {
+        map[it.id] = 8;
       }
     });
     return map;
@@ -154,10 +162,13 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
     const items = (contract.items || []).map((it) => {
       if (it.tipoTarifa === 'HORA') {
         const hpd = Number(horasPorDiaMap[it.id] || 8);
+        const quoted = Number(it.horasPactadas || 0);
+        const days = diffDiasTotal || 1;
+        const unchanged = quoted > 0 && Math.abs(hpd - horasPorDiaSugeridas(quoted, days)) < 0.001;
         return {
           ...it,
-          horasPorDia: hpd,
-          horasPactadas: hpd * diffDiasTotal,
+          horasPorDia: unchanged ? quoted / days : hpd,
+          horasPactadas: resolverHorasPactadas(hpd, quoted, days),
         };
       }
       return { ...it, dias: diffDiasTotal };

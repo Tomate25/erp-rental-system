@@ -426,6 +426,45 @@ describe('BillingService', () => {
     }
   });
 
+  it('antes del despacho una maquinaria de 5 horas se detalla en horas, no en días', async () => {
+    const start = new Date('2026-12-01T12:00:00Z');
+    const end = new Date('2026-12-02T12:00:00Z');
+    prisma.corteFacturacion.findFirst.mockResolvedValue({
+      id: 'cut-hours', numeroCorte: 1, estado: 'PENDIENTE', monto: 575,
+      fechaInicio: start, fechaFin: end, facturas: [],
+      contrato: {
+        id: 'ctr-hours', codigo: 'CTR-H', clienteId: 'client-1', sucursalId: 'branch-1',
+        sucursal: { empresaId: 'emp-1' },
+        fechaInicio: start, fechaFin: end,
+        cotizacion: {
+          total: 575,
+          items: [{ precioUnitario: 100, cantidad: 1, horas: 5, dias: 5, tipoCobro: 'POR_HORA' }],
+        },
+        items: [{
+          equipoId: 'eq-h', cantidad: 1, dias: 5, horasPactadas: 5, precioRenta: 100,
+          tipoTarifa: 'HORA', equipo: { modelo: 'Retroexcavadora' },
+        }],
+        despachos: [], devoluciones: [],
+      },
+    });
+    prisma.corteFacturacion.findMany.mockResolvedValue([]);
+    prisma.factura.findFirst.mockResolvedValue(null);
+    prisma.factura.create.mockImplementation(({ data }: any) => ({ id: 'inv-hours', ...data }));
+
+    const factura = await service.invoiceCorte('cut-hours', {}, 'emp-1');
+
+    expect(factura.total).toBe(575);
+    expect(factura.detalleCorte).toEqual([
+      expect.objectContaining({
+        equipoId: 'eq-h',
+        unidad: 'HORA',
+        unidades: 5,
+        tarifa: 100,
+        importe: 500,
+      }),
+    ]);
+  });
+
   it('factura dos productos horarios y uno diario con detalle congelado del corte', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-09-26T18:00:00Z'));
     try {

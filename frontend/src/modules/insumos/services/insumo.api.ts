@@ -80,9 +80,34 @@ export const getMovimientosInsumos = async (params?: {
   search?: string;
   limit?: number;
   offset?: number;
+  fechaDesde?: string;
+  fechaHasta?: string;
 }): Promise<MovimientosListResponse> => {
   const response = await api.get('/insumos/movimientos', { params });
   return extractObject<MovimientosListResponse>(response.data);
+};
+
+/** Recorre el kardex completo de un filtro. La impresión de un rango no puede quedarse en la primera página. */
+export const getAllMovimientosInsumos = async (params?: {
+  insumoId?: string;
+  tipo?: TipoMovimientoInsumo;
+  search?: string;
+  fechaDesde?: string;
+  fechaHasta?: string;
+}): Promise<InsumoMovimiento[]> => {
+  const limit = 500;
+  const items: InsumoMovimiento[] = [];
+  let offset = 0;
+  let total = Number.POSITIVE_INFINITY;
+  while (offset < total && offset < 10000) {
+    const page = await getMovimientosInsumos({ ...params, limit, offset });
+    const batch = page.items || [];
+    total = page.total || 0;
+    items.push(...batch);
+    if (batch.length === 0) break;
+    offset += batch.length;
+  }
+  return items;
 };
 
 export const getCategoriasInsumos = async (): Promise<string[]> => {

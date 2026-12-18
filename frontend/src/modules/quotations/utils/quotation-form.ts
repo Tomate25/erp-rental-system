@@ -82,6 +82,52 @@ export function buildCatalogDescription(equipo: EquipoDescripcion, max: number =
 
 // --- Duracion al cambiar las fechas de renta ---------------------------------------------------
 
+export function esLineaHorariaCotizacion(item: {
+  tipoCobro?: string | null;
+  tipoTarifa?: string | null;
+}): boolean {
+  return item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA';
+}
+
+/**
+ * Cotización definida por hora: todas las líneas son horarias y ninguna es combo.
+ * En ese caso los días del período no definen el cobro. Una mezcla con líneas por
+ * día, o un combo, sigue usando el período.
+ */
+export function cotizacionDefinidaPorHora(items: Array<{
+  tipoCobro?: string | null;
+  tipoTarifa?: string | null;
+  descripcion?: string | null;
+}>): boolean {
+  if (items.length === 0) return false;
+  return items.every((item) => {
+    const esCombo = Boolean(item.descripcion?.trim().toUpperCase().startsWith('[COMBO]'));
+    return !esCombo && esLineaHorariaCotizacion(item);
+  });
+}
+
+/** Días de vigencia mínimos para que el contrato cubra las horas, sin cobrar esos días. */
+export function diasVentanaParaHoras(horas: number[]): number {
+  const validas = horas.filter((n) => Number.isFinite(n) && n > 0);
+  const maxHoras = validas.length > 0 ? Math.max(...validas) : 1;
+  return Math.max(1, Math.ceil(maxHoras / 24 - 1e-9));
+}
+
+/**
+ * Una línea horaria que no es combo no sigue al período de renta.
+ * Así, 5 horas se mantienen en 5 aunque cambien las fechas.
+ * Los combos horarios y las líneas por día sí se reescalan con el período.
+ */
+export function conservarHorasAlCambiarPeriodo(item: {
+  tipoCobro?: string | null;
+  tipoTarifa?: string | null;
+  horasEditadas?: boolean;
+  descripcion?: string | null;
+}): boolean {
+  const esCombo = Boolean(item.descripcion?.trim().toUpperCase().startsWith('[COMBO]'));
+  return esLineaHorariaCotizacion(item) && !esCombo;
+}
+
 /**
  * Reescala la duracion de una linea cuando cambian los dias de renta: DIA a entero (minimo 1); HORA a
  * 2 decimales (minimo 0,01), sin perder decimales.

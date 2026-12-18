@@ -5,9 +5,45 @@ import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
 import { resolveDocumentCompany } from '../../../shared/services/company.api';
 import './compraPrint.css';
 
+export interface InventarioPrintLine {
+  id: string;
+  codigo: string;
+  descripcion: string;
+  cantidad: number;
+  unidad: string;
+  costoUnitario: number;
+  costoTotal: number;
+}
+
+export interface InventarioPrintGroup {
+  tipo: string;
+  items: InventarioPrintLine[];
+}
+
+/** Documento del formato "Transacción de Inventario Bodega" (compra o kardex). */
+export interface InventarioPrintDocument {
+  codigo: string;
+  numeroDocumento: string;
+  fechaIso?: string | null;
+  /** Texto de fecha ya formateado (rango). Si viene, se muestra tal cual. */
+  fechaTexto?: string | null;
+  contraparte: string;
+  condicion: string;
+  plazoDias?: number;
+  notas: string;
+  anulada?: boolean;
+  bodega: string;
+  groups: InventarioPrintGroup[];
+  subtotal: number;
+  ivaTotal: number;
+  total: number;
+}
+
 interface CompraTransaccionPrintViewProps {
-  compra: CompraInsumo;
+  compra?: CompraInsumo;
+  documento?: InventarioPrintDocument;
   onBack: () => void;
+  backLabel?: string;
 }
 
 const fmtNumber = (value: number) =>
@@ -34,29 +70,69 @@ const formatPurchaseDate = (value?: string | null): string => {
   }).format(parsed);
 };
 
+export function compraToInventarioPrint(compra: CompraInsumo): InventarioPrintDocument {
+  const anulada = compra.estado === 'ANULADA';
+  return {
+    codigo: compra.codigo,
+    numeroDocumento: compra.numeroFactura || '—',
+    fechaIso: compra.fechaCompra,
+    contraparte: compra.proveedorNombre,
+    condicion: compra.condicionPago,
+    plazoDias: compra.plazoCreditoDias,
+    notas: compra.notas || '—',
+    anulada,
+    bodega: compra.sucursal?.nombre?.toUpperCase() || 'BODEGA CENTRAL',
+    groups: [
+      {
+        tipo: anulada ? 'ENTRADA (ANULADA)' : 'ENTRADA',
+        items: (compra.items || []).map((item) => ({
+          id: item.id,
+          codigo: item.insumo?.codigo || '—',
+          descripcion: item.insumo?.nombre || 'Insumo / Repuesto',
+          cantidad: Number(item.cantidad),
+          unidad: item.insumo?.unidadMedida || 'UNIDAD',
+          costoUnitario: Number(item.costoUnitario),
+          costoTotal: Number(item.subtotal),
+        })),
+      },
+    ],
+    subtotal: Number(compra.subtotal || 0),
+    ivaTotal: Number(compra.ivaTotal || 0),
+    total: Number(compra.total || 0),
+  };
+}
+
 export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProps> = ({
   compra,
+  documento,
   onBack,
+  backLabel = 'Volver a Compras',
 }) => {
   const companyProfile = useCompanyProfile();
   const docCompany = resolveDocumentCompany(companyProfile);
+  const doc = documento ?? (compra ? compraToInventarioPrint(compra) : null);
   const [equipoRef, setEquipoRef] = useState('');
-  const [bodegaNombre, setBodegaNombre] = useState(
-    compra.sucursal?.nombre?.toUpperCase() || 'BODEGA CENTRAL',
-  );
+  const [bodegaNombre, setBodegaNombre] = useState(doc?.bodega || 'BODEGA CENTRAL');
 
-  const items = compra.items || [];
-  const subtotal = Number(compra.subtotal || 0);
-  const ivaTotal = Number(compra.ivaTotal || 0);
-  const total = Number(compra.total || 0);
+  if (!doc) return null;
+
+  const subtotal = Number(doc.subtotal || 0);
+  const ivaTotal = Number(doc.ivaTotal || 0);
+  const total = Number(doc.total || 0);
   const logoSrc = '/bm-logo.png';
-  const tipoMovimiento = compra.estado === 'ANULADA' ? 'ENTRADA (ANULADA)' : 'ENTRADA';
+  const fecha =
+    doc.fechaTexto?.trim() || formatPurchaseDate(doc.fechaIso);
+  const condicion =
+    doc.condicion +
+    (doc.condicion === 'CREDITO' && (doc.plazoDias ?? 0) > 0
+      ? ` (${doc.plazoDias} días)`
+      : '');
 
   return (
     <div className="compra-print-preview">
       <div className="compra-print-controls">
         <button type="button" onClick={onBack} className="compra-print-btn">
-          <ArrowLeft size={15} /> Volver a Compras
+          <ArrowLeft size={15} /> {backLabel}
         </button>
 
         <div className="compra-print-controls-fields">
@@ -101,7 +177,7 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
           <div />
         </header>
 
-        {compra.estado === 'ANULADA' && (
+        {doc.anulada && (
           <div className="compra-void-watermark">DOCUMENTO ANULADO</div>
         )}
 
@@ -109,23 +185,23 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
           <div className="compra-meta-row">
             <span className="compra-meta-label">No</span>
             <span className="compra-meta-value" style={{ fontWeight: 700 }}>
-              {compra.codigo}
+              {doc.codigo}
             </span>
           </div>
           <div className="compra-meta-row">
             <span className="compra-meta-label">Factura #</span>
             <span className="compra-meta-value" style={{ fontWeight: 700 }}>
-              {compra.numeroFactura || '—'}
+              {doc.numeroDocumento || '—'}
             </span>
           </div>
 
           <div className="compra-meta-row">
             <span className="compra-meta-label">FECHA</span>
-            <span className="compra-meta-value">{formatPurchaseDate(compra.fechaCompra)}</span>
+            <span className="compra-meta-value">{fecha}</span>
           </div>
           <div className="compra-meta-row">
             <span className="compra-meta-label">PROVEEDOR</span>
-            <span className="compra-meta-value">{compra.proveedorNombre}</span>
+            <span className="compra-meta-value">{doc.contraparte}</span>
           </div>
 
           <div className="compra-meta-row">
@@ -134,17 +210,12 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
           </div>
           <div className="compra-meta-row">
             <span className="compra-meta-label">CONDICIÓN</span>
-            <span className="compra-meta-value">
-              {compra.condicionPago}
-              {compra.condicionPago === 'CREDITO' && compra.plazoCreditoDias > 0
-                ? ` (${compra.plazoCreditoDias} días)`
-                : ''}
-            </span>
+            <span className="compra-meta-value">{condicion}</span>
           </div>
 
           <div className="compra-meta-row compra-meta-full">
             <span className="compra-meta-label">OBSERVACION</span>
-            <span className="compra-meta-value">{compra.notas || '—'}</span>
+            <span className="compra-meta-value">{doc.notas || '—'}</span>
           </div>
         </section>
 
@@ -168,19 +239,23 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
             </tr>
           </thead>
           <tbody>
-            <tr className="compra-subhead-row">
-              <td>{tipoMovimiento}</td>
-              <td colSpan={5}>{bodegaNombre.trim() || 'BODEGA CENTRAL'}</td>
-            </tr>
-            {items.map((item) => (
-              <tr key={item.id} className="compra-item-row">
-                <td>{item.insumo?.codigo || '—'}</td>
-                <td>{item.insumo?.nombre || 'Insumo / Repuesto'}</td>
-                <td className="num">{fmtNumber(Number(item.cantidad))}</td>
-                <td className="center">{item.insumo?.unidadMedida || 'UNIDAD'}</td>
-                <td className="num">{fmtNumber(Number(item.costoUnitario))}</td>
-                <td className="num">{fmtNumber(Number(item.subtotal))}</td>
-              </tr>
+            {doc.groups.map((group) => (
+              <React.Fragment key={group.tipo}>
+                <tr className="compra-subhead-row">
+                  <td>{group.tipo}</td>
+                  <td colSpan={5}>{bodegaNombre.trim() || 'BODEGA CENTRAL'}</td>
+                </tr>
+                {group.items.map((item) => (
+                  <tr key={item.id} className="compra-item-row">
+                    <td>{item.codigo || '—'}</td>
+                    <td>{item.descripcion}</td>
+                    <td className="num">{fmtNumber(Number(item.cantidad))}</td>
+                    <td className="center">{item.unidad || 'UNIDAD'}</td>
+                    <td className="num">{fmtNumber(Number(item.costoUnitario))}</td>
+                    <td className="num">{fmtNumber(Number(item.costoTotal))}</td>
+                  </tr>
+                ))}
+              </React.Fragment>
             ))}
           </tbody>
         </table>

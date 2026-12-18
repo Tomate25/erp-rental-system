@@ -39,6 +39,8 @@ export interface DetalleCotizacion {
   cantidad: number;
   dias: number;
   horas?: number;
+  /** Horas capturadas a mano. No se reescalan al cambiar las fechas del período. Solo vive en el formulario. */
+  horasEditadas?: boolean;
   precioUnitario: number;
   nivelPrecio?: 'PRECIO_A' | 'PRECIO_B' | 'PRECIO_C';
   descuento: number;

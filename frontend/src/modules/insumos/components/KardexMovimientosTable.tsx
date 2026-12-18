@@ -12,37 +12,55 @@ import {
   Package,
   SlidersHorizontal,
   AlertTriangle,
+  Printer,
 } from 'lucide-react';
 import type { InsumoMovimiento, TipoMovimientoInsumo, Insumo } from '../types/insumo.types';
-import { getMovimientosInsumos } from '../services/insumo.api';
+import { getAllMovimientosInsumos, getMovimientosInsumos } from '../services/insumo.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
+import type { InventarioPrintDocument } from '../../purchases/components/CompraTransaccionPrintView';
+import { kardexMovimientoToPrint, kardexRangoToPrint } from '../utils/kardex-print';
 
 interface KardexMovimientosTableProps {
   insumos: Insumo[];
   refreshTrigger?: number;
+  onPrint?: (documento: InventarioPrintDocument) => void;
 }
 
 export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
   insumos,
   refreshTrigger = 0,
+  onPrint,
 }) => {
   const [movimientos, setMovimientos] = useState<InsumoMovimiento[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [printingRange, setPrintingRange] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [tipoFilter, setTipoFilter] = useState<TipoMovimientoInsumo | 'ALL'>('ALL');
   const [insumoFilter, setInsumoFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const [fechaDesde, setFechaDesde] = useState('');
+  const [fechaHasta, setFechaHasta] = useState('');
+
+  const filtroMovimientos = useCallback(() => {
+    const desde = fechaDesde || undefined;
+    const hasta = fechaHasta || undefined;
+    return {
+      tipo: tipoFilter !== 'ALL' ? tipoFilter : undefined,
+      insumoId: insumoFilter !== 'ALL' ? insumoFilter : undefined,
+      search: searchTerm.trim() || undefined,
+      fechaDesde: desde && hasta && desde > hasta ? hasta : desde,
+      fechaHasta: desde && hasta && desde > hasta ? desde : hasta,
+    };
+  }, [tipoFilter, insumoFilter, searchTerm, fechaDesde, fechaHasta]);
 
   const loadMovimientos = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await getMovimientosInsumos({
-        tipo: tipoFilter !== 'ALL' ? tipoFilter : undefined,
-        insumoId: insumoFilter !== 'ALL' ? insumoFilter : undefined,
-        search: searchTerm.trim() || undefined,
+        ...filtroMovimientos(),
         limit: 100,
       });
       setMovimientos(res.items || []);
@@ -52,7 +70,40 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [tipoFilter, insumoFilter, searchTerm]);
+  }, [filtroMovimientos]);
+
+  const printMovimiento = (mov: InsumoMovimiento) => {
+    onPrint?.(kardexMovimientoToPrint(mov));
+  };
+
+  const printRango = async () => {
+    if (!fechaDesde && !fechaHasta) {
+      setError('Indique la fecha o el rango para imprimir los movimientos.');
+      return;
+    }
+    const rawDesde = fechaDesde || fechaHasta;
+    const rawHasta = fechaHasta || fechaDesde;
+    const desde = rawDesde <= rawHasta ? rawDesde : rawHasta;
+    const hasta = rawDesde <= rawHasta ? rawHasta : rawDesde;
+    setPrintingRange(true);
+    setError(null);
+    try {
+      const items = await getAllMovimientosInsumos({
+        ...filtroMovimientos(),
+        fechaDesde: desde,
+        fechaHasta: hasta,
+      });
+      if (items.length === 0) {
+        setError('No hay movimientos en ese rango para imprimir.');
+        return;
+      }
+      onPrint?.(kardexRangoToPrint(items, desde, hasta));
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'No se pudo preparar la impresión del kardex.');
+    } finally {
+      setPrintingRange(false);
+    }
+  };
 
   useEffect(() => {
     void loadMovimientos();
@@ -115,6 +166,23 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:flex md:items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              aria-label="Fecha desde"
+              value={fechaDesde}
+              onChange={(e) => setFechaDesde(e.target.value)}
+              className="w-full px-2.5 py-2 text-xs bg-white border border-[#DCE2EC] rounded-lg focus:ring-2 focus:ring-[#FDC62B]/40 focus:border-[#FDC62B] focus:outline-hidden font-medium text-[#1D2B4E]"
+            />
+            <input
+              type="date"
+              aria-label="Fecha hasta"
+              value={fechaHasta}
+              onChange={(e) => setFechaHasta(e.target.value)}
+              className="w-full px-2.5 py-2 text-xs bg-white border border-[#DCE2EC] rounded-lg focus:ring-2 focus:ring-[#FDC62B]/40 focus:border-[#FDC62B] focus:outline-hidden font-medium text-[#1D2B4E]"
+            />
+          </div>
+
           <div className="relative flex items-center">
             <Filter className="w-3.5 h-3.5 text-[#686B76] absolute left-3 pointer-events-none" />
             <select
@@ -154,6 +222,17 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
               className="p-2 border border-[#DCE2EC] rounded-lg bg-white text-[#1D2B4E] hover:bg-[#F8FAFC] cursor-pointer transition-colors shrink-0"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void printRango()}
+              disabled={printingRange}
+              title="Imprimir movimientos de la fecha o el rango"
+              aria-label="Imprimir movimientos de la fecha o el rango"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#1D2B4E] bg-white border border-[#DCE2EC] rounded-lg hover:bg-[#EEF2F8] cursor-pointer transition-colors shrink-0 disabled:opacity-60"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{printingRange ? 'Preparando…' : 'Imprimir'}</span>
             </button>
           </div>
         </div>
@@ -204,19 +283,20 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
                 <th className="py-2.5 px-4">Motivo / Destino</th>
                 <th className="py-2.5 px-4">Referencia</th>
                 <th className="py-2.5 px-4">Usuario</th>
+                <th className="py-2.5 px-4 text-center">Imprimir</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5E8EE] text-xs text-[#1D2B4E]">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-[#686B76]">
+                  <td colSpan={9} className="py-12 text-center text-[#686B76]">
                     <RefreshCw className="w-5 h-5 mx-auto mb-2 animate-spin text-[#1D2B4E]" />
                     Cargando movimientos del kardex...
                   </td>
                 </tr>
               ) : movimientos.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-[#686B76]">
+                  <td colSpan={9} className="py-12 text-center text-[#686B76]">
                     <Package className="w-8 h-8 mx-auto mb-2 text-[#DCE2EC]" />
                     <p className="font-semibold text-sm text-[#1D2B4E]">
                       No hay movimientos registrados
@@ -327,6 +407,17 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
                           <span className="text-[#DCE2EC]">—</span>
                         )}
                       </td>
+                      <td className="py-2.5 px-4 text-center">
+                        <button
+                          type="button"
+                          onClick={() => printMovimiento(mov)}
+                          title="Imprimir Transacción de Inventario Bodega"
+                          aria-label={`Imprimir movimiento ${mov.referencia || mov.insumo?.nombre || ''}`}
+                          className="p-1.5 text-[#1D2B4E] hover:bg-[#EEF2F8] border border-[#DCE2EC] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
                     </tr>
                   );
                 })
@@ -434,6 +525,16 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => printMovimiento(mov)}
+                        title="Imprimir Transacción de Inventario Bodega"
+                        aria-label={`Imprimir movimiento ${mov.referencia || mov.insumo?.nombre || ''}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1D2B4E] bg-white border border-[#DCE2EC] rounded-lg"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Imprimir</span>
+                      </button>
                       {mov.referencia && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F8FAFC] border border-[#DCE2EC] font-mono font-semibold text-[#1D2B4E]">
                           <FileText className="w-3 h-3 text-[#686B76]" />

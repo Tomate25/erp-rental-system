@@ -147,6 +147,8 @@ describe('Módulo de Insumos y Bodega - Frontend Tests', () => {
     );
     expect(html).toContain('Kardex de Movimientos de Bodega');
     expect(html).toContain('Todos los Movimientos');
+    expect(html).toContain('Imprimir');
+    expect(html).toContain('Fecha desde');
     expect(html).toContain('Stock (Ant → Nvo)');
     expect(html).toContain('Motivo / Destino');
   });

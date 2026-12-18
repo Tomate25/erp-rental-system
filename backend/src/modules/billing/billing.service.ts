@@ -31,7 +31,7 @@ import {
   type DecimalLike,
 } from '../../common/utils/decimal.util';
 import { recordAuditInTx } from '../auditoria/utils/audit-tx.util';
-import { rentalCutUsage, rentalCalendarDay } from './daily-usage';
+import { plannedCutUnits, rentalCutUsage, rentalCalendarDay } from './daily-usage';
 import { assertEmpresaId, assertSucursalEnEmpresa } from '../../common/utils/tenant.util';
 import { nextContractCode, nextDispatchRequestCode } from '../../common/utils/numbering.util';
 import { formatEquipmentFullName } from '../../common/utils/equipment-description.util';
@@ -829,11 +829,34 @@ export class BillingService {
         const endD = new Date(currentCorte.fechaFin);
         const diasCorte = Math.max(
           1,
-          Math.round((endD.getTime() - startD.getTime()) / 86400000),
+          Math.round(
+            (rentalCalendarDay(endD) - rentalCalendarDay(startD)) / 86400000,
+          ),
         );
+        const contratoInicio = currentCorte.contrato.fechaInicio
+          ? new Date(currentCorte.contrato.fechaInicio)
+          : null;
+        const contratoFin = currentCorte.contrato.fechaFin
+          ? new Date(currentCorte.contrato.fechaFin)
+          : null;
+        const contractDays =
+          contratoInicio && contratoFin
+            ? Math.max(
+                0,
+                Math.round(
+                  (rentalCalendarDay(contratoFin) - rentalCalendarDay(contratoInicio)) /
+                    86400000,
+                ),
+              )
+            : 0;
+        const lineWeight = (it: (typeof currentCorte.contrato.items)[number]) => {
+          const qty = Number(it.cantidad) || 1;
+          const rate = Number(it.precioRenta) || 0;
+          const units = plannedCutUnits(it, diasCorte, contractDays);
+          return qty * rate * units;
+        };
         const totalBaseContrato = currentCorte.contrato.items.reduce(
-          (sum, it) =>
-            sum + (Number(it.cantidad) || 1) * (Number(it.precioRenta) || 0),
+          (sum, it) => sum + lineWeight(it),
           0,
         );
 
@@ -842,8 +865,7 @@ export class BillingService {
 
         resolvedDetalleCorte = currentCorte.contrato.items.map((it, idx) => {
           const isLast = idx === currentCorte.contrato.items.length - 1;
-          const itemBase =
-            (Number(it.cantidad) || 1) * (Number(it.precioRenta) || 0);
+          const itemBase = lineWeight(it);
           const ratio =
             totalBaseContrato > 0
               ? itemBase / totalBaseContrato
@@ -858,17 +880,19 @@ export class BillingService {
             fallback: (it as any).descripcion || 'Equipo de renta',
             includeCode: true,
           });
+          const qty = Number(it.cantidad) || 1;
+          const unitsPerEquipment = plannedCutUnits(it, diasCorte, contractDays);
 
           return {
             equipoId: it.equipoId,
             descripcion: desc,
             codigo: eq?.codigo || undefined,
             numeroSerie: eq?.numeroSerie || undefined,
-            cantidad: Number(it.cantidad) || 1,
+            cantidad: qty,
             unidad: (it.tipoTarifa === 'HORA' ? 'HORA' : 'DIA') as
               | 'HORA'
               | 'DIA',
-            unidades: diasCorte,
+            unidades: unitsPerEquipment * qty,
             tarifa: Number(it.precioRenta) || 0,
             importe: lineCents / 100,
           };

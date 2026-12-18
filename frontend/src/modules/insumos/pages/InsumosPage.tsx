@@ -22,6 +22,10 @@ import { InsumoModal } from '../components/InsumoModal';
 import { AjustarStockModal } from '../components/AjustarStockModal';
 import { RegistrarMovimientoModal } from '../components/RegistrarMovimientoModal';
 import { KardexMovimientosTable } from '../components/KardexMovimientosTable';
+import {
+  CompraTransaccionPrintView,
+  type InventarioPrintDocument,
+} from '../../purchases/components/CompraTransaccionPrintView';
 import { CrearCategoriaModal } from '../components/CrearCategoriaModal';
 import { ModalShell, btnOutlineCls } from '../components/ModalShell';
 import { formatCurrency } from '../../../shared/utils/formatters';
@@ -48,6 +52,7 @@ export const InsumosPage: React.FC = () => {
   const [isMovimientoOpen, setIsMovimientoOpen] = useState(false);
   const [insumoParaMovimiento, setInsumoParaMovimiento] = useState<Insumo | null>(null);
   const [kardexRefreshKey, setKardexRefreshKey] = useState(0);
+  const [kardexPrint, setKardexPrint] = useState<InventarioPrintDocument | null>(null);
 
   const [insumoParaEliminar, setInsumoParaEliminar] = useState<Insumo | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -211,6 +216,16 @@ export const InsumosPage: React.FC = () => {
       </span>
     );
   };
+
+  if (kardexPrint) {
+    return (
+      <CompraTransaccionPrintView
+        documento={kardexPrint}
+        onBack={() => setKardexPrint(null)}
+        backLabel="Volver al Kardex"
+      />
+    );
+  }
 
   return (
     <div className="w-full space-y-5 pb-10">
@@ -796,7 +811,11 @@ export const InsumosPage: React.FC = () => {
           </div>
         </>
       ) : (
-        <KardexMovimientosTable insumos={insumos} refreshTrigger={kardexRefreshKey} />
+        <KardexMovimientosTable
+          insumos={insumos}
+          refreshTrigger={kardexRefreshKey}
+          onPrint={setKardexPrint}
+        />
       )}
 
       {/* Modal de Confirmación de Baja / Eliminación */}

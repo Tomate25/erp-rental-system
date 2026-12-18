@@ -4,6 +4,12 @@ import type { Provider } from '../../providers/types/provider.types';
 import type { Insumo } from '../../insumos/types/insumo.types';
 import { createCompraInsumo } from '../services/purchases.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
+import {
+  insumoSearchHaystack,
+  providerSearchHaystack,
+  providerTipoLabel,
+} from '../utils/catalog-search';
 import {
   UNIT_COST_INPUT_STEP,
   documentTotalGap,
@@ -11,6 +17,19 @@ import {
   roundMoney2,
   unitCostExceedsPrecision,
 } from '../utils/compra-insumo-cost';
+
+const PROVEEDOR_MANUAL: SearchableSelectOption = {
+  value: '',
+  label: 'Otro / Manual',
+  hint: 'Escribir el nombre si no está en el catálogo',
+  searchText: 'otro manual proveedor',
+};
+
+const proveedorBuscadorClass =
+  'w-full pl-9 pr-8 py-2.5 bg-[#F8FAFC] border border-[#DCE2EC] rounded-xl text-sm text-[#1D2B4E] placeholder-[#686B76] focus:outline-none focus:bg-white focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35 transition-all disabled:bg-[#EEF1F5] disabled:text-[#686B76] disabled:cursor-not-allowed';
+
+const insumoBuscadorClass =
+  'w-full py-2 pl-9 pr-8 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs text-[#1D2B4E] placeholder-[#686B76] focus:outline-none focus:bg-white focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35';
 
 /** Cuenta que el formulario ya proponía al abrir: LA FISE 750-100-489. */
 const CUENTA_PAGO_COMPRA_CONTADO = '110201';
@@ -195,6 +214,31 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
     totalDocumentoNumero === null ? null : roundMoney2(totalDocumentoNumero - totals.total);
   const documentoDescuadrado =
     totalDocumentoNumero !== null && !documentTotalsMatch(totalDocumentoNumero, totals.total);
+
+  const providerOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      providers.map((provider) => ({
+        value: provider.id,
+        label: provider.nombre,
+        hint: [provider.identificacion, providerTipoLabel(provider.tipo)].filter(Boolean).join(' · '),
+        searchText: providerSearchHaystack(provider),
+      })),
+    [providers],
+  );
+
+  const insumoOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      insumos.map((insumo) => ({
+        value: insumo.id,
+        label: insumo.codigo ? `[${insumo.codigo}] ${insumo.nombre}` : insumo.nombre,
+        hint: [insumo.categoria, insumo.unidadMedida, `Stock ${Number(insumo.stockActual)}`]
+          .filter(Boolean)
+          .join(' · '),
+        detail: insumo.descripcion?.trim() || undefined,
+        searchText: insumoSearchHaystack(insumo),
+      })),
+    [insumos],
+  );
 
   if (!isOpen) return null;
 
@@ -382,18 +426,16 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
                     Proveedor <span className="text-red-600">*</span>
                   </label>
-                  <select
+                  <SearchableSelect
                     value={proveedorId}
-                    onChange={(e) => handleProviderChange(e.target.value)}
-                    className="precision-input"
-                  >
-                    <option value="">-- Otro / Manual --</option>
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.nombre} ({p.tipo})
-                      </option>
-                    ))}
-                  </select>
+                    options={providerOptions}
+                    pinnedOption={PROVEEDOR_MANUAL}
+                    onChange={handleProviderChange}
+                    ariaLabel="Buscar proveedor"
+                    placeholder="Buscar por nombre, RUC o identificación"
+                    emptyLabel="Ningún proveedor coincide. Puedes usar Otro / Manual."
+                    className={proveedorBuscadorClass}
+                  />
                   {!proveedorId && (
                     <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div>
@@ -568,21 +610,15 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                           return (
                             <tr key={idx} className="hover:bg-[#F8FAFC]/80">
                               <td className="py-2.5 px-3.5">
-                                <select
+                                <SearchableSelect
                                   value={line.insumoId}
-                                  onChange={(e) =>
-                                    handleLineChange(idx, { insumoId: e.target.value })
-                                  }
-                                  className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-[#DCE2EC] rounded-lg text-xs text-[#1D2B4E] focus:outline-none focus:bg-white focus:border-[#1D2B4E] focus:ring-2 focus:ring-[#FDC62B]/35"
-                                >
-                                  {insumos.map((ins) => (
-                                    <option key={ins.id} value={ins.id}>
-                                      {ins.codigo ? `[${ins.codigo}] ` : ''}
-                                      {ins.nombre} ({ins.unidadMedida} · Stock:{' '}
-                                      {Number(ins.stockActual)})
-                                    </option>
-                                  ))}
-                                </select>
+                                  options={insumoOptions}
+                                  onChange={(insumoId) => handleLineChange(idx, { insumoId })}
+                                  ariaLabel={`Buscar insumo o repuesto, línea ${idx + 1}`}
+                                  placeholder="Código, referencia, nombre o categoría"
+                                  emptyLabel="Ningún insumo coincide con la búsqueda."
+                                  className={insumoBuscadorClass}
+                                />
                               </td>
                               <td className="py-2.5 px-3">
                                 <input
@@ -677,18 +713,15 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                             <label className="block text-[11px] font-semibold text-[#686B76] mb-1">
                               Insumo / Repuesto
                             </label>
-                            <select
+                            <SearchableSelect
                               value={line.insumoId}
-                              onChange={(e) => handleLineChange(idx, { insumoId: e.target.value })}
-                              className="precision-input py-2 text-xs"
-                            >
-                              {insumos.map((ins) => (
-                                <option key={ins.id} value={ins.id}>
-                                  {ins.codigo ? `[${ins.codigo}] ` : ''}
-                                  {ins.nombre} ({ins.unidadMedida} · Stock: {Number(ins.stockActual)})
-                                </option>
-                              ))}
-                            </select>
+                              options={insumoOptions}
+                              onChange={(insumoId) => handleLineChange(idx, { insumoId })}
+                              ariaLabel={`Buscar insumo o repuesto, línea ${idx + 1}`}
+                              placeholder="Código, referencia, nombre o categoría"
+                              emptyLabel="Ningún insumo coincide con la búsqueda."
+                              className={insumoBuscadorClass}
+                            />
                           </div>
 
                           <div className="grid grid-cols-2 gap-3">

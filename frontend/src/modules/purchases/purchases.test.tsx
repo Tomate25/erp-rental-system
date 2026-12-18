@@ -87,6 +87,13 @@ describe('Módulo de Compras y Maquinaria Externa - Frontend Tests', () => {
     expect(html).not.toContain('Forma y Cuenta de Pago');
     expect(html).not.toContain('Saldo disponible');
     expect(html).toContain('Nombre del proveedor');
+    expect(html).toContain('Buscar proveedor');
+    expect(html).toContain('Otro / Manual');
+    expect(html).toContain('Buscar por nombre, RUC o identificación');
+    expect(html).toContain('Buscar insumo o repuesto, línea 1');
+    expect(html).toContain('Código, referencia, nombre o categoría');
+    expect(html).toContain('[INS-001] Aceite 15W-40');
+    expect(html).not.toContain('-- Otro / Manual --');
     expect(html).toContain('Diferencia');
     expect(html).toContain('compra-total-documento');
     expect(html).toContain('step="0.00001"');

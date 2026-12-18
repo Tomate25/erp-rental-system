@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   ValidateNested,
@@ -94,6 +95,20 @@ export class CreateCompraInsumoDto {
   @IsOptional()
   @MaxLength(LIMITS.TEXT.NOTES)
   notas?: string;
+
+  @Type(() => Number)
+  @IsNumber(
+    { maxDecimalPlaces: 2 },
+    {
+      message:
+        'El total del documento debe ser un importe en córdobas, con hasta 2 decimales.',
+    },
+  )
+  @Min(0, { message: 'El total del documento no puede ser negativo.' })
+  @Max(LIMITS.MONEY_MAX, {
+    message: 'El total del documento excede el máximo permitido.',
+  })
+  totalDocumento: number;
 
   @IsArray()
   @ArrayMinSize(1, { message: 'Debe agregar al menos un insumo a la compra' })

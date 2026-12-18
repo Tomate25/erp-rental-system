@@ -58,6 +58,7 @@ export interface CompraInsumo {
   subtotal: number;
   ivaTotal: number;
   total: number;
+  totalDocumento?: number | null;
   estado: EstadoCompraInsumo;
   estadoPago: EstadoPagoCompra;
   montoPagado: number;
@@ -151,6 +152,7 @@ export interface CreateCompraInsumoPayload {
   aplicaIva?: boolean;
   recibirInmediato?: boolean;
   notas?: string;
+  totalDocumento: number;
   items: Array<{
     insumoId: string;
     cantidad: number;

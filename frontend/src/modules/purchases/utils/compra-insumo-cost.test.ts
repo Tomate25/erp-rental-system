@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { roundMoney2, UNIT_COST_INPUT_STEP, unitCostExceedsPrecision } from './compra-insumo-cost';
+import {
+  cashBalanceCovers,
+  documentTotalGap,
+  documentTotalsMatch,
+  roundMoney2,
+  UNIT_COST_INPUT_STEP,
+  unitCostExceedsPrecision,
+} from './compra-insumo-cost';
 
 describe('costo unitario de compra de insumos', () => {
   it('el input de costo avanza de 0.00001 en 0.00001', () => {
@@ -17,5 +24,18 @@ describe('costo unitario de compra de insumos', () => {
     const costo = 12.34567;
     expect(roundMoney2(3 * costo)).toBe(37.04);
     expect(roundMoney2(roundMoney2(3 * costo) * 0.15)).toBe(5.56);
+  });
+
+  it('acepta hasta un centavo de diferencia contra el total del documento', () => {
+    expect(documentTotalsMatch(230.01, 230)).toBe(true);
+    expect(documentTotalsMatch(229.99, 230)).toBe(true);
+    expect(documentTotalsMatch(230.02, 230)).toBe(false);
+    expect(documentTotalGap(42.62, 42.6)).toBe(0.02);
+  });
+
+  it('el saldo de caja cubre el total solo si alcanza el centavo', () => {
+    expect(cashBalanceCovers(230, 230)).toBe(true);
+    expect(cashBalanceCovers(229.99, 230)).toBe(false);
+    expect(cashBalanceCovers(0, 230)).toBe(false);
   });
 });

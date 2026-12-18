@@ -2,10 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { X, Plus, Trash2, ShoppingBag, AlertTriangle, Package, FileText } from 'lucide-react';
 import type { Provider } from '../../providers/types/provider.types';
 import type { Insumo } from '../../insumos/types/insumo.types';
-import { createCompraInsumo } from '../services/purchases.api';
+import { createCompraInsumo, getSaldosCuentasPago } from '../services/purchases.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import {
   UNIT_COST_INPUT_STEP,
+  cashBalanceCovers,
+  documentTotalGap,
+  documentTotalsMatch,
   roundMoney2,
   unitCostExceedsPrecision,
 } from '../utils/compra-insumo-cost';
@@ -41,6 +44,46 @@ function draftLine(insumo: Insumo | undefined): LineDraft[] {
   ];
 }
 
+function TotalDocumentoField({
+  value,
+  onChange,
+  invalid,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  invalid: boolean;
+}) {
+  return (
+    <div>
+      <label
+        htmlFor="compra-total-documento"
+        className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5"
+      >
+        Total del documento <span className="text-red-600">*</span>
+      </label>
+      <input
+        id="compra-total-documento"
+        type="number"
+        step="0.01"
+        min="0"
+        inputMode="decimal"
+        required
+        placeholder="0.00"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalid}
+        aria-describedby="compra-total-documento-ayuda"
+        className={`precision-input tabular-nums text-right ${
+          invalid ? 'border-red-400 focus:border-red-500' : ''
+        }`}
+      />
+      <p id="compra-total-documento-ayuda" className="mt-1 text-[10px] leading-snug text-[#686B76]">
+        Total impreso en la factura del proveedor, IVA incluido.
+      </p>
+    </div>
+  );
+}
+
 export const CUENTAS_EGRESO = [
   { codigo: '110201', label: '110201 - LA FISE 750-100-489' },
   { codigo: '110202', label: '110202 - LA FISE 133-023-603' },
@@ -68,11 +111,14 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
   const [aplicaIva, setAplicaIva] = useState(true);
   const [recibirInmediato, setRecibirInmediato] = useState(true);
   const [notas, setNotas] = useState('');
+  const [totalDocumento, setTotalDocumento] = useState('');
   const [lines, setLines] = useState<LineDraft[]>(() =>
     isOpen ? draftLine(insumos[0]) : [],
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saldosPago, setSaldosPago] = useState<Record<string, number>>({});
+  const [saldosLoaded, setSaldosLoaded] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -88,10 +134,32 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       setAplicaIva(true);
       setRecibirInmediato(true);
       setNotas('');
+      setTotalDocumento('');
       setLines(draftLine(insumos[0]));
       setError(null);
+      setSaldosPago({});
+      setSaldosLoaded(false);
     }
   }, [isOpen, providers, insumos]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    getSaldosCuentasPago()
+      .then((rows) => {
+        if (cancelled) return;
+        const map: Record<string, number> = {};
+        for (const row of rows) map[row.codigo] = Number(row.saldoDisponible || 0);
+        setSaldosPago(map);
+        setSaldosLoaded(true);
+      })
+      .catch(() => {
+        if (!cancelled) setSaldosLoaded(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -119,6 +187,23 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       total: roundMoney2(subtotal + iva),
     };
   }, [lines, aplicaIva]);
+
+  const totalDocumentoNumero = useMemo(() => {
+    const raw = totalDocumento.trim().replace(',', '.');
+    if (raw === '') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }, [totalDocumento]);
+
+  const diferenciaDocumento =
+    totalDocumentoNumero === null ? null : roundMoney2(totalDocumentoNumero - totals.total);
+  const documentoDescuadrado =
+    totalDocumentoNumero !== null && !documentTotalsMatch(totalDocumentoNumero, totals.total);
+  const saldoCuenta = saldosPago[cuentaPagoCodigo];
+  const saldoConocido = condicionPago === 'CONTADO' && saldosLoaded;
+  const sinSaldo =
+    saldoConocido && !cashBalanceCovers(saldoCuenta ?? 0, totals.total);
+  const cuentaSeleccionada = CUENTAS_EGRESO.find((c) => c.codigo === cuentaPagoCodigo);
 
   if (!isOpen) return null;
 
@@ -192,6 +277,23 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
         return;
       }
     }
+    if (totalDocumentoNumero === null || totalDocumentoNumero < 0) {
+      setError('Indica el total del documento del proveedor, IVA incluido.');
+      return;
+    }
+    if (documentoDescuadrado) {
+      const diferencia = documentTotalGap(totalDocumentoNumero, totals.total);
+      setError(
+        `El total de las líneas (${formatCurrency(totals.total)}) no coincide con el total del documento (${formatCurrency(totalDocumentoNumero)}). Diferencia: ${formatCurrency(diferencia)}. Ajusta las líneas o el total antes de confirmar. La tolerancia es de C$ 0.01.`,
+      );
+      return;
+    }
+    if (condicionPago === 'CONTADO' && saldosLoaded && sinSaldo) {
+      setError(
+        `No hay saldo suficiente en ${cuentaSeleccionada?.label || cuentaPagoCodigo} para registrar esta compra de contado. Saldo disponible: ${formatCurrency(saldoCuenta ?? 0)}. Total de la compra: ${formatCurrency(totals.total)}.`,
+      );
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -208,6 +310,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
         aplicaIva,
         recibirInmediato,
         notas: notas.trim() || undefined,
+        totalDocumento: roundMoney2(totalDocumentoNumero),
         items: lines.map((l) => ({
           insumoId: l.insumoId,
           cantidad: Number(l.cantidad),
@@ -218,7 +321,9 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       onSuccess();
       onClose();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Error al registrar la compra de insumos.');
+      const raw = err.response?.data?.message;
+      const text = Array.isArray(raw) ? raw.filter(Boolean).join(' ') : raw;
+      setError(text || 'Error al registrar la compra de insumos.');
     } finally {
       setSaving(false);
     }
@@ -283,7 +388,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                <div>
+                <div className={!proveedorId ? 'sm:col-span-2' : undefined}>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
                     Proveedor <span className="text-red-600">*</span>
                   </label>
@@ -300,15 +405,39 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                     ))}
                   </select>
                   {!proveedorId && (
-                    <input
-                      type="text"
-                      placeholder="Nombre del proveedor"
-                      value={proveedorNombre}
-                      onChange={(e) => setProveedorNombre(e.target.value)}
-                      className="mt-2 precision-input"
-                    />
+                    <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label
+                          htmlFor="compra-proveedor-manual"
+                          className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5"
+                        >
+                          Nombre del proveedor <span className="text-red-600">*</span>
+                        </label>
+                        <input
+                          id="compra-proveedor-manual"
+                          type="text"
+                          placeholder="Nombre del proveedor"
+                          value={proveedorNombre}
+                          onChange={(e) => setProveedorNombre(e.target.value)}
+                          className="precision-input"
+                        />
+                      </div>
+                      <TotalDocumentoField
+                        value={totalDocumento}
+                        onChange={setTotalDocumento}
+                        invalid={documentoDescuadrado}
+                      />
+                    </div>
                   )}
                 </div>
+
+                {proveedorId && (
+                  <TotalDocumentoField
+                    value={totalDocumento}
+                    onChange={setTotalDocumento}
+                    invalid={documentoDescuadrado}
+                  />
+                )}
 
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
@@ -383,6 +512,18 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                         </option>
                       ))}
                     </select>
+                    <p
+                      className={`mt-1 text-[10px] leading-snug ${
+                        sinSaldo ? 'text-red-700 font-semibold' : 'text-[#686B76]'
+                      }`}
+                    >
+                      {saldosLoaded
+                        ? `Saldo disponible en libros: ${formatCurrency(saldoCuenta ?? 0)}`
+                        : 'El saldo de esta cuenta se confirma al guardar.'}
+                      {sinSaldo
+                        ? ` No alcanza para el total de la compra (${formatCurrency(totals.total)}).`
+                        : ''}
+                    </p>
                   </div>
                 )}
               </div>
@@ -412,13 +553,22 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
             {/* Sección 2: Detalle de Insumos (Tabla Desktop + Tarjetas Móvil) */}
             <section className="border border-[#DCE2EC] rounded-xl overflow-hidden bg-white">
               <div className="bg-[#F8FAFC] px-4 py-2.5 border-b border-[#E5E8EE] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Package className="w-4 h-4 text-[#1D2B4E]" />
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#1D2B4E]">
                     Detalle de Insumos a Comprar
                   </span>
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF2F8] text-[#1D2B4E] tabular-nums">
                     {lines.length} {lines.length === 1 ? 'línea' : 'líneas'}
+                  </span>
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      documentoDescuadrado ? 'text-red-700' : 'text-[#686B76]'
+                    }`}
+                  >
+                    {diferenciaDocumento === null
+                      ? `Calculado ${formatCurrency(totals.total)}`
+                      : `Calculado ${formatCurrency(totals.total)} · Diferencia ${formatCurrency(Math.abs(diferenciaDocumento))}`}
                   </span>
                 </div>
                 <button
@@ -679,6 +829,43 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                       {formatCurrency(totals.iva)}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between text-[#686B76]">
+                    <span>Total del documento</span>
+                    <span className="font-semibold text-[#1D2B4E] tabular-nums">
+                      {totalDocumentoNumero === null
+                        ? '—'
+                        : formatCurrency(totalDocumentoNumero)}
+                    </span>
+                  </div>
+                  <div
+                    className={`flex items-center justify-between ${
+                      diferenciaDocumento === null
+                        ? 'text-[#686B76]'
+                        : documentoDescuadrado
+                          ? 'text-red-700'
+                          : 'text-emerald-700'
+                    }`}
+                  >
+                    <span>Diferencia</span>
+                    <span className="font-semibold tabular-nums">
+                      {diferenciaDocumento === null
+                        ? '—'
+                        : formatCurrency(Math.abs(diferenciaDocumento))}
+                    </span>
+                  </div>
+                  {documentoDescuadrado && diferenciaDocumento !== null && (
+                    <p className="text-[11px] leading-snug text-red-700">
+                      {diferenciaDocumento > 0
+                        ? `Las líneas están ${formatCurrency(diferenciaDocumento)} por debajo del documento.`
+                        : `Las líneas superan el documento por ${formatCurrency(Math.abs(diferenciaDocumento))}.`}{' '}
+                      La tolerancia es de C$ 0.01.
+                    </p>
+                  )}
+                  {totalDocumentoNumero !== null && !documentoDescuadrado && (
+                    <p className="text-[11px] leading-snug text-emerald-700">
+                      El total de las líneas coincide con el documento.
+                    </p>
+                  )}
                 </div>
                 <div className="px-4 py-3 bg-[#1D2B4E] text-white flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
@@ -704,8 +891,15 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving || insumos.length === 0}
-              className="btn-precision-primary w-full sm:w-auto cursor-pointer"
+              disabled={
+                saving ||
+                insumos.length === 0 ||
+                totalDocumentoNumero === null ||
+                totalDocumentoNumero < 0 ||
+                documentoDescuadrado ||
+                sinSaldo
+              }
+              className="btn-precision-primary w-full sm:w-auto cursor-pointer disabled:opacity-50"
             >
               {saving
                 ? 'Guardando...'

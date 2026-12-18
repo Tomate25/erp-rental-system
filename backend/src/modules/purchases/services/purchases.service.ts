@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
+import { AccountingService } from '../../accounting/services/accounting.service';
 import {
   BM_CUENTAS,
   registrarAsientoAutomaticoInTx,
@@ -27,6 +28,8 @@ import { DevolverSubarriendoDto } from '../dto/devolver-subarriendo.dto';
 import { RegistrarPagoCompraDto } from '../dto/registrar-pago-compra.dto';
 
 const IVA_RATE = 0.15;
+/** Un centavo. El costo unitario admite 5 decimales; el total de línea ya está en centavos. */
+const TOLERANCIA_TOTAL_DOCUMENTO = 0.01;
 
 const CUENTAS_PAGO_VALIDAS: Record<string, { codigo: string; nombre: string }> = {
   '110101': BM_CUENTAS.CAJA_GENERAL,
@@ -39,7 +42,10 @@ const CUENTAS_PAGO_VALIDAS: Record<string, { codigo: string; nombre: string }> =
 
 @Injectable()
 export class PurchasesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly accounting: AccountingService,
+  ) {}
 
   private parseDatePreservingCalendarDay(raw?: string): Date {
     if (!raw) return new Date();
@@ -65,6 +71,98 @@ export class PurchasesService {
     if (total <= 0 || montoPagado >= total - 0.01) return EstadoPagoCompra.PAGADO;
     if (montoPagado > 0) return EstadoPagoCompra.PARCIAL;
     return EstadoPagoCompra.PENDIENTE;
+  }
+
+  /**
+   * Saldo disponible de una cuenta de caja o banco, con la misma fórmula de la
+   * balanza de comprobación (y del centro de anulaciones):
+   * saldo inicial deudor + débitos − saldo inicial acreedor − créditos,
+   * que la balanza deja en saldoFinalDeudor − saldoFinalAcreedor para las
+   * cuentas deudoras (clase 1: caja y bancos).
+   * Incluye asientos PUBLICADO y los movimientos sintéticos que la balanza
+   * ya incorpora (ventas de contado, depósitos, etc.).
+   */
+  private saldoDesdeBalanza(
+    balanza: {
+      cuentas?: Array<{
+        codigo: string;
+        aceptaMovimiento?: boolean;
+        naturaleza?: string;
+        saldoFinalDeudor?: number;
+        saldoFinalAcreedor?: number;
+      }>;
+    },
+    codigo: string,
+  ): number {
+    const filas = (balanza?.cuentas || []).filter((c) => c.codigo === codigo);
+    const fila = filas.find((c) => c.aceptaMovimiento !== false) || filas[0];
+    if (!fila) return 0;
+    const deudora = fila.naturaleza
+      ? fila.naturaleza !== 'Acreedora'
+      : !['2', '3', '4'].includes(String(codigo).slice(0, 1));
+    const deudor = round2Accounting(Number(fila.saldoFinalDeudor || 0));
+    const acreedor = round2Accounting(Number(fila.saldoFinalAcreedor || 0));
+    return deudora
+      ? round2Accounting(deudor - acreedor)
+      : round2Accounting(acreedor - deudor);
+  }
+
+  private async saldoDisponibleCuenta(empresaId: string, codigo: string): Promise<number> {
+    let balanza: { cuentas?: Array<{ codigo: string }> };
+    try {
+      balanza = await this.accounting.getBalanzaComprobacion(empresaId);
+    } catch {
+      throw new BadRequestException(
+        'No se pudo verificar el saldo de la cuenta de caja o banco. Intenta de nuevo.',
+      );
+    }
+    return this.saldoDesdeBalanza(balanza, codigo);
+  }
+
+  private async assertSaldoParaContado(
+    empresaId: string,
+    cuenta: { codigo: string; nombre: string },
+    total: number,
+  ) {
+    const saldo = await this.saldoDisponibleCuenta(empresaId, cuenta.codigo);
+    const totalRedondeado = round2Accounting(total);
+    if (totalRedondeado > round2Accounting(saldo) + 0.001) {
+      throw new BadRequestException(
+        `No hay saldo suficiente en ${cuenta.codigo} - ${cuenta.nombre} para registrar esta compra de contado. Saldo disponible: C$ ${saldo.toFixed(2)}. Total de la compra: C$ ${totalRedondeado.toFixed(2)}.`,
+      );
+    }
+  }
+
+  private assertTotalDocumento(totalDocumentoRaw: number, totalLineas: number): number {
+    const totalDocumento = round2Accounting(Number(totalDocumentoRaw));
+    if (!Number.isFinite(totalDocumento) || totalDocumento < 0) {
+      throw new BadRequestException(
+        'Indica el total del documento del proveedor, IVA incluido.',
+      );
+    }
+    const diferencia = round2Accounting(Math.abs(totalDocumento - totalLineas));
+    if (diferencia > TOLERANCIA_TOTAL_DOCUMENTO) {
+      throw new BadRequestException(
+        `El total de las líneas (C$ ${totalLineas.toFixed(2)}) no coincide con el total del documento (C$ ${totalDocumento.toFixed(2)}). Diferencia: C$ ${diferencia.toFixed(2)}. La tolerancia permitida es de C$ 0.01.`,
+      );
+    }
+    return totalDocumento;
+  }
+
+  async getSaldosCuentasPago(empresaId: string) {
+    let balanza: { cuentas?: Array<{ codigo: string }> };
+    try {
+      balanza = await this.accounting.getBalanzaComprobacion(empresaId);
+    } catch {
+      throw new BadRequestException(
+        'No se pudo verificar el saldo de las cuentas de caja o banco. Intenta de nuevo.',
+      );
+    }
+    return Object.values(CUENTAS_PAGO_VALIDAS).map((cuenta) => ({
+      codigo: cuenta.codigo,
+      nombre: cuenta.nombre,
+      saldoDisponible: this.saldoDesdeBalanza(balanza, cuenta.codigo),
+    }));
   }
 
   async getResumen(empresaId: string) {
@@ -277,6 +375,7 @@ export class PurchasesService {
       };
     });
     const total = round2Accounting(subtotal + ivaTotal);
+    const totalDocumento = this.assertTotalDocumento(dto.totalDocumento, total);
 
     const fechaCompra = this.parseDatePreservingCalendarDay(dto.fechaCompra);
     if (Number.isNaN(fechaCompra.getTime())) {
@@ -295,6 +394,10 @@ export class PurchasesService {
     const montoPagado =
       recibirInmediato && condicionPago === 'CONTADO' ? total : 0;
     const estadoPago = this.resolverEstadoPago(montoPagado, total);
+
+    if (condicionPago === 'CONTADO') {
+      await this.assertSaldoParaContado(empresaId, cuentaPago, total);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const anio = fechaCompra.getFullYear();
@@ -319,6 +422,7 @@ export class PurchasesService {
           subtotal,
           ivaTotal,
           total,
+          totalDocumento,
           estado,
           estadoPago,
           montoPagado,
@@ -354,6 +458,7 @@ export class PurchasesService {
           estado,
           condicionPago,
           total,
+          totalDocumento,
           cantidadItems: computedItems.length,
         },
       });
@@ -518,6 +623,10 @@ export class PurchasesService {
     const total = round2Accounting(Number(compra.total));
     const montoPagado = compra.condicionPago === 'CONTADO' ? total : Number(compra.montoPagado || 0);
     const estadoPago = this.resolverEstadoPago(montoPagado, total);
+
+    if (compra.condicionPago !== 'CREDITO') {
+      await this.assertSaldoParaContado(empresaId, cuentaPago, total);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.compraInsumo.update({

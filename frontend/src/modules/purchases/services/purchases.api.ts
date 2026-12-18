@@ -11,6 +11,17 @@ import type {
   UpdateEquipoExternoPayload,
 } from '../types/purchases.types';
 
+export interface SaldoCuentaPago {
+  codigo: string;
+  nombre: string;
+  saldoDisponible: number;
+}
+
+export async function getSaldosCuentasPago(): Promise<SaldoCuentaPago[]> {
+  const { data } = await api.get('/purchases/saldos-pago');
+  return data.data || [];
+}
+
 export async function getResumenCompras(): Promise<ResumenCompras> {
   const { data } = await api.get('/purchases/resumen');
   return data.data;

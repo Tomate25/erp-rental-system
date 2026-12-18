@@ -81,6 +81,10 @@ describe('Módulo de Compras y Maquinaria Externa - Frontend Tests', () => {
     expect(html).toContain('Detalle de Insumos a Comprar');
     expect(html).toContain('IVA Acreditable (15%)');
     expect(html).toContain('TOTAL COMPRA:');
+    expect(html).toContain('Total del documento');
+    expect(html).toContain('Nombre del proveedor');
+    expect(html).toContain('Diferencia');
+    expect(html).toContain('compra-total-documento');
     expect(html).toContain('step="0.00001"');
     expect(html).toContain('placeholder="0.00000"');
   });

@@ -7,7 +7,23 @@ import {
   OrigenEquipo,
 } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AccountingService } from '../../accounting/services/accounting.service';
 import { PurchasesService } from './purchases.service';
+
+const CUENTAS_SALDO = ['110101', '110102', '110201', '110202', '110203', '110205'];
+
+function balanzaConSaldos(saldos: Record<string, number>) {
+  return {
+    cuentas: Object.entries(saldos).map(([codigo, saldo]) => ({
+      codigo,
+      aceptaMovimiento: true,
+      naturaleza: 'Deudora' as const,
+      saldoFinalDeudor: saldo > 0 ? saldo : 0,
+      saldoFinalAcreedor: saldo < 0 ? Math.abs(saldo) : 0,
+      nombre: codigo,
+    })),
+  };
+}
 
 describe('PurchasesService', () => {
   const empresaId = 'emp-1';
@@ -69,9 +85,20 @@ describe('PurchasesService', () => {
       },
     };
     prisma.$transaction = jest.fn(async (cb: (tx: any) => Promise<any>) => cb(prisma));
+    const accounting = {
+      getBalanzaComprobacion: jest.fn().mockResolvedValue(
+        balanzaConSaldos(
+          Object.fromEntries(CUENTAS_SALDO.map((codigo) => [codigo, 1_000_000])),
+        ),
+      ),
+    };
     return {
       prisma,
-      service: new PurchasesService(prisma as unknown as PrismaService),
+      accounting,
+      service: new PurchasesService(
+        prisma as unknown as PrismaService,
+        accounting as unknown as AccountingService,
+      ),
     };
   }
 
@@ -120,6 +147,7 @@ describe('PurchasesService', () => {
         condicionPago: 'CREDITO',
         plazoCreditoDias: 30,
         aplicaIva: true,
+        totalDocumento: 2875,
         items: [
           { insumoId: 'ins-1', cantidad: 4, costoUnitario: 450, incluyeIva: true },
           { insumoId: 'ins-2', cantidad: 2, costoUnitario: 350, incluyeIva: true },
@@ -199,6 +227,7 @@ describe('PurchasesService', () => {
         numeroFactura: 'FAC-5DEC',
         condicionPago: 'CREDITO',
         aplicaIva: true,
+        totalDocumento: 42.6,
         items: [{ insumoId: 'ins-1', cantidad: 3, costoUnitario: 12.34567, incluyeIva: true }],
       },
       empresaId,
@@ -220,6 +249,7 @@ describe('PurchasesService', () => {
     expect(createData.subtotal).toBe(37.04);
     expect(createData.ivaTotal).toBe(5.56);
     expect(createData.total).toBe(42.6);
+    expect(createData.totalDocumento).toBe(42.6);
     expect(createData.items.create[0].costoUnitario).not.toBe(12.35);
 
     expect(prisma.insumo.update).toHaveBeenCalledWith(
@@ -250,6 +280,167 @@ describe('PurchasesService', () => {
         expect.objectContaining({ cuentaCodigo: '210101', debe: 0, haber: 42.6 }),
       ]),
     );
+  });
+
+  it('acepta un centavo de diferencia y conserva el total de las líneas en el asiento', async () => {
+    const { prisma, service } = setup();
+    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
+    prisma.insumo.findMany.mockResolvedValue([
+      { id: 'ins-1', nombre: 'Aceite', stockActual: 1, costoUnitario: 200, proveedorId: null },
+    ]);
+    prisma.compraInsumo.create.mockImplementation(async ({ data }: any) => ({
+      id: 'cmp-tol',
+      ...data,
+      items: (data.items?.create ?? []).map((item: any, index: number) => ({
+        id: `it-tol-${index}`,
+        ...item,
+      })),
+    }));
+    prisma.compraInsumo.findFirst.mockResolvedValue({ id: 'cmp-tol', codigo: 'OC-2026-00002' });
+
+    await service.createCompraInsumo(
+      {
+        proveedorId: 'prov-1',
+        condicionPago: 'CREDITO',
+        aplicaIva: true,
+        totalDocumento: 230.01,
+        items: [{ insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, incluyeIva: true }],
+      },
+      empresaId,
+      usuarioId,
+    );
+
+    const createData = prisma.compraInsumo.create.mock.calls[0][0].data;
+    expect(createData.total).toBe(230);
+    expect(createData.totalDocumento).toBe(230.01);
+    const asientoArg = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoArg.totalHaber).toBe(230);
+    expect(asientoArg.lineas.create).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ cuentaCodigo: '210101', debe: 0, haber: 230 }),
+      ]),
+    );
+  });
+
+  it('rechaza la compra si el total del documento no cuadra con las líneas', async () => {
+    const { prisma, service } = setup();
+    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
+    prisma.insumo.findMany.mockResolvedValue([
+      { id: 'ins-1', nombre: 'Aceite', stockActual: 1, costoUnitario: 200, proveedorId: null },
+    ]);
+
+    await expect(
+      service.createCompraInsumo(
+        {
+          proveedorId: 'prov-1',
+          condicionPago: 'CREDITO',
+          totalDocumento: 230.02,
+          items: [{ insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, incluyeIva: true }],
+        },
+        empresaId,
+        usuarioId,
+      ),
+    ).rejects.toThrow(/no coincide con el total del documento/);
+
+    expect(prisma.compraInsumo.create).not.toHaveBeenCalled();
+    expect(prisma.asientoContable.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza la compra de contado si la cuenta de banco no tiene saldo en la balanza', async () => {
+    const { prisma, accounting, service } = setup();
+    accounting.getBalanzaComprobacion.mockResolvedValue(
+      balanzaConSaldos({ '110201': 100, '110102': 0 }),
+    );
+    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
+    prisma.insumo.findMany.mockResolvedValue([
+      { id: 'ins-1', nombre: 'Aceite', stockActual: 1, costoUnitario: 200, proveedorId: null },
+    ]);
+
+    await expect(
+      service.createCompraInsumo(
+        {
+          proveedorNombre: 'Proveedor de mostrador',
+          condicionPago: 'CONTADO',
+          cuentaPagoCodigo: '110201',
+          totalDocumento: 230,
+          items: [{ insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, incluyeIva: true }],
+        },
+        empresaId,
+        usuarioId,
+      ),
+    ).rejects.toThrow(/No hay saldo suficiente en 110201/);
+
+    expect(prisma.compraInsumo.create).not.toHaveBeenCalled();
+    expect(prisma.asientoContable.create).not.toHaveBeenCalled();
+  });
+
+  it('permite la compra a crédito aunque la caja y el banco estén en cero', async () => {
+    const { prisma, accounting, service } = setup();
+    accounting.getBalanzaComprobacion.mockResolvedValue(
+      balanzaConSaldos({ '110201': 0, '110101': 0, '110102': 0 }),
+    );
+    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
+    prisma.insumo.findMany.mockResolvedValue([
+      { id: 'ins-1', nombre: 'Aceite', stockActual: 1, costoUnitario: 200, proveedorId: null },
+    ]);
+    prisma.compraInsumo.create.mockImplementation(async ({ data }: any) => ({
+      id: 'cmp-cred',
+      ...data,
+      items: [{ id: 'it-cred', insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, subtotal: 200 }],
+    }));
+    prisma.compraInsumo.findFirst.mockResolvedValue({ id: 'cmp-cred', codigo: 'OC-2026-00003' });
+
+    await service.createCompraInsumo(
+      {
+        proveedorId: 'prov-1',
+        condicionPago: 'CREDITO',
+        totalDocumento: 230,
+        items: [{ insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, incluyeIva: true }],
+      },
+      empresaId,
+      usuarioId,
+    );
+
+    expect(accounting.getBalanzaComprobacion).not.toHaveBeenCalled();
+    expect(prisma.compraInsumo.create).toHaveBeenCalled();
+    const asientoArg = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoArg.lineas.create).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ cuentaCodigo: '210101', haber: 230 }),
+      ]),
+    );
+  });
+
+  it('al recibir un borrador de contado exige saldo en la cuenta que se va a acreditar', async () => {
+    const { prisma, accounting, service } = setup();
+    accounting.getBalanzaComprobacion.mockResolvedValue(balanzaConSaldos({ '110102': 50 }));
+    prisma.compraInsumo.findFirst.mockResolvedValue({
+      id: 'cmp-borrador',
+      codigo: 'OC-2026-00008',
+      empresaId,
+      sucursalId: null,
+      proveedorNombre: 'Ferretería',
+      condicionPago: 'CONTADO',
+      metodoPago: 'EFECTIVO',
+      cuentaPagoCodigo: '110102',
+      estado: EstadoCompraInsumo.BORRADOR,
+      subtotal: 200,
+      ivaTotal: 30,
+      total: 230,
+      montoPagado: 0,
+      fechaCompra: new Date('2026-12-18T12:00:00.000Z'),
+      numeroFactura: null,
+      items: [{ id: 'it-b', insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, subtotal: 200 }],
+    });
+    prisma.insumo.findMany.mockResolvedValue([
+      { id: 'ins-1', nombre: 'Aceite', stockActual: 1 },
+    ]);
+
+    await expect(
+      service.recibirCompraInsumo('cmp-borrador', empresaId, usuarioId),
+    ).rejects.toThrow(/No hay saldo suficiente en 110102/);
+    expect(prisma.compraInsumo.update).not.toHaveBeenCalled();
+    expect(prisma.asientoContable.create).not.toHaveBeenCalled();
   });
 
   it('registra abono a compra a crédito y actualiza estadoPago a PARCIAL y PAGADO', async () => {
@@ -499,6 +690,7 @@ describe('PurchasesService', () => {
       {
         proveedorId: 'prov-1',
         aplicaIva: false,
+        totalDocumento: 2120,
         items: [
           { insumoId: 'ins-1', cantidad: 3, costoUnitario: 420 },
           { insumoId: 'ins-1', cantidad: 2, costoUnitario: 430 },

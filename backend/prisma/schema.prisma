@@ -2929,6 +2929,9 @@ model CompraInsumo {
   subtotal         Decimal            @default(0.0) @db.Decimal(12, 2)
   ivaTotal         Decimal            @default(0.0) @map("iva_total") @db.Decimal(12, 2)
   total            Decimal            @default(0.0) @db.Decimal(12, 2)
+  /// Total impreso en la factura del proveedor (IVA incluido). Auditoría.
+  /// Inventario, asiento y CxP usan `total`, calculado de las líneas.
+  totalDocumento   Decimal?           @map("total_documento") @db.Decimal(12, 2)
   estado           EstadoCompraInsumo @default(RECIBIDA)
   estadoPago       EstadoPagoCompra   @default(PAGADO) @map("estado_pago")
   montoPagado      Decimal            @default(0.0) @map("monto_pagado") @db.Decimal(12, 2)

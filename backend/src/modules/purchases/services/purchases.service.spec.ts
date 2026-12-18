@@ -7,23 +7,7 @@ import {
   OrigenEquipo,
 } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { AccountingService } from '../../accounting/services/accounting.service';
 import { PurchasesService } from './purchases.service';
-
-const CUENTAS_SALDO = ['110101', '110102', '110201', '110202', '110203', '110205'];
-
-function balanzaConSaldos(saldos: Record<string, number>) {
-  return {
-    cuentas: Object.entries(saldos).map(([codigo, saldo]) => ({
-      codigo,
-      aceptaMovimiento: true,
-      naturaleza: 'Deudora' as const,
-      saldoFinalDeudor: saldo > 0 ? saldo : 0,
-      saldoFinalAcreedor: saldo < 0 ? Math.abs(saldo) : 0,
-      nombre: codigo,
-    })),
-  };
-}
 
 describe('PurchasesService', () => {
   const empresaId = 'emp-1';
@@ -85,20 +69,9 @@ describe('PurchasesService', () => {
       },
     };
     prisma.$transaction = jest.fn(async (cb: (tx: any) => Promise<any>) => cb(prisma));
-    const accounting = {
-      getBalanzaComprobacion: jest.fn().mockResolvedValue(
-        balanzaConSaldos(
-          Object.fromEntries(CUENTAS_SALDO.map((codigo) => [codigo, 1_000_000])),
-        ),
-      ),
-    };
     return {
       prisma,
-      accounting,
-      service: new PurchasesService(
-        prisma as unknown as PrismaService,
-        accounting as unknown as AccountingService,
-      ),
+      service: new PurchasesService(prisma as unknown as PrismaService),
     };
   }
 
@@ -346,39 +319,89 @@ describe('PurchasesService', () => {
     expect(prisma.asientoContable.create).not.toHaveBeenCalled();
   });
 
-  it('rechaza la compra de contado si la cuenta de banco no tiene saldo en la balanza', async () => {
-    const { prisma, accounting, service } = setup();
-    accounting.getBalanzaComprobacion.mockResolvedValue(
-      balanzaConSaldos({ '110201': 100, '110102': 0 }),
-    );
-    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
+  it('registra contado sin cuenta en pantalla y acredita LA FISE 110201, bodega y kardex', async () => {
+    const { prisma, service } = setup();
+    prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Comercial Industrial' });
     prisma.insumo.findMany.mockResolvedValue([
-      { id: 'ins-1', nombre: 'Aceite', stockActual: 1, costoUnitario: 200, proveedorId: null },
+      {
+        id: 'ins-1',
+        nombre: 'Broca P/Madera de 1/4',
+        stockActual: 4,
+        costoUnitario: 10,
+        proveedorId: null,
+      },
     ]);
+    prisma.compraInsumo.create.mockImplementation(async ({ data }: any) => ({
+      id: 'cmp-contado',
+      ...data,
+      items: (data.items?.create ?? []).map((item: any, index: number) => ({
+        id: `it-c-${index}`,
+        ...item,
+      })),
+    }));
+    prisma.compraInsumo.findFirst.mockResolvedValue({
+      id: 'cmp-contado',
+      codigo: 'OC-2026-00009',
+    });
 
-    await expect(
-      service.createCompraInsumo(
-        {
-          proveedorNombre: 'Proveedor de mostrador',
-          condicionPago: 'CONTADO',
-          cuentaPagoCodigo: '110201',
-          totalDocumento: 230,
-          items: [{ insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, incluyeIva: true }],
-        },
-        empresaId,
-        usuarioId,
-      ),
-    ).rejects.toThrow(/No hay saldo suficiente en 110201/);
+    await service.createCompraInsumo(
+      {
+        proveedorId: 'prov-1',
+        condicionPago: 'CONTADO',
+        metodoPago: 'TRANSFERENCIA',
+        cuentaPagoCodigo: '110201',
+        aplicaIva: true,
+        totalDocumento: 60.02,
+        items: [{ insumoId: 'ins-1', cantidad: 1, costoUnitario: 52.19, incluyeIva: true }],
+      },
+      empresaId,
+      usuarioId,
+    );
 
-    expect(prisma.compraInsumo.create).not.toHaveBeenCalled();
-    expect(prisma.asientoContable.create).not.toHaveBeenCalled();
+    const createData = prisma.compraInsumo.create.mock.calls[0][0].data;
+    expect(createData.cuentaPagoCodigo).toBe('110201');
+    expect(createData.metodoPago).toBe('TRANSFERENCIA');
+    expect(createData.subtotal).toBe(52.19);
+    expect(createData.ivaTotal).toBe(7.83);
+    expect(createData.total).toBe(60.02);
+    expect(createData.totalDocumento).toBe(60.02);
+    expect(createData.estado).toBe(EstadoCompraInsumo.RECIBIDA);
+    expect(createData.estadoPago).toBe(EstadoPagoCompra.PAGADO);
+    expect(createData.montoPagado).toBe(60.02);
+    expect(prisma.insumo.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'ins-1' },
+        data: expect.objectContaining({ stockActual: 5, costoUnitario: 52.19 }),
+      }),
+    );
+    expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tipo: 'ENTRADA',
+          cantidad: 1,
+          costoUnitario: 52.19,
+          costoTotal: 52.19,
+        }),
+      }),
+    );
+    const asientoArg = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoArg.tipoAsiento).toBe('EGRESOS');
+    expect(asientoArg.totalDebe).toBe(60.02);
+    expect(asientoArg.totalHaber).toBe(60.02);
+    expect(asientoArg.lineas.create).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ cuentaCodigo: '121002', debe: 52.19, haber: 0 }),
+        expect.objectContaining({ cuentaCodigo: '110702', debe: 7.83, haber: 0 }),
+        expect.objectContaining({ cuentaCodigo: '110201', debe: 0, haber: 60.02 }),
+      ]),
+    );
+    expect(asientoArg.lineas.create).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ cuentaCodigo: '210101' })]),
+    );
   });
 
-  it('permite la compra a crédito aunque la caja y el banco estén en cero', async () => {
-    const { prisma, accounting, service } = setup();
-    accounting.getBalanzaComprobacion.mockResolvedValue(
-      balanzaConSaldos({ '110201': 0, '110101': 0, '110102': 0 }),
-    );
+  it('permite la compra a crédito aunque no se indique cuenta de pago', async () => {
+    const { prisma, service } = setup();
     prisma.proveedor.findFirst.mockResolvedValue({ id: 'prov-1', nombre: 'Ferretería' });
     prisma.insumo.findMany.mockResolvedValue([
       { id: 'ins-1', nombre: 'Aceite', stockActual: 1, costoUnitario: 200, proveedorId: null },
@@ -401,25 +424,28 @@ describe('PurchasesService', () => {
       usuarioId,
     );
 
-    expect(accounting.getBalanzaComprobacion).not.toHaveBeenCalled();
-    expect(prisma.compraInsumo.create).toHaveBeenCalled();
+    const createData = prisma.compraInsumo.create.mock.calls[0][0].data;
+    expect(createData.estadoPago).toBe(EstadoPagoCompra.PENDIENTE);
+    expect(createData.montoPagado).toBe(0);
+    expect(createData.cuentaPagoCodigo).toBe('110201');
     const asientoArg = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoArg.tipoAsiento).toBe('DIARIO');
     expect(asientoArg.lineas.create).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ cuentaCodigo: '210101', haber: 230 }),
+        expect.objectContaining({ cuentaCodigo: '210101', debe: 0, haber: 230 }),
       ]),
     );
   });
 
-  it('al recibir un borrador de contado exige saldo en la cuenta que se va a acreditar', async () => {
-    const { prisma, accounting, service } = setup();
-    accounting.getBalanzaComprobacion.mockResolvedValue(balanzaConSaldos({ '110102': 50 }));
-    prisma.compraInsumo.findFirst.mockResolvedValue({
+  it('al recibir un borrador de contado ingresa bodega y kardex sin consultar saldo', async () => {
+    const { prisma, service } = setup();
+    const borrador = {
       id: 'cmp-borrador',
       codigo: 'OC-2026-00008',
       empresaId,
       sucursalId: null,
       proveedorNombre: 'Ferretería',
+      proveedorId: null,
       condicionPago: 'CONTADO',
       metodoPago: 'EFECTIVO',
       cuentaPagoCodigo: '110102',
@@ -431,16 +457,36 @@ describe('PurchasesService', () => {
       fechaCompra: new Date('2026-12-18T12:00:00.000Z'),
       numeroFactura: null,
       items: [{ id: 'it-b', insumoId: 'ins-1', cantidad: 1, costoUnitario: 200, subtotal: 200 }],
-    });
+    };
+    prisma.compraInsumo.findFirst.mockResolvedValue(borrador);
+    prisma.compraInsumo.update.mockImplementation(async ({ data }: any) => ({
+      ...borrador,
+      ...data,
+      items: borrador.items,
+    }));
     prisma.insumo.findMany.mockResolvedValue([
-      { id: 'ins-1', nombre: 'Aceite', stockActual: 1 },
+      { id: 'ins-1', nombre: 'Aceite', stockActual: 1, proveedorId: null },
     ]);
 
-    await expect(
-      service.recibirCompraInsumo('cmp-borrador', empresaId, usuarioId),
-    ).rejects.toThrow(/No hay saldo suficiente en 110102/);
-    expect(prisma.compraInsumo.update).not.toHaveBeenCalled();
-    expect(prisma.asientoContable.create).not.toHaveBeenCalled();
+    await service.recibirCompraInsumo('cmp-borrador', empresaId, usuarioId);
+
+    expect(prisma.insumo.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'ins-1' },
+        data: expect.objectContaining({ stockActual: 2 }),
+      }),
+    );
+    expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ tipo: 'ENTRADA', cantidad: 1, costoTotal: 200 }),
+      }),
+    );
+    const asientoArg = prisma.asientoContable.create.mock.calls[0][0].data;
+    expect(asientoArg.lineas.create).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ cuentaCodigo: '110102', debe: 0, haber: 230 }),
+      ]),
+    );
   });
 
   it('registra abono a compra a crédito y actualiza estadoPago a PARCIAL y PAGADO', async () => {

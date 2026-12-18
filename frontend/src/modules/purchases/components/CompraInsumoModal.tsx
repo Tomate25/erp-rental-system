@@ -2,16 +2,19 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { X, Plus, Trash2, ShoppingBag, AlertTriangle, Package, FileText } from 'lucide-react';
 import type { Provider } from '../../providers/types/provider.types';
 import type { Insumo } from '../../insumos/types/insumo.types';
-import { createCompraInsumo, getSaldosCuentasPago } from '../services/purchases.api';
+import { createCompraInsumo } from '../services/purchases.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import {
   UNIT_COST_INPUT_STEP,
-  cashBalanceCovers,
   documentTotalGap,
   documentTotalsMatch,
   roundMoney2,
   unitCostExceedsPrecision,
 } from '../utils/compra-insumo-cost';
+
+/** Cuenta que el formulario ya proponía al abrir: LA FISE 750-100-489. */
+const CUENTA_PAGO_COMPRA_CONTADO = '110201';
+const METODO_PAGO_COMPRA_CONTADO = 'TRANSFERENCIA';
 
 interface CompraInsumoModalProps {
   isOpen: boolean;
@@ -42,6 +45,28 @@ function draftLine(insumo: Insumo | undefined): LineDraft[] {
       incluyeIva: insumo.costoIncluyeIva !== false,
     },
   ];
+}
+
+function computeLineTotals(lines: LineDraft[], aplicaIva: boolean) {
+  let subtotal = 0;
+  let iva = 0;
+  for (const l of lines) {
+    const sub = roundMoney2((Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0));
+    const lineIva = aplicaIva && l.incluyeIva ? roundMoney2(sub * 0.15) : 0;
+    subtotal = roundMoney2(subtotal + sub);
+    iva = roundMoney2(iva + lineIva);
+  }
+  return {
+    subtotal,
+    iva,
+    total: roundMoney2(subtotal + iva),
+  };
+}
+
+/** Vacío si todavía no hay importe. El 0.00 del placeholder no cuenta como total capturado. */
+function documentTotalInput(total: number): string {
+  if (!(total > 0)) return '';
+  return roundMoney2(total).toFixed(2);
 }
 
 function TotalDocumentoField({
@@ -106,19 +131,20 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
   const [fechaCompra, setFechaCompra] = useState(() => new Date().toISOString().slice(0, 10));
   const [condicionPago, setCondicionPago] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
   const [plazoCreditoDias, setPlazoCreditoDias] = useState('30');
-  const [metodoPago, setMetodoPago] = useState('TRANSFERENCIA');
-  const [cuentaPagoCodigo, setCuentaPagoCodigo] = useState('110201');
   const [aplicaIva, setAplicaIva] = useState(true);
   const [recibirInmediato, setRecibirInmediato] = useState(true);
   const [notas, setNotas] = useState('');
-  const [totalDocumento, setTotalDocumento] = useState('');
+  const [totalDocumentoEditado, setTotalDocumentoEditado] = useState(false);
   const [lines, setLines] = useState<LineDraft[]>(() =>
     isOpen ? draftLine(insumos[0]) : [],
   );
+  const [totalDocumento, setTotalDocumento] = useState(() =>
+    documentTotalInput(
+      computeLineTotals(isOpen ? draftLine(insumos[0]) : [], true).total,
+    ),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saldosPago, setSaldosPago] = useState<Record<string, number>>({});
-  const [saldosLoaded, setSaldosLoaded] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -129,37 +155,16 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       setFechaCompra(new Date().toISOString().slice(0, 10));
       setCondicionPago(firstProv?.condicionPago === 'CREDITO' ? 'CREDITO' : 'CONTADO');
       setPlazoCreditoDias(String(firstProv?.plazoCreditoDias || 30));
-      setMetodoPago('TRANSFERENCIA');
-      setCuentaPagoCodigo('110201');
       setAplicaIva(true);
       setRecibirInmediato(true);
       setNotas('');
-      setTotalDocumento('');
-      setLines(draftLine(insumos[0]));
+      setTotalDocumentoEditado(false);
+      const nextLines = draftLine(insumos[0]);
+      setLines(nextLines);
+      setTotalDocumento(documentTotalInput(computeLineTotals(nextLines, true).total));
       setError(null);
-      setSaldosPago({});
-      setSaldosLoaded(false);
     }
   }, [isOpen, providers, insumos]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    let cancelled = false;
-    getSaldosCuentasPago()
-      .then((rows) => {
-        if (cancelled) return;
-        const map: Record<string, number> = {};
-        for (const row of rows) map[row.codigo] = Number(row.saldoDisponible || 0);
-        setSaldosPago(map);
-        setSaldosLoaded(true);
-      })
-      .catch(() => {
-        if (!cancelled) setSaldosLoaded(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -172,21 +177,12 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, saving, onClose]);
 
-  const totals = useMemo(() => {
-    let subtotal = 0;
-    let iva = 0;
-    for (const l of lines) {
-      const sub = roundMoney2((Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0));
-      const lineIva = aplicaIva && l.incluyeIva ? roundMoney2(sub * 0.15) : 0;
-      subtotal = roundMoney2(subtotal + sub);
-      iva = roundMoney2(iva + lineIva);
-    }
-    return {
-      subtotal,
-      iva,
-      total: roundMoney2(subtotal + iva),
-    };
-  }, [lines, aplicaIva]);
+  const totals = useMemo(() => computeLineTotals(lines, aplicaIva), [lines, aplicaIva]);
+
+  useEffect(() => {
+    if (!isOpen || totalDocumentoEditado) return;
+    setTotalDocumento(documentTotalInput(totals.total));
+  }, [isOpen, totalDocumentoEditado, totals.total]);
 
   const totalDocumentoNumero = useMemo(() => {
     const raw = totalDocumento.trim().replace(',', '.');
@@ -199,13 +195,13 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
     totalDocumentoNumero === null ? null : roundMoney2(totalDocumentoNumero - totals.total);
   const documentoDescuadrado =
     totalDocumentoNumero !== null && !documentTotalsMatch(totalDocumentoNumero, totals.total);
-  const saldoCuenta = saldosPago[cuentaPagoCodigo];
-  const saldoConocido = condicionPago === 'CONTADO' && saldosLoaded;
-  const sinSaldo =
-    saldoConocido && !cashBalanceCovers(saldoCuenta ?? 0, totals.total);
-  const cuentaSeleccionada = CUENTAS_EGRESO.find((c) => c.codigo === cuentaPagoCodigo);
 
   if (!isOpen) return null;
+
+  const handleTotalDocumentoChange = (value: string) => {
+    setTotalDocumentoEditado(true);
+    setTotalDocumento(value);
+  };
 
   const handleProviderChange = (id: string) => {
     setProveedorId(id);
@@ -288,12 +284,6 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
       );
       return;
     }
-    if (condicionPago === 'CONTADO' && saldosLoaded && sinSaldo) {
-      setError(
-        `No hay saldo suficiente en ${cuentaSeleccionada?.label || cuentaPagoCodigo} para registrar esta compra de contado. Saldo disponible: ${formatCurrency(saldoCuenta ?? 0)}. Total de la compra: ${formatCurrency(totals.total)}.`,
-      );
-      return;
-    }
 
     setSaving(true);
     setError(null);
@@ -305,8 +295,8 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
         fechaCompra,
         condicionPago,
         plazoCreditoDias: condicionPago === 'CREDITO' ? Number(plazoCreditoDias) || 0 : 0,
-        metodoPago,
-        cuentaPagoCodigo,
+        metodoPago: METODO_PAGO_COMPRA_CONTADO,
+        cuentaPagoCodigo: CUENTA_PAGO_COMPRA_CONTADO,
         aplicaIva,
         recibirInmediato,
         notas: notas.trim() || undefined,
@@ -424,7 +414,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                       </div>
                       <TotalDocumentoField
                         value={totalDocumento}
-                        onChange={setTotalDocumento}
+                        onChange={handleTotalDocumentoChange}
                         invalid={documentoDescuadrado}
                       />
                     </div>
@@ -434,7 +424,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                 {proveedorId && (
                   <TotalDocumentoField
                     value={totalDocumento}
-                    onChange={setTotalDocumento}
+                    onChange={handleTotalDocumentoChange}
                     invalid={documentoDescuadrado}
                   />
                 )}
@@ -479,7 +469,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                   </select>
                 </div>
 
-                {condicionPago === 'CREDITO' ? (
+                {condicionPago === 'CREDITO' && (
                   <div>
                     <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
                       Plazo de Crédito (días)
@@ -491,39 +481,6 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                       onChange={(e) => setPlazoCreditoDias(e.target.value)}
                       className="precision-input tabular-nums"
                     />
-                  </div>
-                ) : (
-                  <div className="sm:col-span-2 lg:col-span-2">
-                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#686B76] mb-1.5">
-                      Forma y Cuenta de Pago
-                    </label>
-                    <select
-                      value={cuentaPagoCodigo}
-                      onChange={(e) => {
-                        const code = e.target.value;
-                        setCuentaPagoCodigo(code);
-                        setMetodoPago(code.startsWith('1101') ? 'EFECTIVO' : 'TRANSFERENCIA');
-                      }}
-                      className="precision-input"
-                    >
-                      {CUENTAS_EGRESO.map((c) => (
-                        <option key={c.codigo} value={c.codigo}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                    <p
-                      className={`mt-1 text-[10px] leading-snug ${
-                        sinSaldo ? 'text-red-700 font-semibold' : 'text-[#686B76]'
-                      }`}
-                    >
-                      {saldosLoaded
-                        ? `Saldo disponible en libros: ${formatCurrency(saldoCuenta ?? 0)}`
-                        : 'El saldo de esta cuenta se confirma al guardar.'}
-                      {sinSaldo
-                        ? ` No alcanza para el total de la compra (${formatCurrency(totals.total)}).`
-                        : ''}
-                    </p>
                   </div>
                 )}
               </div>
@@ -896,8 +853,7 @@ export const CompraInsumoModal: React.FC<CompraInsumoModalProps> = ({
                 insumos.length === 0 ||
                 totalDocumentoNumero === null ||
                 totalDocumentoNumero < 0 ||
-                documentoDescuadrado ||
-                sinSaldo
+                documentoDescuadrado
               }
               className="btn-precision-primary w-full sm:w-auto cursor-pointer disabled:opacity-50"
             >

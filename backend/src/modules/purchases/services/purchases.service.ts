@@ -13,7 +13,6 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
-import { AccountingService } from '../../accounting/services/accounting.service';
 import {
   BM_CUENTAS,
   registrarAsientoAutomaticoInTx,
@@ -42,10 +41,7 @@ const CUENTAS_PAGO_VALIDAS: Record<string, { codigo: string; nombre: string }> =
 
 @Injectable()
 export class PurchasesService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly accounting: AccountingService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   private parseDatePreservingCalendarDay(raw?: string): Date {
     if (!raw) return new Date();
@@ -73,66 +69,6 @@ export class PurchasesService {
     return EstadoPagoCompra.PENDIENTE;
   }
 
-  /**
-   * Saldo disponible de una cuenta de caja o banco, con la misma fórmula de la
-   * balanza de comprobación (y del centro de anulaciones):
-   * saldo inicial deudor + débitos − saldo inicial acreedor − créditos,
-   * que la balanza deja en saldoFinalDeudor − saldoFinalAcreedor para las
-   * cuentas deudoras (clase 1: caja y bancos).
-   * Incluye asientos PUBLICADO y los movimientos sintéticos que la balanza
-   * ya incorpora (ventas de contado, depósitos, etc.).
-   */
-  private saldoDesdeBalanza(
-    balanza: {
-      cuentas?: Array<{
-        codigo: string;
-        aceptaMovimiento?: boolean;
-        naturaleza?: string;
-        saldoFinalDeudor?: number;
-        saldoFinalAcreedor?: number;
-      }>;
-    },
-    codigo: string,
-  ): number {
-    const filas = (balanza?.cuentas || []).filter((c) => c.codigo === codigo);
-    const fila = filas.find((c) => c.aceptaMovimiento !== false) || filas[0];
-    if (!fila) return 0;
-    const deudora = fila.naturaleza
-      ? fila.naturaleza !== 'Acreedora'
-      : !['2', '3', '4'].includes(String(codigo).slice(0, 1));
-    const deudor = round2Accounting(Number(fila.saldoFinalDeudor || 0));
-    const acreedor = round2Accounting(Number(fila.saldoFinalAcreedor || 0));
-    return deudora
-      ? round2Accounting(deudor - acreedor)
-      : round2Accounting(acreedor - deudor);
-  }
-
-  private async saldoDisponibleCuenta(empresaId: string, codigo: string): Promise<number> {
-    let balanza: { cuentas?: Array<{ codigo: string }> };
-    try {
-      balanza = await this.accounting.getBalanzaComprobacion(empresaId);
-    } catch {
-      throw new BadRequestException(
-        'No se pudo verificar el saldo de la cuenta de caja o banco. Intenta de nuevo.',
-      );
-    }
-    return this.saldoDesdeBalanza(balanza, codigo);
-  }
-
-  private async assertSaldoParaContado(
-    empresaId: string,
-    cuenta: { codigo: string; nombre: string },
-    total: number,
-  ) {
-    const saldo = await this.saldoDisponibleCuenta(empresaId, cuenta.codigo);
-    const totalRedondeado = round2Accounting(total);
-    if (totalRedondeado > round2Accounting(saldo) + 0.001) {
-      throw new BadRequestException(
-        `No hay saldo suficiente en ${cuenta.codigo} - ${cuenta.nombre} para registrar esta compra de contado. Saldo disponible: C$ ${saldo.toFixed(2)}. Total de la compra: C$ ${totalRedondeado.toFixed(2)}.`,
-      );
-    }
-  }
-
   private assertTotalDocumento(totalDocumentoRaw: number, totalLineas: number): number {
     const totalDocumento = round2Accounting(Number(totalDocumentoRaw));
     if (!Number.isFinite(totalDocumento) || totalDocumento < 0) {
@@ -147,22 +83,6 @@ export class PurchasesService {
       );
     }
     return totalDocumento;
-  }
-
-  async getSaldosCuentasPago(empresaId: string) {
-    let balanza: { cuentas?: Array<{ codigo: string }> };
-    try {
-      balanza = await this.accounting.getBalanzaComprobacion(empresaId);
-    } catch {
-      throw new BadRequestException(
-        'No se pudo verificar el saldo de las cuentas de caja o banco. Intenta de nuevo.',
-      );
-    }
-    return Object.values(CUENTAS_PAGO_VALIDAS).map((cuenta) => ({
-      codigo: cuenta.codigo,
-      nombre: cuenta.nombre,
-      saldoDisponible: this.saldoDesdeBalanza(balanza, cuenta.codigo),
-    }));
   }
 
   async getResumen(empresaId: string) {
@@ -395,10 +315,6 @@ export class PurchasesService {
       recibirInmediato && condicionPago === 'CONTADO' ? total : 0;
     const estadoPago = this.resolverEstadoPago(montoPagado, total);
 
-    if (condicionPago === 'CONTADO') {
-      await this.assertSaldoParaContado(empresaId, cuentaPago, total);
-    }
-
     return this.prisma.$transaction(async (tx) => {
       const anio = fechaCompra.getFullYear();
       const seq = await nextSequenceValue(tx, empresaId, `COMPRA_INSUMO:${anio}`);
@@ -623,10 +539,6 @@ export class PurchasesService {
     const total = round2Accounting(Number(compra.total));
     const montoPagado = compra.condicionPago === 'CONTADO' ? total : Number(compra.montoPagado || 0);
     const estadoPago = this.resolverEstadoPago(montoPagado, total);
-
-    if (compra.condicionPago !== 'CREDITO') {
-      await this.assertSaldoParaContado(empresaId, cuentaPago, total);
-    }
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.compraInsumo.update({

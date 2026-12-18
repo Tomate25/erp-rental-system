@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cashBalanceCovers,
   documentTotalGap,
   documentTotalsMatch,
   roundMoney2,
@@ -33,9 +32,14 @@ describe('costo unitario de compra de insumos', () => {
     expect(documentTotalGap(42.62, 42.6)).toBe(0.02);
   });
 
-  it('el saldo de caja cubre el total solo si alcanza el centavo', () => {
-    expect(cashBalanceCovers(230, 230)).toBe(true);
-    expect(cashBalanceCovers(229.99, 230)).toBe(false);
-    expect(cashBalanceCovers(0, 230)).toBe(false);
+  it('la broca de la captura cuadra: 1 × 52.19 más IVA 15% es 60.02', () => {
+    const subtotal = roundMoney2(1 * 52.19);
+    const iva = roundMoney2(subtotal * 0.15);
+    const total = roundMoney2(subtotal + iva);
+    expect(subtotal).toBe(52.19);
+    expect(iva).toBe(7.83);
+    expect(total).toBe(60.02);
+    expect(documentTotalsMatch(60.02, total)).toBe(true);
+    expect(documentTotalsMatch(0, total)).toBe(false);
   });
 });

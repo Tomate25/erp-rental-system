@@ -35,12 +35,3 @@ export function documentTotalsMatch(
   if (!Number.isFinite(documentTotal) || !Number.isFinite(calculatedTotal)) return false;
   return documentTotalGap(documentTotal, calculatedTotal) <= DOCUMENT_TOTAL_TOLERANCE;
 }
-
-/**
- * La compra de contado cabe en el saldo si el total, ya redondeado a centavos,
- * no supera el saldo disponible de la balanza.
- */
-export function cashBalanceCovers(saldoDisponible: number, purchaseTotal: number): boolean {
-  if (!Number.isFinite(saldoDisponible) || !Number.isFinite(purchaseTotal)) return false;
-  return roundMoney2(purchaseTotal) <= roundMoney2(saldoDisponible) + 0.001;
-}

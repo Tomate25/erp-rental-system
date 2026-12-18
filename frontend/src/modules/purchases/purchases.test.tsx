@@ -82,11 +82,16 @@ describe('Módulo de Compras y Maquinaria Externa - Frontend Tests', () => {
     expect(html).toContain('IVA Acreditable (15%)');
     expect(html).toContain('TOTAL COMPRA:');
     expect(html).toContain('Total del documento');
+    expect(html).toContain('value="517.50"');
+    expect(html).toContain('Confirmar Compra e Ingresar a Bodega');
+    expect(html).not.toContain('Forma y Cuenta de Pago');
+    expect(html).not.toContain('Saldo disponible');
     expect(html).toContain('Nombre del proveedor');
     expect(html).toContain('Diferencia');
     expect(html).toContain('compra-total-documento');
     expect(html).toContain('step="0.00001"');
     expect(html).toContain('placeholder="0.00000"');
+    expect(html).not.toContain('disabled=""');
   });
 
   it('SubarriendoModal renderiza campos de período de maquinaria externa', () => {

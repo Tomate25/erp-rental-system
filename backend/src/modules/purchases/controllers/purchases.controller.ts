@@ -58,13 +58,6 @@ export class PurchasesController {
     return { success: true, data };
   }
 
-  @Get('saldos-pago')
-  @Roles(...ROLES_LECTURA)
-  async getSaldosCuentasPago(@GetUser('empresaId') empresaId: string) {
-    const data = await this.purchasesService.getSaldosCuentasPago(empresaId);
-    return { success: true, data };
-  }
-
   @Get('insumos')
   @Roles(...ROLES_LECTURA)
   async findAllComprasInsumos(

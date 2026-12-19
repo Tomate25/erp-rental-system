@@ -387,6 +387,43 @@ export function formatDateDisplay(dateStr: string): string {
   return `${d}/${m}/${y}`;
 }
 
+/** Solo el rol ADMIN puede desbloquear y modificar la tarifa de catálogo en una cotización. */
+export function userCanEditQuotationCatalogTariff(
+  roles: Array<string | { nombre?: string; rol?: { nombre?: string } }> | undefined | null,
+): boolean {
+  return (roles || []).some((role) => {
+    const nombre = typeof role === 'string' ? role : role?.nombre || role?.rol?.nombre || '';
+    return String(nombre).toUpperCase() === 'ADMIN';
+  });
+}
+
+export function quotationTariffsDiffer(a: unknown, b: unknown): boolean {
+  const left = Number(a);
+  const right = Number(b);
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return false;
+  return Math.abs(left - right) > 0.0001;
+}
+
+export function itemHasCatalogTariff(item: {
+  equipoId?: string | null;
+  equipo?: { precioRentaDia?: unknown; precioRentaHora?: unknown } | null;
+}): boolean {
+  return (
+    !item.equipoId ||
+    Number(item.equipo?.precioRentaDia || 0) > 0 ||
+    Number(item.equipo?.precioRentaHora || 0) > 0
+  );
+}
+
+/** El candado de tarifa de inventario se mantiene para cualquier rol distinto de ADMIN. */
+export function isQuotationCatalogTariffLocked(input: {
+  equipoId?: string | null;
+  hasCatalogTariff: boolean;
+  canEditCatalogTariff: boolean;
+}): boolean {
+  return Boolean(input.equipoId) && input.hasCatalogTariff && !input.canEditCatalogTariff;
+}
+
 export function formatDateLong(dateStr: string): string {
   if (!dateStr) return '';
   const [y, m, d] = dateStr.slice(0, 10).split('-').map(Number);

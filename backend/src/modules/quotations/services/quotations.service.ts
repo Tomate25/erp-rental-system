@@ -422,6 +422,109 @@ export class QuotationsService {
     return effectiveAsesorId;
   }
 
+  private quotationRatesDiffer(a: number, b: number): boolean {
+    return Math.abs(Number(a) - Number(b)) > 0.0001;
+  }
+
+  private requestedQuotationUnitRate(
+    item: QuotationItemDto | PublicQuotationItemDto,
+  ): number | null {
+    if (!('precioUnitario' in item) || item.precioUnitario === undefined || item.precioUnitario === null) {
+      return null;
+    }
+    const requested = Number(item.precioUnitario);
+    return Number.isFinite(requested) ? requested : null;
+  }
+
+  private previousSavedQuotationRate(
+    previousItems: Array<{
+      equipoId?: string | null;
+      productoId?: string | null;
+      precioUnitario?: number | Prisma.Decimal | null;
+    }> | undefined,
+    item: QuotationItemDto | PublicQuotationItemDto,
+    index: number,
+  ): number | null {
+    if (!previousItems || previousItems.length === 0) return null;
+
+    const sameCatalogRef = (
+      prev: { equipoId?: string | null; productoId?: string | null },
+    ) =>
+      (item.equipoId && prev.equipoId === item.equipoId) ||
+      (item.productoId && prev.productoId === item.productoId);
+
+    const byIndex = previousItems[index];
+    const matched =
+      byIndex && sameCatalogRef(byIndex)
+        ? byIndex
+        : previousItems.find((prev) => sameCatalogRef(prev));
+    if (!matched || matched.precioUnitario === undefined || matched.precioUnitario === null) {
+      return null;
+    }
+    const saved = Number(matched.precioUnitario);
+    return Number.isFinite(saved) ? saved : null;
+  }
+
+  private resolvePersistedCatalogRate(params: {
+    officialNum: number;
+    requested: number | null;
+    isPublic: boolean;
+    canOverrideCatalogTariff: boolean;
+    previousSavedRate?: number | null;
+    allowZeroCatalogManual?: boolean;
+  }): number {
+    const {
+      officialNum,
+      requested,
+      isPublic,
+      canOverrideCatalogTariff,
+      previousSavedRate,
+      allowZeroCatalogManual = false,
+    } = params;
+
+    if (
+      !isPublic &&
+      allowZeroCatalogManual &&
+      officialNum <= 0 &&
+      requested !== null &&
+      requested > 0
+    ) {
+      return requested;
+    }
+
+    if (
+      !isPublic &&
+      requested !== null &&
+      requested >= 0 &&
+      this.quotationRatesDiffer(requested, officialNum)
+    ) {
+      if (canOverrideCatalogTariff) {
+        return requested;
+      }
+      if (
+        previousSavedRate !== null &&
+        previousSavedRate !== undefined &&
+        !this.quotationRatesDiffer(requested, previousSavedRate)
+      ) {
+        return previousSavedRate;
+      }
+    }
+
+    return officialNum;
+  }
+
+  private async usuarioPuedeModificarTarifaCatalogo(
+    db: PrismaDbClient,
+    usuarioId?: string,
+  ): Promise<boolean> {
+    if (!usuarioId || !db.usuario?.findUnique) return false;
+    const usuario = await db.usuario.findUnique({
+      where: { id: usuarioId },
+      include: { roles: { include: { rol: true } } },
+    });
+    const rolNombres = usuario?.roles?.map((r: { rol: { nombre: string } }) => r.rol.nombre) || [];
+    return rolNombres.includes('ADMIN');
+  }
 
   private async processAndValidateQuotationItems(
     db: PrismaDbClient,
@@ -430,6 +533,11 @@ export class QuotationsService {
     globalDiscount: number = 0,
     isPublic: boolean = false,
     usuarioId?: string,
+    previousItems?: Array<{
+      equipoId?: string | null;
+      productoId?: string | null;
+      precioUnitario?: number | Prisma.Decimal | null;
+    }>,
   ): Promise<{
     processedItems: Array<{
       productoId?: string;
@@ -470,7 +578,11 @@ export class QuotationsService {
       notasRentaExterna?: string | null;
     }> = [];
 
-    for (const item of rawItems || []) {
+    const canOverrideCatalogTariff = isPublic
+      ? false
+      : await this.usuarioPuedeModificarTarifaCatalogo(db, usuarioId);
+
+    for (const [itemIndex, item] of (rawItems || []).entries()) {
       if (item.equipoId && item.productoId) {
         throw new BadRequestException(
           'Cada ítem debe referenciar un equipo o un producto, no ambos.',
@@ -620,16 +732,21 @@ export class QuotationsService {
           );
         }
         const officialNum = Number(officialRate);
-        const resolvedUnitRate =
-          !isPublic &&
-          officialNum <= 0 &&
-          'precioUnitario' in item &&
-          Number(item.precioUnitario) > 0
-            ? Number(item.precioUnitario)
-            : officialNum;
+        const resolvedUnitRate = this.resolvePersistedCatalogRate({
+          officialNum,
+          requested: this.requestedQuotationUnitRate(item),
+          isPublic,
+          canOverrideCatalogTariff,
+          previousSavedRate: this.previousSavedQuotationRate(
+            previousItems,
+            item,
+            itemIndex,
+          ),
+          allowZeroCatalogManual: true,
+        });
         precioUnitario = assertNonNegative(
           resolvedUnitRate,
-          'tarifa oficial del equipo',
+          canOverrideCatalogTariff ? 'tarifa del equipo' : 'tarifa oficial del equipo',
         );
       } else if (item.productoId) {
         const producto = await db.producto.findFirst({
@@ -691,8 +808,18 @@ export class QuotationsService {
           );
         }
         precioUnitario = assertNonNegative(
-          Number(officialRate),
-          'tarifa oficial del producto',
+          this.resolvePersistedCatalogRate({
+            officialNum: Number(officialRate),
+            requested: this.requestedQuotationUnitRate(item),
+            isPublic,
+            canOverrideCatalogTariff,
+            previousSavedRate: this.previousSavedQuotationRate(
+              previousItems,
+              item,
+              itemIndex,
+            ),
+          }),
+          canOverrideCatalogTariff ? 'tarifa del producto' : 'tarifa oficial del producto',
         );
       }
 
@@ -3097,6 +3224,7 @@ export class QuotationsService {
           descuento,
           false,
           usuarioId,
+          current.items,
         );
         subtotal = calculation.totals.subtotal;
         descuento = calculation.totals.descuento;

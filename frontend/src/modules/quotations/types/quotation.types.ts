@@ -43,6 +43,8 @@ export interface DetalleCotizacion {
   horasEditadas?: boolean;
   precioUnitario: number;
   nivelPrecio?: 'PRECIO_A' | 'PRECIO_B' | 'PRECIO_C';
+  /** Tarifa editada por un Administrador solo para esta cotización. No se envía al backend. */
+  tarifaPersonalizada?: boolean;
   descuento: number;
   tipoDescuento?: 'MONTO' | 'PORCENTAJE';
   descuentoInput?: string | number;

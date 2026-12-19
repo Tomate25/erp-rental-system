@@ -17,6 +17,10 @@ import {
   addDaysToDateStr,
   formatDateDisplay,
   formatDateLong,
+  userCanEditQuotationCatalogTariff,
+  isQuotationCatalogTariffLocked,
+  itemHasCatalogTariff,
+  quotationTariffsDiffer,
   type QuotationFormState,
 } from './quotation-form';
 
@@ -518,5 +522,51 @@ describe('prepareQuotationSubmit (lo que hace handleSubmit antes de llamar a la 
         expect(long).toContain('2026');
       });
     });
+  });
+});
+
+describe('tarifa de catálogo en cotizaciones', () => {
+  it('solo ADMIN puede editar la tarifa de inventario', () => {
+    expect(userCanEditQuotationCatalogTariff(['ADMIN'])).toBe(true);
+    expect(userCanEditQuotationCatalogTariff([{ nombre: 'ADMIN' }])).toBe(true);
+    expect(userCanEditQuotationCatalogTariff(['GERENTE'])).toBe(false);
+    expect(userCanEditQuotationCatalogTariff(['COMERCIAL'])).toBe(false);
+    expect(userCanEditQuotationCatalogTariff(['SUPERADMIN'])).toBe(false);
+  });
+
+  it('mantiene bloqueada la tarifa de inventario para roles no administradores', () => {
+    expect(
+      isQuotationCatalogTariffLocked({
+        equipoId: 'eq-1',
+        hasCatalogTariff: true,
+        canEditCatalogTariff: false,
+      }),
+    ).toBe(true);
+    expect(
+      isQuotationCatalogTariffLocked({
+        equipoId: 'eq-1',
+        hasCatalogTariff: true,
+        canEditCatalogTariff: true,
+      }),
+    ).toBe(false);
+    expect(
+      isQuotationCatalogTariffLocked({
+        equipoId: undefined,
+        hasCatalogTariff: true,
+        canEditCatalogTariff: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('detecta tarifa de catálogo y diferencias de tarifa personalizada', () => {
+    expect(itemHasCatalogTariff({ equipoId: 'eq-1', equipo: { precioRentaDia: 11.05 } })).toBe(true);
+    expect(itemHasCatalogTariff({ equipoId: 'eq-1', equipo: { precioRentaDia: 0, precioRentaHora: 0 } })).toBe(false);
+    expect(quotationTariffsDiffer(9.5, 11.05)).toBe(true);
+    expect(quotationTariffsDiffer(11.05, 11.05)).toBe(false);
+  });
+
+  it('recalcula el subtotal cuando cambia la tarifa de la línea', () => {
+    const linea = { cantidad: 1, dias: 30, precioUnitario: 9.5, descuento: 0 } as DetalleCotizacion;
+    expect(calcularImporteLinea(linea).subtotal).toBe(285);
   });
 });

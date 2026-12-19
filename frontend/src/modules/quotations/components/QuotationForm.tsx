@@ -38,6 +38,10 @@ import {
   addDaysToDateStr,
   formatDateDisplay,
   formatDateLong,
+  userCanEditQuotationCatalogTariff,
+  itemHasCatalogTariff,
+  isQuotationCatalogTariffLocked,
+  quotationTariffsDiffer,
   type NivelPrecio,
 } from '../utils/quotation-form';
 import { serverErrorMessage } from '../../../shared/utils/errors';
@@ -84,6 +88,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || ''
   );
   const canAuthorizeSpecialPrice = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
+  const canEditCatalogTariff = userCanEditQuotationCatalogTariff(userRoles);
   const canApproveInternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
   const isAdvisorOnly = userRoles.includes('COMERCIAL') && !canApproveInternal;
   const canConfirmAnyExternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN', 'OPERACIONES', 'INVENTARIO'].includes(r));
@@ -199,6 +204,23 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   const normalizeItem = (it: DetalleCotizacion): DetalleCotizacion => {
     const isHourly = it.tipoCobro === 'POR_HORA' || it.tipoTarifa === 'HORA' || it.descripcion?.toUpperCase().includes('[POR HORA]') || isYellowLineEquipment(it);
     const desc = it.descuento ? Number(it.descuento) : 0;
+    const catalogRate = it.equipo
+      ? resolveTierPrice({
+          precioDia: it.equipo.precioRentaDia,
+          precioDiaB: it.equipo.precioDiaB,
+          precioDiaC: it.equipo.precioDiaC,
+          precioHora: it.equipo.precioRentaHora,
+          precioHoraB: it.equipo.precioHoraB,
+          precioHoraC: it.equipo.precioHoraC,
+          tipoTarifa: isHourly ? 'HORA' : 'DIA',
+          nivelPrecio: it.nivelPrecio || 'PRECIO_A',
+          precioUnitarioActual: it.precioUnitario,
+        })
+      : null;
+    const tarifaPersonalizada = Boolean(
+      it.tarifaPersonalizada ||
+        (it.equipoId && catalogRate !== null && quotationTariffsDiffer(it.precioUnitario, catalogRate)),
+    );
     return {
       ...it,
       nivelPrecio: it.nivelPrecio || 'PRECIO_A',
@@ -208,6 +230,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       tipoDescuento: it.tipoDescuento || 'MONTO',
       descuentoInput: it.descuentoInput !== undefined ? it.descuentoInput : (desc > 0 ? desc : ''),
       descuento: desc,
+      tarifaPersonalizada,
     };
   };
 
@@ -755,7 +778,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       }
 
       let newPrecio = item.precioUnitario;
-      if (item.equipo) {
+      if (item.equipo && !item.tarifaPersonalizada) {
         newPrecio = resolveTierPrice({
           precioDia: item.equipo.precioRentaDia,
           precioDiaB: item.equipo.precioDiaB,
@@ -819,6 +842,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       tipoCobro: newTipoCobro,
       tipoTarifa: newTarifa,
       precioUnitario: newPrecio,
+      tarifaPersonalizada: false,
       descuento,
       subtotal
     };
@@ -850,19 +874,25 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         const nuevoTier = resolveAutoTier(diasEquiv, item.nivelPrecio);
         if (nuevoTier !== item.nivelPrecio) {
           item.nivelPrecio = nuevoTier;
-          item.precioUnitario = resolveTierPrice({
-            precioDia: item.equipo.precioRentaDia,
-            precioDiaB: item.equipo.precioDiaB,
-            precioDiaC: item.equipo.precioDiaC,
-            precioHora: item.equipo.precioRentaHora,
-            precioHoraB: item.equipo.precioHoraB,
-            precioHoraC: item.equipo.precioHoraC,
-            tipoTarifa: esHoraria ? 'HORA' : 'DIA',
-            nivelPrecio: nuevoTier,
-            precioUnitarioActual: item.precioUnitario,
-          });
+          if (!item.tarifaPersonalizada) {
+            item.precioUnitario = resolveTierPrice({
+              precioDia: item.equipo.precioRentaDia,
+              precioDiaB: item.equipo.precioDiaB,
+              precioDiaC: item.equipo.precioDiaC,
+              precioHora: item.equipo.precioRentaHora,
+              precioHoraB: item.equipo.precioHoraB,
+              precioHoraC: item.equipo.precioHoraC,
+              tipoTarifa: esHoraria ? 'HORA' : 'DIA',
+              nivelPrecio: nuevoTier,
+              precioUnitarioActual: item.precioUnitario,
+            });
+          }
         }
       }
+    }
+
+    if (field === 'precioUnitario' && canEditCatalogTariff && item.equipoId) {
+      item.tarifaPersonalizada = true;
     }
     
     // Recalcula el subtotal solo para mostrarlo (un valor vacío cuenta 0 aquí). Lo que se envía no usa estos
@@ -898,6 +928,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     }
 
     item.nivelPrecio = tier;
+    item.tarifaPersonalizada = false;
     if (item.equipo) {
       const esHoraria = item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA';
       item.precioUnitario = resolveTierPrice({
@@ -929,6 +960,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     const diasEquiv = esHoraria ? Math.ceil(diasVal / 8) : diasVal;
     const autoTier = resolveAutoTier(diasEquiv, 'PRECIO_A');
     item.nivelPrecio = autoTier;
+    item.tarifaPersonalizada = false;
 
     if (item.equipo) {
       item.precioUnitario = resolveTierPrice({
@@ -1338,11 +1370,13 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     }
 
     const isHourly = item.tipoCobro === 'POR_HORA' || item.tipoTarifa === 'HORA';
-    const hasCatalogTariff =
-      !item.equipoId ||
-      Number(item.equipo?.precioRentaDia || 0) > 0 ||
-      Number(item.equipo?.precioRentaHora || 0) > 0;
-    const isTariffLocked = Boolean(item.equipoId) && hasCatalogTariff;
+    const hasCatalogTariff = itemHasCatalogTariff(item);
+    const hasCatalogInventoryTariff = Boolean(item.equipoId) && hasCatalogTariff;
+    const isTariffLocked = isQuotationCatalogTariffLocked({
+      equipoId: item.equipoId,
+      hasCatalogTariff,
+      canEditCatalogTariff,
+    });
 
     const grupo =
       item.equipo?.categoria?.nombre ||
@@ -1369,6 +1403,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       rowError,
       isHourly,
       hasCatalogTariff,
+      hasCatalogInventoryTariff,
       isTariffLocked,
       grupo,
       baseLineAmount,
@@ -2440,6 +2475,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                     rowError,
                     isHourly,
                     hasCatalogTariff,
+                    hasCatalogInventoryTariff,
                     isTariffLocked,
                     grupo,
                     baseLineAmount,
@@ -2630,6 +2666,12 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                             value={item.precioUnitario === 0 || (item.precioUnitario as any) === '0' ? '' : item.precioUnitario ?? ''}
                             onChange={(e) => updateItem(index, 'precioUnitario', e.target.value)}
                             placeholder="0.00"
+                            aria-label="Tarifa"
+                            title={
+                              canEditCatalogTariff && hasCatalogInventoryTariff
+                                ? 'Tarifa de esta cotización. No modifica el precio del inventario.'
+                                : undefined
+                            }
                             className={`w-full h-full px-2.5 py-1.5 border rounded-xl text-xs text-right font-mono font-semibold tabular-nums outline-none transition-colors ${
                               isTariffLocked
                                 ? 'bg-[#F4F6F9] border-[#E5E8EE] text-[#1D2B4E] cursor-not-allowed pr-6'
@@ -2672,7 +2714,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                               </span>
                             )}
 
-                            {isTariffLocked &&
+                            {hasCatalogInventoryTariff &&
                               (item.nivelPrecio === 'PRECIO_C' ? (
                                 <button
                                   type="button"
@@ -2806,6 +2848,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                   rowError,
                   isHourly,
                   hasCatalogTariff,
+                  hasCatalogInventoryTariff,
                   isTariffLocked,
                   grupo,
                   baseLineAmount,
@@ -3003,6 +3046,12 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                             value={item.precioUnitario === 0 || (item.precioUnitario as any) === '0' ? '' : item.precioUnitario ?? ''}
                             onChange={(e) => updateItem(index, 'precioUnitario', e.target.value)}
                             placeholder="0.00"
+                            aria-label="Tarifa"
+                            title={
+                              canEditCatalogTariff && hasCatalogInventoryTariff
+                                ? 'Tarifa de esta cotización. No modifica el precio del inventario.'
+                                : undefined
+                            }
                             className={`w-full h-full px-2.5 py-1.5 border rounded-xl text-xs text-right font-mono font-semibold tabular-nums outline-none ${
                               isTariffLocked
                                 ? 'bg-[#F4F6F9] border-[#E5E8EE] text-[#1D2B4E] cursor-not-allowed pr-6'
@@ -3028,7 +3077,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                           ) : (
                             <span className="px-1.5 py-0.5 rounded font-bold bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC]">A</span>
                           )}
-                          {isTariffLocked &&
+                          {hasCatalogInventoryTariff &&
                             (item.nivelPrecio === 'PRECIO_C' ? (
                               <button
                                 type="button"

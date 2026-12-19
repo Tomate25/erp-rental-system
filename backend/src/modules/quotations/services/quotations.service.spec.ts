@@ -913,6 +913,430 @@ describe('QuotationsService', () => {
       );
     });
 
+    it('permite al ADMIN guardar una tarifa distinta al catálogo solo en esa cotización', async () => {
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.usuario.findUnique.mockResolvedValue({
+        id: 'user-admin',
+        roles: [{ rol: { nombre: 'ADMIN' } }],
+      });
+      const equipoCatalogo = {
+        id: 'eq-cat',
+        descripcion: 'Andamio industrial',
+        precioRentaDia: 11.05,
+      };
+      prisma.equipo.findFirst.mockResolvedValue(equipoCatalogo);
+      prisma.equipo.update = jest.fn();
+
+      await service.create(
+        {
+          clienteId: 'cliente-1',
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 9.5,
+              subtotal: 47.5,
+            },
+          ],
+        },
+        'empresa-1',
+        undefined,
+        'user-admin',
+      );
+
+      expect(prisma.cotizacion.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 47.5,
+            iva: 7.13,
+            total: 54.63,
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 9.5,
+                  subtotal: 47.5,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+      expect(prisma.equipo.update).not.toHaveBeenCalled();
+      expect(equipoCatalogo.precioRentaDia).toBe(11.05);
+
+      prisma.cotizacion.create.mockClear();
+      await service.create(
+        {
+          clienteId: 'cliente-1',
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 11.05,
+            },
+          ],
+        },
+        'empresa-1',
+        undefined,
+        'user-admin',
+      );
+
+      expect(prisma.cotizacion.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 11.05,
+                  subtotal: 55.25,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+      expect(equipoCatalogo.precioRentaDia).toBe(11.05);
+    });
+
+    it('impide a un usuario COMERCIAL alterar la tarifa de catálogo aunque la envíe modificada', async () => {
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.usuario.findUnique.mockResolvedValue({
+        id: 'user-comercial',
+        roles: [{ rol: { nombre: 'COMERCIAL' } }],
+      });
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-cat',
+        descripcion: 'Andamio industrial',
+        precioRentaDia: 11.05,
+      });
+
+      await service.create(
+        {
+          clienteId: 'cliente-1',
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 1,
+              subtotal: 5,
+            },
+          ],
+        },
+        'empresa-1',
+        undefined,
+        'user-comercial',
+      );
+
+      expect(prisma.cotizacion.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 55.25,
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 11.05,
+                  subtotal: 55.25,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
+    it('impide a GERENTE guardar una tarifa distinta al catálogo', async () => {
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.usuario.findUnique.mockResolvedValue({
+        id: 'user-gerente',
+        roles: [{ rol: { nombre: 'GERENTE' } }],
+      });
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-cat',
+        descripcion: 'Andamio industrial',
+        precioRentaDia: 11.05,
+      });
+
+      await service.create(
+        {
+          clienteId: 'cliente-1',
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 9.5,
+            },
+          ],
+        },
+        'empresa-1',
+        undefined,
+        'user-gerente',
+      );
+
+      expect(prisma.cotizacion.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 11.05,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
+    it('permite al ADMIN actualizar la tarifa de una cotización existente sin tocar inventario', async () => {
+      const existing = {
+        id: 'cot-tarifa-1',
+        clienteId: 'cliente-1',
+        empresaId: 'empresa-1',
+        estado: EstadoCotizacion.BORRADOR,
+        asesorId: null,
+      };
+      prisma.cotizacion.findFirst.mockResolvedValue(existing);
+      prisma.cotizacion.findUnique.mockResolvedValue({
+        ...existing,
+        contratos: [],
+        items: [
+          {
+            equipoId: 'eq-cat',
+            precioUnitario: 11.05,
+            cantidad: 1,
+            dias: 5,
+            subtotal: 55.25,
+          },
+        ],
+        subtotal: 55.25,
+        descuento: 0,
+        iva: 8.29,
+        total: 63.54,
+        depositoGarantia: 0,
+      });
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.usuario.findUnique.mockResolvedValue({
+        id: 'user-admin',
+        roles: [{ rol: { nombre: 'ADMIN' } }],
+      });
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-cat',
+        descripcion: 'Andamio industrial',
+        tipoControl: 'POR_CANTIDAD',
+        cantidadDisponible: 20,
+        precioRentaDia: 11.05,
+      });
+      prisma.equipo.update = jest.fn();
+      prisma.detalleCotizacion = { deleteMany: jest.fn().mockResolvedValue({}) };
+      prisma.cotizacion.update.mockImplementation(({ data }: any) => ({
+        ...existing,
+        ...data,
+      }));
+
+      await service.update(
+        'cot-tarifa-1',
+        {
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 9.5,
+            },
+          ],
+        },
+        'empresa-1',
+        'user-admin',
+        { id: 'user-admin', roles: ['ADMIN'] },
+      );
+
+      expect(prisma.cotizacion.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 47.5,
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 9.5,
+                  subtotal: 47.5,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+      expect(prisma.equipo.update).not.toHaveBeenCalled();
+    });
+
+    it('conserva la tarifa especial ya guardada si un COMERCIAL reenvía el mismo valor al editar', async () => {
+      const existing = {
+        id: 'cot-tarifa-2',
+        clienteId: 'cliente-1',
+        empresaId: 'empresa-1',
+        estado: EstadoCotizacion.BORRADOR,
+        asesorId: 'user-comercial',
+      };
+      prisma.cotizacion.findFirst.mockResolvedValue(existing);
+      prisma.cotizacion.findUnique.mockResolvedValue({
+        ...existing,
+        contratos: [],
+        items: [
+          {
+            equipoId: 'eq-cat',
+            precioUnitario: 9.5,
+            cantidad: 1,
+            dias: 5,
+            subtotal: 47.5,
+          },
+        ],
+        subtotal: 47.5,
+        descuento: 0,
+        iva: 7.13,
+        total: 54.63,
+        depositoGarantia: 0,
+      });
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.usuario.findUnique.mockResolvedValue({
+        id: 'user-comercial',
+        roles: [{ rol: { nombre: 'COMERCIAL' } }],
+      });
+      prisma.usuario.findFirst.mockResolvedValue({ id: 'user-comercial' });
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-cat',
+        descripcion: 'Andamio industrial',
+        tipoControl: 'POR_CANTIDAD',
+        cantidadDisponible: 20,
+        precioRentaDia: 11.05,
+      });
+      prisma.detalleCotizacion = { deleteMany: jest.fn().mockResolvedValue({}) };
+      prisma.cotizacion.update.mockImplementation(({ data }: any) => ({
+        ...existing,
+        ...data,
+      }));
+
+      await service.update(
+        'cot-tarifa-2',
+        {
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 9.5,
+            },
+          ],
+        },
+        'empresa-1',
+        'user-comercial',
+        { id: 'user-comercial', roles: ['COMERCIAL'] },
+      );
+
+      expect(prisma.cotizacion.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 9.5,
+                  subtotal: 47.5,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
+    it('si un COMERCIAL intenta cambiar la tarifa especial guardada, el backend restaura el catálogo', async () => {
+      const existing = {
+        id: 'cot-tarifa-3',
+        clienteId: 'cliente-1',
+        empresaId: 'empresa-1',
+        estado: EstadoCotizacion.BORRADOR,
+        asesorId: 'user-comercial',
+      };
+      prisma.cotizacion.findFirst.mockResolvedValue(existing);
+      prisma.cotizacion.findUnique.mockResolvedValue({
+        ...existing,
+        contratos: [],
+        items: [
+          {
+            equipoId: 'eq-cat',
+            precioUnitario: 9.5,
+            cantidad: 1,
+            dias: 5,
+            subtotal: 47.5,
+          },
+        ],
+        subtotal: 47.5,
+        descuento: 0,
+        iva: 7.13,
+        total: 54.63,
+        depositoGarantia: 0,
+      });
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+      prisma.usuario.findUnique.mockResolvedValue({
+        id: 'user-comercial',
+        roles: [{ rol: { nombre: 'COMERCIAL' } }],
+      });
+      prisma.usuario.findFirst.mockResolvedValue({ id: 'user-comercial' });
+      prisma.equipo.findFirst.mockResolvedValue({
+        id: 'eq-cat',
+        descripcion: 'Andamio industrial',
+        tipoControl: 'POR_CANTIDAD',
+        cantidadDisponible: 20,
+        precioRentaDia: 11.05,
+      });
+      prisma.detalleCotizacion = { deleteMany: jest.fn().mockResolvedValue({}) };
+      prisma.cotizacion.update.mockImplementation(({ data }: any) => ({
+        ...existing,
+        ...data,
+      }));
+
+      await service.update(
+        'cot-tarifa-3',
+        {
+          items: [
+            {
+              equipoId: 'eq-cat',
+              descripcion: 'Andamio industrial',
+              cantidad: 1,
+              dias: 5,
+              precioUnitario: 1,
+            },
+          ],
+        },
+        'empresa-1',
+        'user-comercial',
+        { id: 'user-comercial', roles: ['COMERCIAL'] },
+      );
+
+      expect(prisma.cotizacion.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            items: {
+              create: [
+                expect.objectContaining({
+                  precioUnitario: 11.05,
+                  subtotal: 55.25,
+                }),
+              ],
+            },
+          }),
+        }),
+      );
+    });
+
     it('permite tarifa manual en cotizaciones internas solo cuando el equipo de catálogo tiene tarifa 0', async () => {
       prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
       prisma.equipo.findFirst.mockResolvedValue({

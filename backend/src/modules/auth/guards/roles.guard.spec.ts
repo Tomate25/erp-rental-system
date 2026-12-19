@@ -360,6 +360,47 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
     ).toThrow(ForbiddenException);
   });
 
+  it('impide que un no-ADMIN cambie la contraseña de otro usuario aunque tenga security: ESCRITURA personalizado', () => {
+    const user = {
+      roles: ['GERENTE'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: {
+        security: 'ESCRITURA',
+      },
+    };
+
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user,
+          method: 'PATCH',
+          originalUrl:
+            '/api/v1/users/11111111-1111-1111-1111-111111111111/password',
+        }),
+      ),
+    ).toThrow(
+      new ForbiddenException(
+        'Solo un administrador puede cambiar la contraseña de otro usuario',
+      ),
+    );
+  });
+
+  it('permite a ADMIN cambiar la contraseña de otro usuario por ID', () => {
+    const ctx = buildContext({
+      requiredRoles: ['ADMIN'],
+      user: {
+        roles: ['ADMIN'],
+        permisosModulosPersonalizados: false,
+      },
+      method: 'PATCH',
+      originalUrl:
+        '/api/v1/users/11111111-1111-1111-1111-111111111111/password',
+    });
+
+    expect(guard.canActivate(ctx)).toBe(true);
+  });
+
   it('mantiene el rechazo heredado de escritura de inventario para no-ADMIN sin permiso personalizado', () => {
     const ctxDenied = buildContext({
       requiredRoles: ['ADMIN'],

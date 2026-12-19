@@ -6,6 +6,7 @@ import {
 import * as argon2 from 'argon2';
 import { validate } from 'class-validator';
 import { ChangePasswordDto } from '../dto/change-password.dto';
+import { AdminChangePasswordDto } from '../dto/admin-change-password.dto';
 import { UsersService } from './users.service';
 
 describe('UsersService security & multi-tenant isolation', () => {
@@ -140,6 +141,125 @@ describe('UsersService security & multi-tenant isolation', () => {
     const errors = await validate(dto);
 
     expect(errors.some((error) => error.property === 'newPassword')).toBe(true);
+  });
+
+  describe('ADMIN cambia la contraseña de otro usuario', () => {
+    const targetId = '11111111-1111-1111-1111-111111111111';
+
+    it('actualiza el hash Argon2, revoca la sesión y registra auditoría sin secretos', async () => {
+      prisma.usuario.findFirst.mockResolvedValue({
+        id: targetId,
+        email: 'operador@empresa-a.com',
+        empresaId: 'empresa-a',
+        bloqueado: false,
+        bloqueadoHasta: null,
+      });
+      prisma.usuario.update.mockResolvedValue({});
+
+      const result = await service.adminChangePassword(
+        targetId,
+        'NuevaClave2@',
+        'empresa-a',
+        'admin-1',
+        ['ADMIN'],
+      );
+
+      expect(result.success).toBe(true);
+      const updateData = prisma.usuario.update.mock.calls[0][0].data;
+      await expect(
+        argon2.verify(updateData.password, 'NuevaClave2@'),
+      ).resolves.toBe(true);
+      expect(updateData.sessionToken).toBeNull();
+      expect(updateData.password).not.toBe('NuevaClave2@');
+
+      expect(prisma.auditoria.create).toHaveBeenCalled();
+      const auditPayload = prisma.auditoria.create.mock.calls[0][0].data;
+      expect(auditPayload.accion).toBe('USUARIO_PASSWORD_CAMBIADO_POR_ADMIN');
+      expect(auditPayload.entidadId).toBe(targetId);
+      const detalles = String(auditPayload.detalles);
+      expect(detalles).not.toContain('NuevaClave2@');
+      expect(detalles.toLowerCase()).not.toContain('argon2');
+      expect(detalles).not.toContain(updateData.password);
+    });
+
+    it('rechaza a un no-ADMIN aunque intente cambiar la contraseña de otro usuario', async () => {
+      await expect(
+        service.adminChangePassword(
+          targetId,
+          'NuevaClave2@',
+          'empresa-a',
+          'gerente-1',
+          ['GERENTE'],
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.usuario.findFirst).not.toHaveBeenCalled();
+      expect(prisma.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza cambiar la contraseña de un usuario de otra empresa', async () => {
+      prisma.usuario.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.adminChangePassword(
+          targetId,
+          'NuevaClave2@',
+          'empresa-a',
+          'admin-1',
+          ['ADMIN'],
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza contraseña vacía, corta o sin coincidir en el DTO de ADMIN', async () => {
+      const emptyDto = Object.assign(new AdminChangePasswordDto(), {
+        newPassword: '',
+        confirmPassword: '',
+      });
+      const emptyErrors = await validate(emptyDto);
+      expect(
+        emptyErrors.some((error) => error.property === 'newPassword'),
+      ).toBe(true);
+
+      const blankDto = Object.assign(new AdminChangePasswordDto(), {
+        newPassword: '        ',
+        confirmPassword: '        ',
+      });
+      const blankErrors = await validate(blankDto);
+      expect(
+        blankErrors.some((error) =>
+          Object.values(error.constraints || {}).some((msg) =>
+            msg.includes('vacía'),
+          ),
+        ),
+      ).toBe(true);
+
+      const shortDto = Object.assign(new AdminChangePasswordDto(), {
+        newPassword: 'Ab1!',
+        confirmPassword: 'Ab1!',
+      });
+      const shortErrors = await validate(shortDto);
+      expect(
+        shortErrors.some((error) =>
+          Object.values(error.constraints || {}).some((msg) =>
+            msg.includes('al menos 8 caracteres'),
+          ),
+        ),
+      ).toBe(true);
+
+      const mismatchDto = Object.assign(new AdminChangePasswordDto(), {
+        newPassword: 'NuevaClave2@',
+        confirmPassword: 'OtraClave2@',
+      });
+      const mismatchErrors = await validate(mismatchDto);
+      expect(
+        mismatchErrors.some((error) =>
+          Object.values(error.constraints || {}).some((msg) =>
+            msg.includes('no coinciden'),
+          ),
+        ),
+      ).toBe(true);
+    });
   });
 
   describe('Multi-tenant isolation & IDOR prevention', () => {

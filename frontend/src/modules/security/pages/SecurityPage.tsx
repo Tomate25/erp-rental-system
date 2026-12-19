@@ -20,11 +20,15 @@ import {
   syncVendedores,
 } from '../services/security.api';
 import { ModulePermissionsMatrix } from '../components/ModulePermissionsMatrix';
+import { AdminChangePasswordsPanel } from '../components/AdminChangePasswordsPanel';
+import { AdminChangePasswordModal } from '../components/AdminChangePasswordModal';
 import { CompanyDocumentProfilePanel } from '../../../shared/components/CompanyDocumentProfilePanel';
+import { getStoredUser } from '../../../shared/utils/auth-storage';
 import {
   ERP_MODULES_CATALOG,
   getDefaultModulePermissionsForRoles,
   mapToModulePermissionItems,
+  normalizeUserRoles,
   summarizeModulePermissions,
   type UserModulePermissionsMap,
 } from '../../../shared/constants/modules';
@@ -45,6 +49,7 @@ import {
   UserMinus,
   ShieldCheck,
   Lock,
+  KeyRound,
 } from 'lucide-react';
 
 const ROLE_SUBTITLES: Record<string, string> = {
@@ -64,7 +69,10 @@ const ROLE_SUBTITLES: Record<string, string> = {
 };
 
 export const SecurityPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'users' | 'matrix' | 'company'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'passwords' | 'matrix' | 'company'>('users');
+  const currentUser = getStoredUser();
+  const isAdmin = normalizeUserRoles(currentUser?.roles).includes('ADMIN');
+  const [passwordTargetUser, setPasswordTargetUser] = useState<UserDetail | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [usersList, setUsersList] = useState<UserDetail[]>([]);
@@ -533,6 +541,19 @@ export const SecurityPage: React.FC = () => {
           >
             Usuarios ({usersList.length})
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('passwords')}
+              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'passwords'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Cambiar Contraseñas
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('matrix')}
@@ -557,6 +578,23 @@ export const SecurityPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {syncFeedback && (
+        <div className="px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs font-medium flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Check className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+            <span>{syncFeedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncFeedback(null)}
+            className="text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Cerrar mensaje"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* --- PESTAÑA: GESTIÓN DE USUARIOS --- */}
       {activeTab === 'users' && (
@@ -589,23 +627,6 @@ export const SecurityPage: React.FC = () => {
               </button>
             </div>
           </div>
-
-          {syncFeedback && (
-            <div className="px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs font-medium flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                <span>{syncFeedback}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSyncFeedback(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-                aria-label="Cerrar mensaje"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
 
           {/* Barra de búsqueda y filtro rápido de usuarios */}
           <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2.5">
@@ -790,6 +811,17 @@ export const SecurityPage: React.FC = () => {
                                 <span>Dar Admin</span>
                               </button>
                             )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setPasswordTargetUser(userItem)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold rounded-lg border border-slate-300 transition-colors cursor-pointer"
+                                title={`Cambiar contraseña de ${userItem.nombre} ${userItem.apellido}`}
+                              >
+                                <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+                                <span>Cambiar contraseña</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleOpenEditRoles(userItem)}
@@ -809,6 +841,17 @@ export const SecurityPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* --- PESTAÑA: CAMBIAR CONTRASEÑAS (solo ADMIN) --- */}
+      {activeTab === 'passwords' && isAdmin && (
+        <AdminChangePasswordsPanel
+          users={usersList}
+          onPasswordChanged={(message) => {
+            setSyncFeedback(message);
+            setTimeout(() => setSyncFeedback(null), 7000);
+          }}
+        />
       )}
 
       {/* --- PESTAÑA: DATOS GLOBALES DE EMPRESA Y DOCUMENTOS --- */}
@@ -1461,6 +1504,18 @@ export const SecurityPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {passwordTargetUser && isAdmin && (
+        <AdminChangePasswordModal
+          user={passwordTargetUser}
+          onClose={() => setPasswordTargetUser(null)}
+          onSuccess={(message) => {
+            setPasswordTargetUser(null);
+            setSyncFeedback(message);
+            setTimeout(() => setSyncFeedback(null), 7000);
+          }}
+        />
       )}
 
       {/* --- MODAL: USUARIO DESBLOQUEADO --- */}

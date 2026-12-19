@@ -118,6 +118,17 @@ export const unlockUser = async (userId: string): Promise<{ tempPassword: string
   return response.data.data;
 };
 
+export const adminChangeUserPassword = async (
+  userId: string,
+  payload: { newPassword: string; confirmPassword: string },
+): Promise<{ success: boolean; message: string }> => {
+  const response = await api.patch<{ success: boolean; message: string }>(
+    `/users/${userId}/password`,
+    payload,
+  );
+  return response.data;
+};
+
 export const syncVendedores = async (): Promise<{ totalSincronizados: number }> => {
   const response = await api.post<ApiResponse<{ totalSincronizados: number }>>('/users/sync-vendedores');
   return response.data?.data || (response.data as any);

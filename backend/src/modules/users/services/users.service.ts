@@ -710,6 +710,80 @@ export class UsersService {
   }
 
   /**
+   * Permite únicamente a un ADMIN cambiar la contraseña de cualquier usuario
+   * de su misma empresa. Usa Argon2 (mismo algoritmo que login/alta) y revoca
+   * la sesión activa del usuario afectado para invalidar refresh tokens.
+   */
+  async adminChangePassword(
+    targetUserId: string,
+    newPassword: string,
+    empresaId: string,
+    currentUserId: string,
+    currentUserRoles?: string[] | null,
+  ) {
+    const callerRoles = (currentUserRoles || []).map((role) =>
+      String(role).toUpperCase(),
+    );
+    if (!callerRoles.includes('ADMIN')) {
+      throw new ForbiddenException(
+        'Solo un administrador puede cambiar la contraseña de otro usuario.',
+      );
+    }
+
+    const usuario = await this.prisma.usuario.findFirst({
+      where: { id: targetUserId, empresaId },
+      select: {
+        id: true,
+        email: true,
+        empresaId: true,
+        bloqueado: true,
+        bloqueadoHasta: true,
+      },
+    });
+
+    if (!usuario) {
+      throw new NotFoundException(
+        `No se encontró el usuario con ID: ${targetUserId}`,
+      );
+    }
+
+    const passwordHash = await argon2.hash(newPassword);
+    const clearTemporaryLock = Boolean(usuario.bloqueadoHasta);
+
+    await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await tx.usuario.update({
+        where: { id: targetUserId },
+        data: {
+          password: passwordHash,
+          requiereCambioPassword: false,
+          intentosFallidos: 0,
+          sessionToken: null,
+          ...(clearTemporaryLock
+            ? { bloqueado: false, bloqueadoHasta: null }
+            : {}),
+        },
+      });
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId: currentUserId,
+        accion: 'USUARIO_PASSWORD_CAMBIADO_POR_ADMIN',
+        entidadTipo: 'USUARIO',
+        entidadId: targetUserId,
+        detalles: {
+          email: usuario.email,
+          sesionesRevocadas: true,
+        },
+      });
+    });
+
+    return {
+      success: true,
+      message: 'La contraseña del usuario ha sido actualizada con éxito.',
+    };
+  }
+
+  /**
    * Sincroniza y asegura que un usuario con rol COMERCIAL o VENDEDOR esté
    * registrado en la tabla `vendedores` y vinculado a su `empleado` para nómina.
    */

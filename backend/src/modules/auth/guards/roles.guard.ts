@@ -9,6 +9,7 @@ import { PATH_METADATA } from '@nestjs/common/constants';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import {
   hasAuxiliaryReadAccess,
+  isAdminOnlyUserPasswordChangeRoute,
   normalizeUserModulePermissions,
   resolveModuleFromRoutePath,
   type UserModulePermissionsMap,
@@ -35,6 +36,24 @@ export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<GuardHttpRequest>();
+    const user = request?.user;
+    const routePath = this.resolveRequestPath(context, request);
+
+    // Cambiar la contraseña de otro usuario es exclusivo de ADMIN, incluso si
+    // el solicitante tiene permisosModulosPersonalizados con ESCRITURA.
+    if (isAdminOnlyUserPasswordChangeRoute(routePath)) {
+      const passwordChangeRoles = (user?.roles || []).map((r) =>
+        String(r).toUpperCase(),
+      );
+      if (!user || !passwordChangeRoles.includes('ADMIN')) {
+        throw new ForbiddenException(
+          'Solo un administrador puede cambiar la contraseña de otro usuario',
+        );
+      }
+      return true;
+    }
+
     const requiredRoles = this.reflector.getAllAndOverride<string[]>(
       ROLES_KEY,
       [context.getHandler(), context.getClass()],
@@ -43,9 +62,6 @@ export class RolesGuard implements CanActivate {
     if (!requiredRoles || requiredRoles.length === 0) {
       return true;
     }
-
-    const request = context.switchToHttp().getRequest<GuardHttpRequest>();
-    const user = request?.user;
 
     if (!user || !user.roles) {
       throw new ForbiddenException(
@@ -62,7 +78,6 @@ export class RolesGuard implements CanActivate {
 
     // Control granular por módulo (Sin acceso / Lectura / Escritura) cuando está personalizado
     if (user.permisosModulosPersonalizados) {
-      const routePath = this.resolveRequestPath(context, request);
       const targetModule = resolveModuleFromRoutePath(routePath);
 
       if (targetModule) {

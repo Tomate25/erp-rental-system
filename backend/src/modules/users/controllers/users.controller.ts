@@ -14,6 +14,7 @@ import { CreateUserDto } from '../dto/create-user.dto';
 import { UpdateUserRolesDto } from '../dto/update-user-roles.dto';
 import { UpdateUserModulePermissionsDto } from '../dto/update-user-module-permissions.dto';
 import { ChangePasswordDto } from '../dto/change-password.dto';
+import { AdminChangePasswordDto } from '../dto/admin-change-password.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/decorators/roles.decorator';
@@ -182,6 +183,25 @@ export class UsersController {
       userId,
       changePasswordDto.oldPassword,
       changePasswordDto.newPassword,
+    );
+  }
+
+  @Patch(':id/password')
+  @Roles('ADMIN')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  async adminChangePassword(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() adminChangePasswordDto: AdminChangePasswordDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') currentUserId: string,
+    @GetUser('roles') currentUserRoles: string[],
+  ) {
+    return this.usersService.adminChangePassword(
+      id,
+      adminChangePasswordDto.newPassword,
+      empresaId,
+      currentUserId,
+      currentUserRoles,
     );
   }
 }

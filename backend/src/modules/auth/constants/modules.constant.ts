@@ -352,6 +352,25 @@ export function normalizeUserModulePermissions(
 }
 
 /**
+ * Ruta exclusiva de ADMIN para cambiar la contraseña de cualquier usuario por ID.
+ * Un no-ADMIN nunca debe obtener acceso aunque tenga permisosModulosPersonalizados.
+ */
+export function isAdminOnlyUserPasswordChangeRoute(
+  rawPath?: string | null,
+): boolean {
+  if (!rawPath) return false;
+  const withoutQuery = rawPath.split('?')[0] || '';
+  const cleaned = withoutQuery
+    .replace(/^\/+/, '')
+    .replace(/^api\/v\d+\//i, '')
+    .toLowerCase();
+
+  return /^users\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/password$/.test(
+    cleaned,
+  );
+}
+
+/**
  * Mapea un prefijo/ruta de backend (sin `/api/v1`) al ID canónico de módulo.
  */
 export function resolveModuleFromRoutePath(
@@ -390,6 +409,12 @@ export function resolveModuleFromRoutePath(
 
   // Cambio de contraseña propio está exento de control por módulo
   if (cleaned.startsWith('users/change-password')) {
+    return null;
+  }
+
+  // El cambio de contraseña de otro usuario es exclusivo de ADMIN:
+  // no se concede por permisos personalizados del módulo de seguridad.
+  if (isAdminOnlyUserPasswordChangeRoute(cleaned)) {
     return null;
   }
 

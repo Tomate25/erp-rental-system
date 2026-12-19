@@ -14,6 +14,7 @@ import {
   Calculator,
 } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
+import { canWriteInventory } from '../utils/inventory-access';
 
 interface EditProductPricingModalProps {
   product: GroupedProduct | null;
@@ -57,14 +58,7 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
 
   const user = useMemo(() => getStoredUser<any>() || {}, []);
 
-  const isAdmin = useMemo(() => {
-    const rawRoles = user?.roles || user?.rol || user?.role || [];
-    const rolesArray = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
-    return rolesArray.some((r: any) => {
-      const val = typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '';
-      return String(val).toUpperCase() === 'ADMIN';
-    });
-  }, [user]);
+  const canWrite = useMemo(() => canWriteInventory(user), [user]);
 
   useEffect(() => {
     if (product) {
@@ -133,8 +127,8 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin) {
-      setError('Solo los usuarios con rol ADMINISTRADOR tienen autorización para modificar las tarifas oficiales.');
+    if (!canWrite) {
+      setError('Solo los usuarios con permiso de escritura en Inventario pueden modificar las tarifas oficiales.');
       return;
     }
     if (precioDiaA < 0) {
@@ -620,8 +614,8 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
           {/* PIE FIJO CON ACCIONES */}
           <div className="px-4 sm:px-5 py-3 border-t border-[#E5E8EE] bg-[#F8FAFC] flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
             <span className="text-[11px] text-[#686B76] text-center sm:text-left">
-              {!isAdmin
-                ? 'Requiere rol Administrador para guardar cambios.'
+              {!canWrite
+                ? 'Requiere permiso de escritura en Inventario para guardar cambios.'
                 : 'Los cambios se aplicarán a todas las unidades del grupo.'}
             </span>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -635,15 +629,15 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
               </button>
               <button
                 type="submit"
-                disabled={isLoading || !isAdmin}
+                disabled={isLoading || !canWrite}
                 className="px-4 py-2 rounded-lg bg-[#1D2B4E] hover:bg-[#14203C] text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>
                   {isLoading
                     ? 'Guardando precios...'
-                    : !isAdmin
-                    ? 'Solo Administrador'
+                    : !canWrite
+                    ? 'Sin permiso de escritura'
                     : 'Guardar Precios A, B y C'}
                 </span>
               </button>

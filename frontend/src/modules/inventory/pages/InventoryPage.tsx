@@ -27,7 +27,10 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
-import { resolveUserModuleAccess } from '../../../shared/constants/modules';
+import {
+  canCreateInventoryBrand,
+  canWriteInventory,
+} from '../utils/inventory-access';
 
 interface PendingCatalogDeletion {
   type: 'category' | 'brand';
@@ -70,26 +73,8 @@ export const InventoryPage: React.FC = () => {
 
   const user = useMemo(() => getStoredUser<any>() || {}, []);
 
-  const userRoles = useMemo(() => {
-    const rawRoles = user?.roles || user?.rol || user?.role || [];
-    const rolesArray = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
-    return rolesArray.map((r: any) => {
-      const val = typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '';
-      return String(val).toUpperCase();
-    });
-  }, [user]);
-
-  const isAdmin = useMemo(() => userRoles.includes('ADMIN'), [userRoles]);
-
-  const canCreateBrand = useMemo(() => {
-    if (isAdmin) return true;
-    const hasInventoryWrite = resolveUserModuleAccess(user, 'inventory') === 'ESCRITURA';
-    if (!hasInventoryWrite) return false;
-    if (user?.permisosModulosPersonalizados) return true;
-    return userRoles.some((r) =>
-      ['GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'INVENTARIO'].includes(r),
-    );
-  }, [isAdmin, user, userRoles]);
+  const canWrite = useMemo(() => canWriteInventory(user), [user]);
+  const canCreateBrand = useMemo(() => canCreateInventoryBrand(user), [user]);
 
   const sucursales = useMemo(
     () => [
@@ -334,7 +319,7 @@ export const InventoryPage: React.FC = () => {
               </button>
             </div>
 
-            {activeTab !== 'grouped' && isAdmin && (
+            {activeTab !== 'grouped' && canWrite && (
               <button
                 type="button"
                 onClick={() => setIsFormOpen(true)}
@@ -404,10 +389,10 @@ export const InventoryPage: React.FC = () => {
           {/* --- TAB: CATEGORÍAS --- */}
           {activeTab === 'categories' && (
             <div
-              className={`grid grid-cols-1 ${isAdmin ? 'lg:grid-cols-3' : 'lg:grid-cols-1'} gap-4 animate-fadeIn`}
+              className={`grid grid-cols-1 ${canWrite ? 'lg:grid-cols-3' : 'lg:grid-cols-1'} gap-4 animate-fadeIn`}
             >
-              {/* Formulario rápido Categorías (Solo Administrador) */}
-              {isAdmin && (
+              {/* Formulario rápido Categorías */}
+              {canWrite && (
                 <div className="lg:col-span-1 bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden self-start">
                   <div className="flex items-center gap-2 px-4 py-3 bg-[#F8FAFC] border-b border-[#E5E8EE]">
                     <FolderPlus className="w-4 h-4 text-[#1D2B4E]" aria-hidden="true" />
@@ -448,7 +433,7 @@ export const InventoryPage: React.FC = () => {
 
               {/* Lista Categorías */}
               <div
-                className={`${isAdmin ? 'lg:col-span-2' : 'lg:col-span-1'} bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden`}
+                className={`${canWrite ? 'lg:col-span-2' : 'lg:col-span-1'} bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden`}
               >
                 <div className="flex items-center justify-between px-4 py-3 bg-[#F8FAFC] border-b border-[#E5E8EE]">
                   <h3 className="text-xs font-semibold text-[#686B76] uppercase tracking-wider">
@@ -458,7 +443,7 @@ export const InventoryPage: React.FC = () => {
                     <span className="text-[11px] font-mono font-semibold text-[#1D2B4E] bg-[#EEF2F8] border border-[#DCE2EC] px-2 py-0.5 rounded-md tabular-nums">
                       {categories.length}
                     </span>
-                    {!isAdmin && (
+                    {!canWrite && (
                       <span className="text-[11px] font-semibold text-[#686B76] bg-white border border-[#DCE2EC] px-2 py-0.5 rounded-md">
                         Modo Consulta
                       </span>
@@ -472,7 +457,7 @@ export const InventoryPage: React.FC = () => {
                       className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F8FAFC] transition-colors group"
                     >
                       <span className="text-xs font-semibold text-[#1D2B4E]">{cat.nombre}</span>
-                      {isAdmin && (
+                      {canWrite && (
                         <button
                           type="button"
                           onClick={() =>
@@ -568,7 +553,7 @@ export const InventoryPage: React.FC = () => {
                       className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F8FAFC] transition-colors group"
                     >
                       <span className="text-xs font-semibold text-[#1D2B4E]">{br.nombre}</span>
-                      {isAdmin && (
+                      {canWrite && (
                         <button
                           type="button"
                           onClick={() =>

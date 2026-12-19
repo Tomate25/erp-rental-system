@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
+import { canWriteInventory } from '../utils/inventory-access';
 import type {
   GroupedProduct,
   InventorySummary,
@@ -129,19 +130,9 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
     message: string;
   } | null>(null);
 
-  // Rol del usuario actual y validación de Administrador
+  // Escritura: ADMIN o permiso personalizado inventory: ESCRITURA
   const user = useMemo(() => getStoredUser<any>() || {}, []);
-
-  const isAdmin = useMemo(() => {
-    const rawRoles = user?.roles || user?.rol || user?.role || [];
-    const rolesArray = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
-    return rolesArray.some((r: any) => {
-      const val = typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '';
-      return String(val).toUpperCase() === 'ADMIN';
-    });
-  }, [user]);
-
-  const userRole = isAdmin ? 'ADMIN' : (user?.rol || user?.role || 'OPERACIONES');
+  const canWrite = useMemo(() => canWriteInventory(user), [user]);
 
   // Familias y Marcas extraídas dinámicamente de los productos o disponibles
   const familias = useMemo(() => {
@@ -937,7 +928,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
             <span>{isExportingExcel ? 'Exportando...' : 'Exportar Excel'}</span>
           </button>
 
-          {isAdmin ? (
+          {canWrite ? (
             <>
               <button
                 type="button"
@@ -1027,16 +1018,16 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
         loadingUnitsMap={loadingUnitsMap}
         onToggleExpand={handleToggleExpand}
         onSelectUnit={handleSelectUnit}
-        onAddSerialUnit={isAdmin ? (p) => {
+        onAddSerialUnit={canWrite ? (p) => {
           setSelectedProductForSerial(p);
           setIsAddSerialModalOpen(true);
         } : undefined}
-        onAdjustQuantity={isAdmin ? (p) => {
+        onAdjustQuantity={canWrite ? (p) => {
           setSelectedProductForAdjust(p);
           setIsAdjustQuantityModalOpen(true);
         } : undefined}
         onOpenBreakdownModal={handleOpenBreakdownModal}
-        onOpenPricingModal={isAdmin ? handleOpenPricingModal : undefined}
+        onOpenPricingModal={canWrite ? handleOpenPricingModal : undefined}
         sortField={sortField}
         sortDirection={sortDirection}
         onSortChange={handleSortChange}
@@ -1171,15 +1162,15 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
             setSelectedProductForBreakdown(null);
           }}
           onSelectUnit={handleSelectUnit}
-          onAddSerialUnit={isAdmin ? (p) => {
+          onAddSerialUnit={canWrite ? (p) => {
             setSelectedProductForSerial(p);
             setIsAddSerialModalOpen(true);
           } : undefined}
-          onAdjustQuantity={isAdmin ? (p) => {
+          onAdjustQuantity={canWrite ? (p) => {
             setSelectedProductForAdjust(p);
             setIsAdjustQuantityModalOpen(true);
           } : undefined}
-          onOpenPricingModal={isAdmin ? handleOpenPricingModal : undefined}
+          onOpenPricingModal={canWrite ? handleOpenPricingModal : undefined}
         />
       )}
 
@@ -1205,7 +1196,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
         isLoading={isLoadingDrawer}
-        canEdit={isAdmin}
+        canEdit={canWrite}
         onSaveOrigen={handleSaveOrigen}
       />
 
@@ -1272,7 +1263,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         onImportSuccess={handleImportSuccess}
-        userRole={userRole}
+        canWrite={canWrite}
       />
     </div>
   );

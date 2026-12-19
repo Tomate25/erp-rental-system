@@ -248,6 +248,143 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
     ).toThrow(ForbiddenException);
   });
 
+  it('permite escrituras de inventario a un no-ADMIN con inventory: ESCRITURA aunque la ruta exija ADMIN', () => {
+    const user = {
+      roles: ['COMERCIAL'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: {
+        inventory: 'ESCRITURA',
+      },
+    };
+
+    const writeRoutes: Array<{ method: string; originalUrl: string }> = [
+      { method: 'POST', originalUrl: '/api/v1/inventory/products' },
+      {
+        method: 'PUT',
+        originalUrl:
+          '/api/v1/inventory/products/11111111-1111-1111-1111-111111111111',
+      },
+      { method: 'PUT', originalUrl: '/api/v1/inventory/pricing' },
+      {
+        method: 'DELETE',
+        originalUrl:
+          '/api/v1/inventory/products/11111111-1111-1111-1111-111111111111',
+      },
+      { method: 'POST', originalUrl: '/api/v1/inventory' },
+      {
+        method: 'PUT',
+        originalUrl: '/api/v1/inventory/11111111-1111-1111-1111-111111111111',
+      },
+      {
+        method: 'DELETE',
+        originalUrl: '/api/v1/inventory/11111111-1111-1111-1111-111111111111',
+      },
+      { method: 'POST', originalUrl: '/api/v1/inventory/categories' },
+      {
+        method: 'DELETE',
+        originalUrl:
+          '/api/v1/inventory/categories/11111111-1111-1111-1111-111111111111',
+      },
+      { method: 'POST', originalUrl: '/api/v1/inventory/subcategories' },
+      {
+        method: 'DELETE',
+        originalUrl:
+          '/api/v1/inventory/subcategories/11111111-1111-1111-1111-111111111111',
+      },
+      { method: 'POST', originalUrl: '/api/v1/inventory/brands' },
+      {
+        method: 'DELETE',
+        originalUrl:
+          '/api/v1/inventory/brands/11111111-1111-1111-1111-111111111111',
+      },
+    ];
+
+    for (const route of writeRoutes) {
+      expect(
+        guard.canActivate(
+          buildContext({
+            requiredRoles: ['ADMIN'],
+            user,
+            method: route.method,
+            originalUrl: route.originalUrl,
+          }),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it('bloquea escrituras de inventario con inventory: LECTURA y permite solo consultas GET', () => {
+    const user = {
+      roles: ['OPERACIONES'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: {
+        inventory: 'LECTURA',
+      },
+    };
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'OPERACIONES'],
+          user,
+          method: 'GET',
+          originalUrl: '/api/v1/inventory/products',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user,
+          method: 'POST',
+          originalUrl: '/api/v1/inventory/products',
+        }),
+      ),
+    ).toThrow(
+      new ForbiddenException(
+        'Tu cuenta tiene acceso de solo lectura en este módulo. No puedes crear, editar ni eliminar registros.',
+      ),
+    );
+
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user,
+          method: 'PUT',
+          originalUrl: '/api/v1/inventory/pricing',
+        }),
+      ),
+    ).toThrow(ForbiddenException);
+  });
+
+  it('mantiene el rechazo heredado de escritura de inventario para no-ADMIN sin permiso personalizado', () => {
+    const ctxDenied = buildContext({
+      requiredRoles: ['ADMIN'],
+      user: {
+        roles: ['MANTENIMIENTO'],
+        permisosModulosPersonalizados: false,
+        permisosModulos: {},
+      },
+      method: 'POST',
+      originalUrl: '/api/v1/inventory/products',
+    });
+    expect(() => guard.canActivate(ctxDenied)).toThrow(ForbiddenException);
+
+    const ctxAdmin = buildContext({
+      requiredRoles: ['ADMIN'],
+      user: {
+        roles: ['ADMIN'],
+        permisosModulosPersonalizados: false,
+      },
+      method: 'POST',
+      originalUrl: '/api/v1/inventory/products',
+    });
+    expect(guard.canActivate(ctxAdmin)).toBe(true);
+  });
+
   it('permite a un usuario con permiso personalizado de billing gestionar liquidaciones y sobretiempo de retornos', () => {
     const userBilling = {
       roles: ['FACTURACION'],
@@ -274,7 +411,8 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
           requiredRoles: ['ADMIN', 'GERENTE', 'FACTURACION', 'CONTABILIDAD'],
           user: userBilling,
           method: 'POST',
-          originalUrl: '/api/v1/operations/retornos/abc-123/sobretiempo/facturar',
+          originalUrl:
+            '/api/v1/operations/retornos/abc-123/sobretiempo/facturar',
         }),
       ),
     ).toBe(true);

@@ -67,6 +67,31 @@ describe('InventoryController', () => {
     expect(inventoryService.update).toHaveBeenCalledTimes(1);
   });
 
+  it('restringe las escrituras de inventario a ADMIN en el decorador de roles heredados', () => {
+    const writeHandlers: Array<keyof InventoryController> = [
+      'createProduct',
+      'updateProduct',
+      'updatePricing',
+      'removeProduct',
+      'createCategory',
+      'removeCategory',
+      'createSubcategory',
+      'removeSubcategory',
+      'removeBrand',
+      'create',
+      'update',
+      'remove',
+    ];
+
+    for (const handler of writeHandlers) {
+      const method = Object.getOwnPropertyDescriptor(
+        InventoryController.prototype,
+        handler,
+      )?.value as object;
+      expect(Reflect.getMetadata(ROLES_KEY, method)).toEqual(['ADMIN']);
+    }
+  });
+
   it('permite registrar marcas a roles de flota/operaciones pero mantiene eliminación exclusiva de ADMIN', () => {
     const createRoles = Reflect.getMetadata(
       ROLES_KEY,
@@ -78,7 +103,14 @@ describe('InventoryController', () => {
     );
 
     expect(createRoles).toEqual(
-      expect.arrayContaining(['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'BODEGA', 'INVENTARIO']),
+      expect.arrayContaining([
+        'ADMIN',
+        'GERENTE',
+        'OPERACIONES',
+        'MANTENIMIENTO',
+        'BODEGA',
+        'INVENTARIO',
+      ]),
     );
     expect(deleteRoles).toEqual(['ADMIN']);
   });

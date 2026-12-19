@@ -27,6 +27,7 @@ interface InventoryImportModalProps {
   onClose: () => void;
   onImportSuccess: (importedCount: number) => void;
   userRole?: string;
+  canWrite?: boolean;
 }
 
 export const InventoryImportModal: React.FC<InventoryImportModalProps> = ({
@@ -36,6 +37,7 @@ export const InventoryImportModal: React.FC<InventoryImportModalProps> = ({
   onClose,
   onImportSuccess,
   userRole = 'ADMIN',
+  canWrite,
 }) => {
   const titleId = useId();
   const [activeTab, setActiveTab] = useState<'import' | 'history'>('import');
@@ -74,7 +76,7 @@ export const InventoryImportModal: React.FC<InventoryImportModalProps> = ({
     ];
   });
 
-  const canUserImport = userRole === 'ADMIN';
+  const canUserImport = canWrite ?? userRole === 'ADMIN';
   const isBusy = isLoading || isCommitting;
 
   useEffect(() => {
@@ -136,7 +138,7 @@ export const InventoryImportModal: React.FC<InventoryImportModalProps> = ({
   const handleCommit = async () => {
     if (!canUserImport) {
       setErrorMessage(
-        'Solo los usuarios con rol ADMINISTRADOR pueden confirmar la importación masiva de inventario.'
+        'Solo los usuarios con permiso de escritura en Inventario pueden confirmar la importación masiva.'
       );
       return;
     }

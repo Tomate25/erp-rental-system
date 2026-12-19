@@ -6,6 +6,7 @@ import { getStoredUser, updateStoredUser } from '../../../shared/utils/auth-stor
 import { changePasswordSchema } from '../validators/change-password.validator';
 import type { ChangePasswordFormValues } from '../validators/change-password.validator';
 import { Lock, Eye, EyeOff, ShieldAlert, Check } from 'lucide-react';
+import { SECURITY_BTN_PRIMARY, SECURITY_INPUT_CLASS } from '../components/securityUiTokens';
 
 interface ForceChangePasswordPageProps {
   onSuccess: () => void;
@@ -34,8 +35,7 @@ export const ForceChangePasswordPage: React.FC<ForceChangePasswordPageProps> = (
         oldPassword: data.oldPassword,
         newPassword: data.password,
       });
-      
-      // Actualizar el estado de usuario en el almacenamiento activo de sesión
+
       const user = getStoredUser() ?? {};
       updateStoredUser({ ...user, requiereCambioPassword: false });
 
@@ -48,29 +48,21 @@ export const ForceChangePasswordPage: React.FC<ForceChangePasswordPageProps> = (
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 relative overflow-hidden px-4">
-      {/* Luces decorativas */}
-      <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] rounded-full bg-blue-100/30 blur-[100px] pointer-events-none" />
-      <div className="absolute bottom-[-20%] right-[-10%] w-[600px] h-[600px] rounded-full bg-slate-200/40 blur-[100px] pointer-events-none" />
-
+    <div className="min-h-screen flex items-center justify-center bg-[#F4F6F9] relative overflow-hidden px-4">
       <div className="w-full max-w-md z-10 space-y-6">
-        
-        {/* Encabezado */}
         <div className="text-center">
-          <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-600 mb-3 shadow-sm">
+          <div className="inline-flex items-center justify-center p-3 rounded-2xl bg-[#1D2B4E] text-[#FDC62B] mb-3 shadow-2xs">
             <ShieldAlert className="w-6 h-6" />
           </div>
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-[#1D2B4E]">
             Cambio Obligatorio de Contraseña
           </h1>
-          <p className="text-xs text-slate-500 max-w-xs mx-auto mt-1 leading-relaxed">
+          <p className="text-xs text-[#686B76] max-w-xs mx-auto mt-1 leading-relaxed">
             Iniciaste sesión con una contraseña temporal de administrador. Por seguridad, debes actualizarla para poder entrar al sistema.
           </p>
         </div>
 
-        {/* Tarjeta */}
-        <div className="bg-white border border-slate-200 rounded-3xl p-8 shadow-xl shadow-slate-200/50 space-y-6">
-          
+        <div className="bg-white border border-[#DCE2EC] rounded-2xl p-8 shadow-2xs space-y-6">
           {apiError && (
             <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[11px]">
               <ShieldAlert className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
@@ -80,53 +72,52 @@ export const ForceChangePasswordPage: React.FC<ForceChangePasswordPageProps> = (
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <label className="block text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
                 Contraseña Actual
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#686B76]">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
                   type={showOldPassword ? 'text' : 'password'}
                   {...register('oldPassword')}
                   placeholder="Contraseña temporal o actual"
-                  className={`w-full pl-9 pr-10 py-2 bg-slate-50/50 border rounded-xl text-xs text-slate-800 placeholder-[#686B76] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all ${
-                    errors.oldPassword ? 'border-red-300' : 'border-slate-200'
+                  className={`${SECURITY_INPUT_CLASS} pl-9 pr-10 ${
+                    errors.oldPassword ? 'border-red-300' : ''
                   }`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowOldPassword(!showOldPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 transition-colors"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#686B76] hover:text-[#1D2B4E] transition-colors"
                 >
                   {showOldPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
               {errors.oldPassword && <p className="text-[10px] text-red-600 mt-1">{errors.oldPassword.message}</p>}
             </div>
-            
-            {/* Contraseña Nueva */}
+
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <label className="block text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
                 Nueva Contraseña
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#686B76]">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
                   type={showPassword ? 'text' : 'password'}
                   {...register('password')}
                   placeholder="8+ caracteres, mayúscula, número y símbolo"
-                  className={`w-full pl-9 pr-10 py-2 bg-slate-50/50 border rounded-xl text-xs text-slate-800 placeholder-[#686B76] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all ${
-                    errors.password ? 'border-red-300' : 'border-slate-200'
+                  className={`${SECURITY_INPUT_CLASS} pl-9 pr-10 ${
+                    errors.password ? 'border-red-300' : ''
                   }`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 transition-colors"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#686B76] hover:text-[#1D2B4E] transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -134,27 +125,26 @@ export const ForceChangePasswordPage: React.FC<ForceChangePasswordPageProps> = (
               {errors.password && <p className="text-[10px] text-red-600 mt-1">{errors.password.message}</p>}
             </div>
 
-            {/* Confirmar Contraseña */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <label className="block text-[11px] font-semibold text-[#686B76] uppercase tracking-wider">
                 Confirmar Nueva Contraseña
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#686B76]">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
                   {...register('confirmPassword')}
                   placeholder="Repite la contraseña"
-                  className={`w-full pl-9 pr-10 py-2 bg-slate-50/50 border rounded-xl text-xs text-slate-800 placeholder-[#686B76] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all ${
-                    errors.confirmPassword ? 'border-red-300' : 'border-slate-200'
+                  className={`${SECURITY_INPUT_CLASS} pl-9 pr-10 ${
+                    errors.confirmPassword ? 'border-red-300' : ''
                   }`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 transition-colors"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#686B76] hover:text-[#1D2B4E] transition-colors"
                 >
                   {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -162,11 +152,10 @@ export const ForceChangePasswordPage: React.FC<ForceChangePasswordPageProps> = (
               {errors.confirmPassword && <p className="text-[10px] text-red-600 mt-1">{errors.confirmPassword.message}</p>}
             </div>
 
-            {/* Botón de Submit */}
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+              className={`${SECURITY_BTN_PRIMARY} w-full py-2.5`}
             >
               {isLoading ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -177,11 +166,8 @@ export const ForceChangePasswordPage: React.FC<ForceChangePasswordPageProps> = (
                 </>
               )}
             </button>
-
           </form>
-
         </div>
-
       </div>
     </div>
   );

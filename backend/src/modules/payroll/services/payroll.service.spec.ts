@@ -1,7 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PayrollService } from './payroll.service';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   EstadoPlanilla,
   EstadoPeriodoNomina,
@@ -68,6 +72,7 @@ describe('PayrollService (spec-modulo-nomina-BM.md)', () => {
         findFirst: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       planillaEmpleado: {
         create: jest.fn(),
@@ -268,6 +273,55 @@ describe('PayrollService (spec-modulo-nomina-BM.md)', () => {
           data: expect.objectContaining({ estado: EstadoNovedadNomina.APLICADA }),
         }),
       );
+    });
+
+    it('rechaza una segunda aprobación simultánea sin aplicar novedades ni generar devengo', async () => {
+      prisma.planilla.findFirst.mockResolvedValue({
+        id: 'plan-1',
+        estado: EstadoPlanilla.REVISADA,
+        revisadoPor: 'contador-1',
+        periodoId: 'per-1',
+        periodo: { quincena: 1, anio: 2026, mes: 10 },
+        empleados: [],
+      });
+      // Otro usuario ya reclamó el estado: el updateMany condicional no afecta filas.
+      prisma.planilla.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.aprobarPlanilla(empresaId, 'plan-1', 'gerente-2'),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.novedadNomina.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rechaza un segundo pago de la misma planilla', async () => {
+      prisma.planilla.findFirst.mockResolvedValue({
+        id: 'plan-1',
+        estado: EstadoPlanilla.APROBADA,
+        periodoId: 'per-1',
+        periodo: { quincena: 1, anio: 2026, mes: 10 },
+        empleados: [],
+      });
+      prisma.planilla.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.marcarPagada(empresaId, 'plan-1', 'contador-1'),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('rechaza novedades para empleados de otra empresa', async () => {
+      prisma.conceptoNomina.findUnique.mockResolvedValue({ id: 'c-1', codigo: 'HE' });
+      prisma.empleado.findFirst.mockResolvedValue(null);
+      prisma.periodoNomina.findFirst.mockResolvedValue({ id: 'per-1' });
+
+      await expect(
+        service.createNovedad(empresaId, {
+          empleadoId: 'emp-ajeno',
+          periodoDestinoId: 'per-1',
+          conceptoCodigo: 'HE',
+          monto: 100,
+        } as any),
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.novedadNomina.create).not.toHaveBeenCalled();
     });
   });
 

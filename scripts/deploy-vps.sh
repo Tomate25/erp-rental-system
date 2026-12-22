@@ -20,12 +20,12 @@ git pull origin main
 
 echo "==> 2. Verificando archivo de entorno .env..."
 if [ ! -f .env ]; then
-  if [ -f .env.production.example ]; then
-    echo "ℹ️  Creando archivo .env inicial desde .env.production.example..."
-    cp .env.production.example .env
-  else
-    echo "⚠️  Aviso: No se encontró .env, se utilizarán valores por defecto seguros."
-  fi
+  echo "Error: no existe .env. Cree uno con secretos reales a partir de .env.production.example antes de desplegar."
+  exit 1
+fi
+if grep -Eq "CAMBIAR|CHANGE_ME" .env; then
+  echo "Error: .env contiene valores de ejemplo sin reemplazar. Configure secretos reales antes de desplegar."
+  exit 1
 fi
 
 echo "==> 3. Reconstruyendo contenedores y aplicando cambios..."

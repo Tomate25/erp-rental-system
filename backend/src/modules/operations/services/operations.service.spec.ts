@@ -540,6 +540,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-1',
         modelo: 'GEN-500',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.POR_CANTIDAD,
       });
       const service = new OperationsService(mockPrisma);
@@ -565,6 +566,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-1',
         modelo: 'GEN-500',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.POR_CANTIDAD,
       });
       mockTx.detalleDespacho.findMany.mockResolvedValue([
@@ -594,6 +596,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-serial',
         modelo: 'CAT-320',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.SERIALIZADO,
       });
       mockTx.detalleDespacho.findMany.mockResolvedValue([]);
@@ -609,6 +612,55 @@ describe('OperationsService', () => {
       );
     });
 
+    it('rechaza despachar un equipo que no forma parte del contrato', async () => {
+      const { mockPrisma, mockTx } = createMockPrisma();
+      mockTx.contrato.findFirst.mockResolvedValue({
+        id: 'ctr-1',
+        codigo: 'CTR-1',
+        estado: 'ACTIVO',
+        sucursal: { empresaId },
+        items: [{ equipoId: 'eq-contratado', cantidad: 1 }],
+      });
+      mockTx.equipo.findFirst.mockResolvedValue({
+        id: 'eq-otro',
+        modelo: 'D6',
+        estado: 'DISPONIBLE',
+        tipoControl: TipoControlEquipo.SERIALIZADO,
+      });
+      const service = new OperationsService(mockPrisma);
+
+      await expect(
+        service.createDespacho(
+          { contratoId: 'ctr-1', items: [{ equipoId: 'eq-otro', cantidad: 1 }] },
+          empresaId,
+        ),
+      ).rejects.toThrow('no forma parte del contrato');
+    });
+
+    it('rechaza despachar un equipo en mantenimiento', async () => {
+      const { mockPrisma, mockTx } = createMockPrisma();
+      mockTx.contrato.findFirst.mockResolvedValue({
+        id: 'ctr-1',
+        estado: 'ACTIVO',
+        sucursal: { empresaId },
+        items: [{ equipoId: 'eq-1', cantidad: 1 }],
+      });
+      mockTx.equipo.findFirst.mockResolvedValue({
+        id: 'eq-1',
+        modelo: 'D6',
+        estado: 'EN_MANTENIMIENTO',
+        tipoControl: TipoControlEquipo.SERIALIZADO,
+      });
+      const service = new OperationsService(mockPrisma);
+
+      await expect(
+        service.createDespacho(
+          { contratoId: 'ctr-1', items: [{ equipoId: 'eq-1', cantidad: 1 }] },
+          empresaId,
+        ),
+      ).rejects.toThrow('no puede despacharse');
+    });
+
     it('lanza BadRequestException por doble despacho de equipo serializado', async () => {
       const { mockPrisma, mockTx } = createMockPrisma();
       mockTx.contrato.findFirst.mockResolvedValue({
@@ -620,6 +672,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-serial',
         modelo: 'CAT-320',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.SERIALIZADO,
       });
       mockTx.detalleDespacho.findMany.mockResolvedValue([{ cantidad: 1 }]);
@@ -652,6 +705,7 @@ describe('OperationsService', () => {
           id: 'eq-1',
           empresaId,
           modelo: 'EQ',
+          estado: 'DISPONIBLE',
           tipoControl: TipoControlEquipo.SERIALIZADO,
           horometro: 0,
         });
@@ -716,6 +770,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-serial',
         modelo: 'CAT-320',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.SERIALIZADO,
         horometro: 100.0,
       });
@@ -818,6 +873,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-lote',
         modelo: 'Puntales Metálicos',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.POR_CANTIDAD,
         cantidadTotal: 10,
         cantidadDisponible: 10,
@@ -862,6 +918,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-lote-full',
         modelo: 'Andamios Estándar',
+        estado: 'DISPONIBLE',
         tipoControl: TipoControlEquipo.POR_CANTIDAD,
         cantidadTotal: 5,
         cantidadDisponible: 5,
@@ -995,6 +1052,69 @@ describe('OperationsService', () => {
       await expect(service.createRetorno(dto, empresaId)).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('rechaza retornar un equipo que nunca fue despachado en el contrato (inflaría inventario)', async () => {
+      const { mockPrisma, mockTx } = createMockPrisma();
+      mockTx.contrato.findFirst.mockResolvedValue({ id: 'ctr-1', sucursal: { empresaId } });
+      mockTx.equipo.findFirst.mockResolvedValue({
+        id: 'eq-1',
+        modelo: 'Andamio',
+        horometro: 0,
+        tipoControl: TipoControlEquipo.POR_CANTIDAD,
+      });
+      mockTx.detalleDespacho.findMany.mockResolvedValue([]);
+      mockTx.detalleDevolucion.findMany.mockResolvedValue([]);
+      const service = new OperationsService(mockPrisma);
+
+      await expect(
+        service.createRetorno(
+          {
+            contratoId: 'ctr-1',
+            recibidoPor: 'Receptor Test',
+            items: [
+              {
+                equipoId: 'eq-1',
+                cantidadRetornada: 5,
+                inspeccionEstado: {
+                  funcionamiento: 'FUNCIONA',
+                  estadoFisico: 'BUENO',
+                  accesoriosCompletos: true,
+                },
+              },
+            ],
+          } as CreateRetornoDto,
+          empresaId,
+        ),
+      ).rejects.toThrow('no tiene despachos registrados');
+    });
+
+    it('rechaza unidades en buen estado mayores a las recibidas', async () => {
+      const { mockPrisma, mockTx } = createMockPrisma();
+      mockTx.contrato.findFirst.mockResolvedValue({ id: 'ctr-1', sucursal: { empresaId } });
+      const service = new OperationsService(mockPrisma);
+
+      await expect(
+        service.createRetorno(
+          {
+            contratoId: 'ctr-1',
+            recibidoPor: 'Receptor Test',
+            items: [
+              {
+                equipoId: 'eq-1',
+                cantidadRetornada: 2,
+                cantidadBuenEstado: 50,
+                inspeccionEstado: {
+                  funcionamiento: 'FUNCIONA',
+                  estadoFisico: 'BUENO',
+                  accesoriosCompletos: true,
+                },
+              },
+            ],
+          } as CreateRetornoDto,
+          empresaId,
+        ),
+      ).rejects.toThrow('buen estado');
     });
 
     it('lanza BadRequestException por doble retorno si ya no quedan unidades pendientes', async () => {
@@ -1183,6 +1303,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-serial',
         modelo: 'Compactadora',
+        estado: 'DISPONIBLE',
         horometro: 120,
         tipoControl: TipoControlEquipo.SERIALIZADO,
         cantidadDisponible: 0,
@@ -1228,6 +1349,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-andamio',
         modelo: 'Andamio Estándar',
+        estado: 'DISPONIBLE',
         horometro: 0,
         tieneHorometro: false,
         tipoControl: TipoControlEquipo.SERIALIZADO,
@@ -1292,6 +1414,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-gen',
         modelo: 'Generador 65kVA',
+        estado: 'DISPONIBLE',
         horometro: 120,
         tieneHorometro: true,
         tipoControl: TipoControlEquipo.SERIALIZADO,
@@ -1355,6 +1478,7 @@ describe('OperationsService', () => {
       mockTx.equipo.findFirst.mockResolvedValue({
         id: 'eq-lote',
         modelo: 'Andamio',
+        estado: 'DISPONIBLE',
         horometro: 0,
         tipoControl: TipoControlEquipo.POR_CANTIDAD,
         cantidadDisponible: 0,

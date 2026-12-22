@@ -404,8 +404,17 @@ describe('InventoryService - historial y cantidades', () => {
     expect(res.bajaAutomatica).toBe(true);
     expect(prisma.equipo.delete).not.toHaveBeenCalled();
     expect(prisma.equipo.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { estado: 'BAJA' } }),
+      expect.objectContaining({ data: { estado: 'BAJA', cantidadDisponible: 0 } }),
     );
+  });
+
+  it('rechaza cambiar manualmente a un estado operativo (DESPACHADO) desde inventario', async () => {
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-3', empresaId: 'emp-1', estado: 'DISPONIBLE', cantidadTotal: 1, cantidadDisponible: 1,
+    });
+    await expect(
+      service.update('eq-3', { estado: 'DESPACHADO' } as any, 'emp-1'),
+    ).rejects.toThrow('solo puede cambiarse desde Operaciones');
   });
 
   it('elimina físicamente un equipo sin ningún historial', async () => {

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -45,6 +46,15 @@ const ROLES_GESTION = [
   'BODEGA',
   'INVENTARIO',
 ];
+
+function assertFinancialRole(roles: string[] | undefined, accion: string) {
+  const r = (roles || []).map((x) => String(x).toUpperCase());
+  if (!r.some((x) => ['ADMIN', 'GERENTE', 'CONTABILIDAD'].includes(x))) {
+    throw new ForbiddenException(
+      `Solo Contabilidad, Gerencia o Administración pueden ${accion}.`,
+    );
+  }
+}
 
 @Controller('purchases')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -187,7 +197,17 @@ export class PurchasesController {
     @Body() dto: UpdateEquipoExternoDto,
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
+    @GetUser('roles') roles?: string[],
   ) {
+    // Cambiar tarifa, cantidad o fechas reescribe el asiento contable del subarriendo.
+    const d = dto as unknown as Record<string, unknown>;
+    if (
+      ['tarifaProveedor', 'cantidadUnidades', 'fechaInicio', 'fechaFinEstimada', 'duracionEstimadaValor', 'modalidad'].some(
+        (k) => d[k] !== undefined,
+      )
+    ) {
+      assertFinancialRole(roles, 'modificar condiciones económicas del subarriendo');
+    }
     const data = await this.purchasesService.updateEquipoExterno(
       id,
       dto,
@@ -227,7 +247,12 @@ export class PurchasesController {
     @Body() dto: DevolverSubarriendoDto,
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
+    @GetUser('roles') roles?: string[],
   ) {
+    // Ajustar el monto final a pagar al proveedor es una decisión financiera.
+    if (dto.montoFinal !== undefined) {
+      assertFinancialRole(roles, 'ajustar el monto final del subarriendo');
+    }
     const data = await this.purchasesService.devolverSubarriendo(
       id,
       dto,

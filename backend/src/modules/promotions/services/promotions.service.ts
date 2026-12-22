@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -12,6 +13,29 @@ import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
 @Injectable()
 export class PromotionsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Impide referenciar productos o equipos de otra empresa. */
+  private async assertItemsInTenant(
+    tx: Prisma.TransactionClient,
+    items: Array<{ productoId?: string | null; equipoId?: string | null }> | undefined,
+    empresaId: string,
+  ) {
+    if (!items?.length) return;
+    const productoIds = [...new Set(items.map((i) => i.productoId).filter(Boolean) as string[])];
+    const equipoIds = [...new Set(items.map((i) => i.equipoId).filter(Boolean) as string[])];
+    if (productoIds.length) {
+      const count = await tx.producto.count({ where: { id: { in: productoIds }, empresaId } });
+      if (count !== productoIds.length) {
+        throw new BadRequestException('Uno o más productos no pertenecen a la empresa.');
+      }
+    }
+    if (equipoIds.length) {
+      const count = await tx.equipo.count({ where: { id: { in: equipoIds }, empresaId } });
+      if (count !== equipoIds.length) {
+        throw new BadRequestException('Uno o más equipos no pertenecen a la empresa.');
+      }
+    }
+  }
 
   async create(
     createDto: CreatePromocionDto,
@@ -33,6 +57,7 @@ export class PromotionsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await this.assertItemsInTenant(tx, createDto.items, empresaId);
       const promocion = await tx.promocion.create({
         data: {
           empresaId,
@@ -290,6 +315,7 @@ export class PromotionsService {
       });
 
       if (updateDto.items !== undefined) {
+        await this.assertItemsInTenant(tx, updateDto.items, empresaId);
         await tx.promocionItem.deleteMany({ where: { promocionId: id } });
         if (updateDto.items.length > 0) {
           await tx.promocionItem.createMany({

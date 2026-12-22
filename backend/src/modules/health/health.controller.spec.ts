@@ -24,6 +24,8 @@ describe('HealthController', () => {
     const result = await controller.check();
     expect(result.status).toBe('ok');
     expect(result.database.status).toBe('healthy');
-    expect(result).toHaveProperty('uptimeSeconds');
+    // El endpoint es público: no debe exponer detalles del servidor.
+    expect(result).not.toHaveProperty('system');
+    expect(result).not.toHaveProperty('uptimeSeconds');
   });
 });

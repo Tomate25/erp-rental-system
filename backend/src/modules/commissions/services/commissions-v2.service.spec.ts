@@ -68,6 +68,7 @@ describe('CommissionsV2Service (spec-modulo-comisiones-BM.md)', () => {
       factura: {
         findMany: jest.fn(),
         updateMany: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       periodoNomina: {
         findFirst: jest.fn(),

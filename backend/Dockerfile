@@ -15,6 +15,8 @@ RUN npx prisma generate
 
 COPY . .
 RUN npm run build
+# Los scripts de mantenimiento destructivos (limpieza de BD, semillas de prueba) no viajan a producción.
+RUN rm -rf dist/src/scripts
 
 # --- Stage 2: Production Runner ---
 FROM node:22-slim AS runner

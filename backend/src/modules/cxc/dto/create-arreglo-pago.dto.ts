@@ -1,4 +1,4 @@
-import { IsArray, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsArray, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, Max, IsString, Min } from 'class-validator';
 import { FrecuenciaArreglo, MetodoAmortizacion } from '@prisma/client';
 
 export class CreateArregloPagoDto {
@@ -18,14 +18,17 @@ export class CreateArregloPagoDto {
   notasDebitoIds?: string[];
 
   @IsNumber()
+  @Max(25)
   @Min(0)
   porcentajeGastosAdmin: number;
 
   @IsNumber()
+  @Max(100)
   @Min(0)
   tasaInteresAnual: number;
 
   @IsInt()
+  @Max(60)
   @Min(1)
   numeroCuotas: number;
 
@@ -41,6 +44,7 @@ export class CreateArregloPagoDto {
 
   @IsOptional()
   @IsNumber()
+  @Max(100000)
   @Min(0)
   penalidadIncumplimientoUsd?: number;
 

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   ParseEnumPipe,
@@ -13,7 +14,7 @@ import {
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 import { ReportsService } from '../services/reports.service';
 import { DocumentVoidingService } from '../services/document-voiding.service';
@@ -38,6 +39,30 @@ const ROLES_REPORTES = [
 
 const ROLES_ANULACION = ['ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION'];
 
+/** Roles con acceso a cada reporte (además de ADMIN, GERENTE y AUDITOR, que ven todos). */
+const ACCESO_REPORTE: Record<ReportType, string[]> = {
+  [ReportType.COTIZACIONES]: ['COMERCIAL', 'FACTURACION', 'CONTABILIDAD'],
+  [ReportType.CONTRATOS]: ['COMERCIAL', 'FACTURACION', 'OPERACIONES', 'CONTABILIDAD'],
+  [ReportType.INVENTARIO]: ['OPERACIONES', 'COMERCIAL', 'CONTABILIDAD'],
+  [ReportType.MAQUINARIA_USADA]: ['OPERACIONES', 'COMERCIAL', 'CONTABILIDAD'],
+  [ReportType.FACTURACION_CXC]: ['FACTURACION', 'CONTABILIDAD'],
+  [ReportType.COMPRAS_INSUMOS]: ['CONTABILIDAD', 'OPERACIONES'],
+  [ReportType.MANTENIMIENTO]: ['OPERACIONES', 'CONTABILIDAD'],
+  [ReportType.CONTABILIDAD]: ['CONTABILIDAD'],
+  [ReportType.NOMINA_COMISIONES]: ['CONTABILIDAD', 'RRHH'],
+  [ReportType.CLIENTES]: ['COMERCIAL', 'FACTURACION', 'CONTABILIDAD'],
+};
+
+function tiposPermitidos(roles: string[] | undefined): ReportType[] {
+  const r = (roles || []).map((x) => String(x).toUpperCase());
+  if (r.some((x) => ['ADMIN', 'GERENTE', 'AUDITOR'].includes(x))) {
+    return Object.values(ReportType);
+  }
+  return (Object.keys(ACCESO_REPORTE) as ReportType[]).filter((t) =>
+    ACCESO_REPORTE[t].some((rol) => r.includes(rol)),
+  );
+}
+
 @Controller('reports')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ReportsController {
@@ -58,10 +83,12 @@ export class ReportsController {
   async getConsolidated(
     @GetUser('empresaId') empresaId: string,
     @Query() query: ReportFilterQueryDto,
+    @GetUser('roles') roles?: string[],
   ) {
     const data = await this.reportsService.getReporteConsolidado(
       empresaId,
       query,
+      tiposPermitidos(roles),
     );
     return { success: true, data };
   }
@@ -72,7 +99,11 @@ export class ReportsController {
     @GetUser('empresaId') empresaId: string,
     @Param('tipo', new ParseEnumPipe(ReportType)) tipo: ReportType,
     @Query() query: ReportFilterQueryDto,
+    @GetUser('roles') roles?: string[],
   ) {
+    if (!tiposPermitidos(roles).includes(tipo)) {
+      throw new ForbiddenException('No tiene permiso para consultar este reporte.');
+    }
     const data = await this.reportsService.getReportePorTipo(
       empresaId,
       tipo,
@@ -121,6 +152,7 @@ export class ReportsController {
 
   @Post('voiding/execute')
   @Roles(...ROLES_ANULACION)
+  @StrictRoles()
   async executeVoiding(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,

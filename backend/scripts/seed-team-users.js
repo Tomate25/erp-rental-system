@@ -39,8 +39,10 @@ const crypto = require('crypto');
  */
 
 const connectionString =
-  process.env.DATABASE_URL ||
-  'postgresql://postgres:postgres@localhost:5432/erp_dev?schema=public';
+  process.env.DATABASE_URL ??
+  (() => {
+    throw new Error('DATABASE_URL no está definida');
+  })();
 const pool = new Pool({ connectionString });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });

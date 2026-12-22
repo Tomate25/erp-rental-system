@@ -151,6 +151,15 @@ export class AuthService {
     return result;
   }
 
+  /** El secreto de renovación es obligatorio y nunca cae al de acceso. */
+  private getRefreshSecret(): string {
+    const secret = this.configService.get<string>('JWT_REFRESH_SECRET');
+    if (!secret) {
+      throw new Error('JWT_REFRESH_SECRET environment variable is required');
+    }
+    return secret;
+  }
+
   private signSessionTokens(
     accessPayload: JwtAuthPayload,
     userId: string,
@@ -158,9 +167,7 @@ export class AuthService {
     rememberMe: boolean,
     sessionStartedAt: number,
   ) {
-    const refreshSecret =
-      this.configService.get<string>('JWT_REFRESH_SECRET') ||
-      this.configService.get<string>('JWT_ACCESS_SECRET');
+    const refreshSecret = this.getRefreshSecret();
     const refreshExpiration = rememberMe
       ? this.configService.get<string>('JWT_REFRESH_EXPIRATION') || '7d'
       : this.configService.get<string>('JWT_SESSION_REFRESH_EXPIRATION') ||
@@ -245,9 +252,7 @@ export class AuthService {
   }
 
   async refreshToken(refreshToken: string) {
-    const refreshSecret =
-      this.configService.get<string>('JWT_REFRESH_SECRET') ||
-      this.configService.get<string>('JWT_ACCESS_SECRET');
+    const refreshSecret = this.getRefreshSecret();
     let payload: JwtAuthPayload;
     try {
       payload = this.jwtService.verify<JwtAuthPayload>(refreshToken, {
@@ -348,8 +353,7 @@ export class AuthService {
       const accessSecret =
         this.configService.get<string>('JWT_ACCESS_SECRET') ||
         this.configService.get<string>('JWT_SECRET');
-      const refreshSecret =
-        this.configService.get<string>('JWT_REFRESH_SECRET') || accessSecret;
+      const refreshSecret = this.getRefreshSecret();
 
       let payload: JwtAuthPayload | null = null;
       // 1. Intentar verificar primero como Refresh Token (flujo cookie preferido)

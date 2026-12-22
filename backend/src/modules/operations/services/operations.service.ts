@@ -399,11 +399,20 @@ export class OperationsService {
             empresaId,
             contratoId: contrato.id,
           },
-          select: { id: true },
+          select: { id: true, estado: true },
         });
         if (!solicitud) {
           throw new BadRequestException(
             'La solicitud de despacho no pertenece a la empresa o al contrato indicado',
+          );
+        }
+        if (
+          solicitud.estado === EstadoSolicitudOperativa.COMPLETADA ||
+          solicitud.estado === EstadoSolicitudOperativa.CANCELADA ||
+          solicitud.estado === EstadoSolicitudOperativa.RECHAZADA
+        ) {
+          throw new BadRequestException(
+            `La solicitud de despacho ya está ${solicitud.estado}.`,
           );
         }
       }
@@ -429,6 +438,50 @@ export class OperationsService {
           throw new BadRequestException(
             'La cantidad a despachar debe ser un entero mayor a cero.',
           );
+        }
+
+        // Solo se despacha lo contratado, y solo equipos aptos y con existencia.
+        if (
+          Array.isArray(contrato.items) &&
+          contrato.items.length > 0 &&
+          !contrato.items.some((it) => it.equipoId === equipo.id)
+        ) {
+          throw new BadRequestException(
+            `El equipo ${equipo.modelo} no forma parte del contrato ${contrato.codigo}.`,
+          );
+        }
+        const estadosNoAptos: string[] = [
+          EstadoEquipo.BAJA,
+          EstadoEquipo.FUERA_DE_SERVICIO,
+          EstadoEquipo.EN_MANTENIMIENTO,
+          EstadoEquipo.MANTENIMIENTO,
+          EstadoEquipo.EN_INSPECCION,
+        ];
+        if (estadosNoAptos.includes(equipo.estado)) {
+          throw new BadRequestException(
+            `El equipo ${equipo.modelo} no puede despacharse: estado ${equipo.estado}.`,
+          );
+        }
+        const reservadoParaContrato = Boolean(
+          (contrato.reservas || []).some((r) => r.equipoId === equipo.id),
+        );
+        if (!reservadoParaContrato) {
+          if (
+            equipo.tipoControl === TipoControlEquipo.SERIALIZADO &&
+            equipo.estado !== EstadoEquipo.DISPONIBLE
+          ) {
+            throw new BadRequestException(
+              `El equipo ${equipo.modelo} no está disponible (estado ${equipo.estado}).`,
+            );
+          }
+          if (
+            equipo.tipoControl !== TipoControlEquipo.SERIALIZADO &&
+            (equipo.cantidadDisponible ?? equipo.cantidadTotal ?? 0) < cantDespachada
+          ) {
+            throw new BadRequestException(
+              `Existencia insuficiente de ${equipo.modelo}: disponibles ${equipo.cantidadDisponible ?? 0}, solicitadas ${cantDespachada}.`,
+            );
+          }
         }
 
         if (tx.detalleDespacho?.findMany) {
@@ -749,12 +802,39 @@ export class OperationsService {
             empresaId,
             contratoId: contrato.id,
           },
-          select: { id: true },
+          select: { id: true, estado: true },
         });
         if (!solicitud) {
           throw new BadRequestException(
             'La solicitud de retorno no pertenece a la empresa o al contrato indicado',
           );
+        }
+        if (
+          solicitud.estado === EstadoSolicitudOperativa.COMPLETADA ||
+          solicitud.estado === EstadoSolicitudOperativa.CANCELADA ||
+          solicitud.estado === EstadoSolicitudOperativa.RECHAZADA
+        ) {
+          throw new BadRequestException(
+            `La solicitud de retorno ya está ${solicitud.estado}.`,
+          );
+        }
+      }
+
+      const equipoIdsRetorno = items.map((i) => i.equipoId);
+      if (new Set(equipoIdsRetorno).size !== equipoIdsRetorno.length) {
+        throw new BadRequestException(
+          'Un mismo equipo no puede aparecer dos veces en el retorno.',
+        );
+      }
+      for (const item of items) {
+        const sanas = item.cantidadBuenEstado;
+        if (sanas !== undefined && sanas !== null) {
+          const maxSanas = (item.cantidadRetornada ?? 1) - (item.cantidadDañada || 0);
+          if (!Number.isInteger(sanas) || sanas < 0 || sanas > maxSanas) {
+            throw new BadRequestException(
+              'Las unidades en buen estado no pueden superar las recibidas menos las dañadas.',
+            );
+          }
         }
       }
 
@@ -854,6 +934,12 @@ export class OperationsService {
             );
 
             const pendienteRetorno = totalDespachado - totalRetornado;
+            // Sin despacho previo no puede haber retorno (evita inflar inventario).
+            if (totalDespachado <= 0) {
+              throw new BadRequestException(
+                `El equipo ${equipo.modelo} no tiene despachos registrados en este contrato.`,
+              );
+            }
             if (totalDespachado > 0 && pendienteRetorno <= 0) {
               throw new BadRequestException(
                 `Doble retorno rechazado: el equipo ya fue devuelto en su totalidad para este contrato (${totalRetornado}/${totalDespachado}).`,
@@ -903,6 +989,12 @@ export class OperationsService {
             typeof actaRetornoData.fechaRecepcionFisica === 'string'
           ? new Date(String(actaRetornoData.fechaRecepcionFisica))
           : new Date();
+      if (Number.isNaN(fechaRecepcionFisica.getTime())) {
+        throw new BadRequestException('La fecha de devolución no es válida.');
+      }
+      if (fechaRecepcionFisica.getTime() > Date.now() + 86400000) {
+        throw new BadRequestException('La fecha de devolución no puede estar en el futuro.');
+      }
 
       const codigoRetorno = await this.numberingService.next(tx, {
         empresaId,

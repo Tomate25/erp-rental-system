@@ -1,7 +1,9 @@
+import { BadRequestException } from '@nestjs/common';
 import {
   nextFromActiveSerieDocumento,
   nextSequenceValue,
 } from '../../../common/utils/numbering.util';
+import { assertFechaContableAbierta } from './periodo-contable.util';
 
 /**
  * Catálogo oficial BM Construcciones S.A. — Cuentas de detalle (nivel 4)
@@ -240,6 +242,17 @@ export async function registrarAsientoAutomaticoInTx(
     return null;
   }
 
+  await assertFechaContableAbierta(tx, params.empresaId, params.fecha || new Date());
+
+  const negativa = params.partidas.find(
+    (p) => Number(p.debe || 0) < 0 || Number(p.haber || 0) < 0,
+  );
+  if (negativa) {
+    throw new BadRequestException(
+      `El asiento ${params.documentoReferencia} contiene importes negativos en la cuenta ${negativa.cuentaCodigo}.`,
+    );
+  }
+
   const lineasValidas = params.partidas
     .map((p) => ({
       cuentaCodigo: p.cuentaCodigo,
@@ -276,6 +289,11 @@ export async function registrarAsientoAutomaticoInTx(
   );
   const diff = round2Accounting(totalDebe - totalHaber);
   const cuadrado = Math.abs(diff) <= 0.05;
+  if (!cuadrado) {
+    throw new BadRequestException(
+      `El asiento ${params.documentoReferencia} no cuadra (debe ${totalDebe.toFixed(2)} / haber ${totalHaber.toFixed(2)}).`,
+    );
+  }
 
   const fechaAsiento = params.fecha || new Date();
   const anio = fechaAsiento.getFullYear();

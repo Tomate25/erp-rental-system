@@ -38,8 +38,10 @@ async function main() {
   console.log(`📦 Registros leídos de ${path.basename(JSON_PATH)}: ${clientesData.length}`);
 
   const dbUrl =
-    process.env.DATABASE_URL ||
-    'postgresql://postgres:7Hncl05dpakbMWpcoz9JpJJBhrckls4P_C5KPa0Rn3MjOPPaskm8p9yotj1lJics@localhost:5432/erp_dev?schema=public';
+    process.env.DATABASE_URL ??
+  (() => {
+    throw new Error('DATABASE_URL no está definida');
+  })();
 
   const client = new Client({ connectionString: dbUrl });
   await client.connect();

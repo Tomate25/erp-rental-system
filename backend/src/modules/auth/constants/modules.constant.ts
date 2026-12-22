@@ -365,7 +365,7 @@ export function isAdminOnlyUserPasswordChangeRoute(
     .replace(/^api\/v\d+\//i, '')
     .toLowerCase();
 
-  return /^users\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/password$/.test(
+  return /^users\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/password\/*$/.test(
     cleaned,
   );
 }

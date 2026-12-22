@@ -6,9 +6,24 @@ import * as path from 'path';
 
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
+// Borra datos operativos de forma masiva: nunca debe ejecutarse en producción
+// ni sin confirmación explícita.
+if (
+  process.env.NODE_ENV === 'production' ||
+  /erp_prod/i.test(process.env.DATABASE_URL || '') ||
+  process.env.CONFIRM_CLEAN_DATABASE !== 'SI_BORRAR_DATOS'
+) {
+  console.error(
+    'Abortado: defina CONFIRM_CLEAN_DATABASE=SI_BORRAR_DATOS y use una base distinta de producción.',
+  );
+  process.exit(1);
+}
+
 const connectionString =
-  process.env.DATABASE_URL ||
-  'postgresql://postgres:postgres@localhost:5432/erp_dev?schema=public';
+  process.env.DATABASE_URL ??
+  (() => {
+    throw new Error('DATABASE_URL no está definida');
+  })();
 const pool = new Pool({ connectionString });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });

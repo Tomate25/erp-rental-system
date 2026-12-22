@@ -525,6 +525,17 @@ describe('Accounting tenant isolation and new features', () => {
         if (idx >= 0) createdStore[idx] = { ...createdStore[idx], ...data };
         return createdStore[idx];
       }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const idx = createdStore.findIndex(
+          (a) =>
+            a.id === where.id &&
+            a.empresaId === where.empresaId &&
+            (!where.estado?.not || a.estado !== where.estado.not),
+        );
+        if (idx < 0) return { count: 0 };
+        createdStore[idx] = { ...createdStore[idx], ...data };
+        return { count: 1 };
+      }),
     };
 
     // Rechaza asiento descuadrado

@@ -3,11 +3,13 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
-  Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../auth/guards/roles.guard';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 import { CommissionsV2Service } from '../services/commissions-v2.service';
 import {
@@ -18,11 +20,14 @@ import {
 } from '../dto/comisiones-v2.dto';
 
 @Controller('commissions/v2')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'RRHH')
 export class CommissionsV2Controller {
   constructor(private readonly commissionsV2Service: CommissionsV2Service) {}
 
   @Post('seed-defaults')
+  @Roles('ADMIN')
+  @StrictRoles()
   async seedDefaults(@GetUser('empresaId') empresaId: string, @GetUser('id') usuarioId: string) {
     return this.commissionsV2Service.seedDefaultPlans(empresaId, usuarioId);
   }
@@ -33,6 +38,8 @@ export class CommissionsV2Controller {
   }
 
   @Post('planes')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async createPlan(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -42,6 +49,8 @@ export class CommissionsV2Controller {
   }
 
   @Post('asignar')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async assignPlan(
     @GetUser('empresaId') empresaId: string,
     @Body() dto: AssignPlanDto,
@@ -62,8 +71,8 @@ export class CommissionsV2Controller {
   async generarLiquidacion(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Body('periodoId') periodoId: string,
-    @Body('vendedorId') vendedorId: string,
+    @Body('periodoId', ParseUUIDPipe) periodoId: string,
+    @Body('vendedorId', ParseUUIDPipe) vendedorId: string,
   ) {
     return this.commissionsV2Service.generarLiquidacion(empresaId, periodoId, vendedorId, usuarioId);
   }
@@ -72,16 +81,18 @@ export class CommissionsV2Controller {
   async marcarRevisado(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.commissionsV2Service.marcarRevisado(empresaId, id, usuarioId);
   }
 
   @Post('liquidaciones/:id/aprobar')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async aprobarLiquidacion(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.commissionsV2Service.aprobarLiquidacion(empresaId, id, usuarioId);
   }
@@ -90,17 +101,19 @@ export class CommissionsV2Controller {
   async solicitarAjuste(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') liquidacionId: string,
+    @Param('id', ParseUUIDPipe) liquidacionId: string,
     @Body() dto: SolicitarAjusteDto,
   ) {
     return this.commissionsV2Service.solicitarAjuste(empresaId, liquidacionId, dto, usuarioId);
   }
 
   @Post('ajustes/:id/aprobar')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async aprobarAjuste(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') ajusteId: string,
+    @Param('id', ParseUUIDPipe) ajusteId: string,
   ) {
     return this.commissionsV2Service.aprobarAjuste(empresaId, ajusteId, usuarioId);
   }

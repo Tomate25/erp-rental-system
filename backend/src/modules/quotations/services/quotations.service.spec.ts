@@ -1511,8 +1511,9 @@ describe('QuotationsService', () => {
         items: [{ equipoId: 'eq-1', cantidad: 1, dias: 2 }],
       };
 
+      // Mensaje genérico: no revela si la empresa existe.
       await expect(service.createPublic(dto as any)).rejects.toThrow(
-        NotFoundException,
+        'No fue posible registrar la solicitud',
       );
     });
 

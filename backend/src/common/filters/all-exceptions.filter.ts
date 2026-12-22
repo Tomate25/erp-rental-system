@@ -19,6 +19,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: unknown = 'Error interno del servidor';
+    const safePath = safeRequestPath(request);
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -58,14 +59,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
     ) {
       status = HttpStatus.FORBIDDEN;
       this.logger.warn(
-        `Solicitud bloqueada por política CORS en [${request.method}] ${request.url}: ${exception.message}`,
+        `Solicitud bloqueada por política CORS en [${request.method}] ${safePath}: ${exception.message}`,
       );
       message = exception.message;
     } else {
       // Error no controlado (500)
       const err = exception instanceof Error ? exception : undefined;
       this.logger.error(
-        `Excepción no controlada en [${request.method}] ${request.url}: ${err?.message || 'Error desconocido'}`,
+        `Excepción no controlada en [${request.method}] ${safePath}: ${err?.message || 'Error desconocido'}`,
         err?.stack,
       );
       message =
@@ -76,9 +77,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
       statusCode: status,
       message,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: safePath,
     });
   }
+}
+
+/**
+ * Ruta sin query string y con segmentos largos (tokens públicos, ids) enmascarados,
+ * para que logs y respuestas no expongan secretos de la URL.
+ */
+export function safeRequestPath(request: Request): string {
+  const raw = String(request?.originalUrl || request?.url || '').split('?')[0];
+  return raw
+    .split('/')
+    .map((seg) => (seg.length >= 24 ? ':param' : seg))
+    .join('/');
 }
 
 /**

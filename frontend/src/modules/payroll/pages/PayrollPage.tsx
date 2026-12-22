@@ -38,6 +38,13 @@ import type {
 } from '../services/payroll.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
 
+/** Celda CSV escapada y sin fórmulas ejecutables al abrirse en Excel. */
+const csvText = (value: unknown): string => {
+  const s = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
 const MESES_ES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
 export const PayrollPage: React.FC = () => {
@@ -499,12 +506,12 @@ export const PayrollPage: React.FC = () => {
       const totPat = Number(item.costoPatronal || inssP + inatec);
 
       return [
-        `"${emp.codigo || ''}"`,
-        `"${(emp.nombres || '') + ' ' + (emp.apellidos || '')}"`,
-        `"${emp.cedula || ''}"`,
-        `"${emp.numeroInss || ''}"`,
-        `"${emp.cargo || ''}"`,
-        `"${emp.areaContable || ''}"`,
+        csvText(emp.codigo),
+        csvText((emp.nombres || '') + ' ' + (emp.apellidos || '')),
+        csvText(emp.cedula),
+        csvText(emp.numeroInss),
+        csvText(emp.cargo),
+        csvText(emp.areaContable),
         salMensual.toFixed(2),
         item.diasTrabajados || 15,
         salQ.toFixed(2),

@@ -94,6 +94,19 @@ const APPROVAL_PENDING_STATES = new Set<EstadoCotizacion>([
   EstadoCotizacion.EN_REVISION,
 ]);
 
+/** Una cotización nueva solo puede nacer en un estado previo a la aprobación. */
+function resolveInitialQuotationState(
+  requested?: EstadoCotizacion | null,
+): EstadoCotizacion {
+  if (!requested) return EstadoCotizacion.BORRADOR;
+  if (!APPROVAL_PENDING_STATES.has(requested)) {
+    throw new BadRequestException(
+      `Una cotización nueva no puede crearse en estado ${requested}.`,
+    );
+  }
+  return requested;
+}
+
 @Injectable()
 export class QuotationsService {
   constructor(
@@ -1035,6 +1048,8 @@ export class QuotationsService {
         effectiveSucursalId = defaultBranch?.id;
       }
 
+      await this.assertPromocionEnEmpresa(tx, createDto.promocionId, empresaId);
+
       // Número por empresa, atómico y dentro de la misma transacción.
       const numeroCotizacion = await nextQuoteNumber(tx, empresaId, effectiveSucursalId, usuarioId);
 
@@ -1087,7 +1102,7 @@ export class QuotationsService {
           descuentoPromocional: createDto.descuentoPromocional
             ? assertNonNegative(createDto.descuentoPromocional, 'descuentoPromocional')
             : 0,
-          estado: createDto.estado || EstadoCotizacion.BORRADOR,
+          estado: resolveInitialQuotationState(createDto.estado),
           items: {
             create: processedItems,
           },
@@ -1143,8 +1158,8 @@ export class QuotationsService {
           where: { id: createDto.empresaId },
         });
         if (!empresa) {
-          throw new NotFoundException(
-            `La empresa con ID ${createDto.empresaId} no existe.`,
+          throw new BadRequestException(
+            'No fue posible registrar la solicitud de cotización.',
           );
         }
       } else {
@@ -1179,23 +1194,17 @@ export class QuotationsService {
         sucursalId = firstSucursal?.id;
       }
 
-      let cliente = await tx.cliente.findFirst({
-        where: {
-          emailFacturacion: createDto.email,
+      // Una solicitud anónima nunca se vincula a un cliente existente por correo:
+      // hacerlo permitiría suplantar al cliente y exponer sus datos fiscales.
+      // El personal concilia el prospecto con el cliente real durante la revisión.
+      const cliente = await tx.cliente.create({
+        data: {
           empresaId: empresa.id,
+          nombre: createDto.atencion || 'Solicitante Público',
+          emailFacturacion: createDto.email,
+          telefono: createDto.telefono,
         },
       });
-
-      if (!cliente) {
-        cliente = await tx.cliente.create({
-          data: {
-            empresaId: empresa.id,
-            nombre: createDto.atencion || 'Solicitante Público',
-            emailFacturacion: createDto.email,
-            telefono: createDto.telefono,
-          },
-        });
-      }
 
       const calculation = await this.processAndValidateQuotationItems(
         tx,
@@ -1342,15 +1351,12 @@ export class QuotationsService {
               direccion: cotizacion.empresa.direccion,
             }
           : null,
-        cliente: cotizacion.cliente
-          ? {
-              nombre: cotizacion.cliente.nombre,
-              razonSocial: cotizacion.cliente.razonSocial,
-              rfc: cotizacion.cliente.rfc,
-              telefono: cotizacion.cliente.telefono,
-              emailFacturacion: cotizacion.cliente.emailFacturacion,
-            }
-          : null,
+        // Solo se devuelven los datos que el propio solicitante envió.
+        cliente: {
+          nombre: createDto.atencion || 'Solicitante Público',
+          emailFacturacion: createDto.email,
+          telefono: createDto.telefono ?? null,
+        },
         items: Array.isArray(cotizacion.items)
           ? cotizacion.items.map((item) => ({
               descripcion: item.descripcion,
@@ -1849,7 +1855,11 @@ export class QuotationsService {
       const frontendUrl = (
         process.env.FRONTEND_PUBLIC_URL || 'http://localhost:5173'
       ).replace(/\/$/, '');
-      const tokenPublico = cotizacion.tokenPublico || crypto.randomUUID();
+      // Un enlace revocado nunca se reactiva: se emite uno nuevo.
+      const tokenPublico =
+        cotizacion.tokenPublico && !cotizacion.tokenPublicoRevocado
+          ? cotizacion.tokenPublico
+          : crypto.randomUUID();
       const emailParams = {
         empresaNombre:
           cotizacion.empresa?.nombre || 'BM Construcciones',
@@ -1935,7 +1945,10 @@ export class QuotationsService {
           `Solo cotizaciones en borrador, pendientes o en revisión interna pueden ser aprobadas internamente. Estado actual: ${cotizacion.estado}.`,
         );
       }
-      const tokenPublico = cotizacion.tokenPublico || randomUUID();
+      const tokenPublico =
+        cotizacion.tokenPublico && !cotizacion.tokenPublicoRevocado
+          ? cotizacion.tokenPublico
+          : randomUUID();
       const updated = await tx.cotizacion.update({
         where: { id: cotizacion.id },
         data: {
@@ -3217,6 +3230,72 @@ export class QuotationsService {
     };
   }
 
+  private async assertPromocionEnEmpresa(
+    tx: Prisma.TransactionClient,
+    promocionId: string | null | undefined,
+    empresaId: string,
+  ) {
+    if (!promocionId || !tx.promocion?.findFirst) return;
+    const promocion = await tx.promocion.findFirst({
+      where: { id: promocionId, empresaId },
+      select: { id: true },
+    });
+    if (!promocion) {
+      throw new BadRequestException('La promoción indicada no existe en la empresa.');
+    }
+  }
+
+  /**
+   * Estados que el personal puede fijar manualmente por PATCH. ENVIADA, VISTA,
+   * ACEPTADA, CONVERTIDA_A_CONTRATO, FACTURADA, VENCIDA y CANCELADA solo se
+   * alcanzan mediante sus flujos dedicados (envío, enlace público, contrato,
+   * facturación, vencimiento y cancelación).
+   */
+  private assertInternalStateTransition(
+    currentEstado: EstadoCotizacion,
+    targetEstado: EstadoCotizacion | undefined,
+    user?: {
+      roles?: Array<string | { nombre?: string; rol?: { nombre?: string } }>;
+    },
+  ) {
+    if (!targetEstado || targetEstado === currentEstado) return;
+
+    const terminal: EstadoCotizacion[] = [
+      EstadoCotizacion.ACEPTADA,
+      EstadoCotizacion.CONVERTIDA_A_CONTRATO,
+      EstadoCotizacion.FACTURADA,
+      EstadoCotizacion.CANCELADA,
+    ];
+    if (terminal.includes(currentEstado)) {
+      throw new BadRequestException(
+        `No se puede cambiar el estado de una cotización ${currentEstado}.`,
+      );
+    }
+
+    const allowedTargets: EstadoCotizacion[] = [
+      EstadoCotizacion.BORRADOR,
+      EstadoCotizacion.PENDIENTE,
+      EstadoCotizacion.EN_REVISION,
+      EstadoCotizacion.RECHAZADA,
+    ];
+    if (!allowedTargets.includes(targetEstado)) {
+      throw new BadRequestException(
+        `El estado ${targetEstado} no puede asignarse manualmente; use el flujo correspondiente.`,
+      );
+    }
+
+    if (targetEstado === EstadoCotizacion.RECHAZADA) {
+      const roles = (user?.roles || []).map((r) =>
+        String(typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || '').toUpperCase(),
+      );
+      if (user && !roles.includes('ADMIN') && !roles.includes('GERENTE')) {
+        throw new ForbiddenException(
+          'Solo Gerencia o Administración pueden devolver una cotización.',
+        );
+      }
+    }
+  }
+
   async update(
     id: string,
     updateDto: UpdateQuotationDto,
@@ -3253,6 +3332,7 @@ export class QuotationsService {
       previousEstado = current.estado;
 
       this.assertAdvisorOwnership(current, user, 'modificar');
+      this.assertInternalStateTransition(current.estado, updateDto.estado, user);
 
       if (updateDto.asesorId && user?.id) {
         const roles = (user.roles || []).map((r) =>
@@ -3433,6 +3513,10 @@ export class QuotationsService {
         usuarioId,
         existing.asesorId,
       );
+
+      if (updateDto.promocionId) {
+        await this.assertPromocionEnEmpresa(tx, updateDto.promocionId, empresaId);
+      }
 
       let resolvedVendedorId: string | null | undefined = undefined;
       const targetAsesorId = effectiveAsesorId || existing.asesorId;

@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -33,6 +34,7 @@ export class TramoInputDto {
 
   @IsNumber()
   @Min(0)
+  @Max(100)
   porcentaje: number;
 }
 

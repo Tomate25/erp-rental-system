@@ -106,12 +106,14 @@ export class ClientsController {
     @Body() updateClientDto: UpdateClientDto,
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
+    @GetUser('roles') roles?: string[],
   ) {
     const data = await this.clientsService.update(
       id,
       updateClientDto,
       empresaId,
       usuarioId,
+      roles || [],
     );
     return {
       success: true,

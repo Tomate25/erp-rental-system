@@ -6,6 +6,22 @@ import {
 } from '@nestjs/common';
 import { TipoDocumentoSerie, TipoFactura } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { assertSinCierresVigentes } from '../utils/periodo-contable.util';
+
+/** Neutraliza fórmulas al abrir la exportación en Excel/QuickBooks (CSV injection). */
+function neutralizeFormula(value: unknown): string {
+  const s = String(value ?? '');
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
+function csvField(value: unknown): string {
+  return `"${neutralizeFormula(value).replace(/"/g, '""')}"`;
+}
+
+/** Los campos IIF van separados por tabuladores: se eliminan tabs y saltos de línea. */
+function iifField(value: unknown): string {
+  return neutralizeFormula(value).replace(/[\t\r\n]+/g, ' ');
+}
 import { NumberingService } from '../../numbering/services/numbering.service';
 import {
   getCatalogoOficial,
@@ -1227,11 +1243,11 @@ export class AccountingService {
 
           if (lIdx === 0) {
             lines.push(
-              `TRNS\t${p.numeroPoliza}\tGENERAL JOURNAL\t${dateStr}\t${accntName}\tClientes ERP\t${amount}\t${p.concepto}\t${className}`
+              `TRNS\t${iifField(p.numeroPoliza)}\tGENERAL JOURNAL\t${dateStr}\t${iifField(accntName)}\tClientes ERP\t${amount}\t${iifField(p.concepto)}\t${className}`
             );
           } else {
             lines.push(
-              `SPL\t${p.numeroPoliza}\tGENERAL JOURNAL\t${dateStr}\t${accntName}\t\t${amount}\t${l.concepto || p.concepto}\t${className}`
+              `SPL\t${iifField(p.numeroPoliza)}\tGENERAL JOURNAL\t${dateStr}\t${iifField(accntName)}\t\t${amount}\t${iifField(l.concepto || p.concepto)}\t${className}`
             );
           }
         });
@@ -1253,15 +1269,15 @@ export class AccountingService {
       for (const p of diario.polizas) {
         const dateStr = new Date(p.fecha).toISOString().split('T')[0];
         for (const l of p.lineas) {
-          const accntName = `"${mapQB.get(l.cuentaCodigo) || l.cuentaNombre}"`;
+          const accntName = csvField(mapQB.get(l.cuentaCodigo) || l.cuentaNombre);
           const deb = l.debe > 0 ? l.debe.toFixed(2) : '0.00';
           const cred = l.haber > 0 ? l.haber.toFixed(2) : '0.00';
-          const desc = `"${p.concepto.replace(/"/g, '""')}"`;
+          const desc = csvField(p.concepto);
           const className = l.sucursalId?.includes('ca') ? 'CENTROAMERICA' : 'KM10_5';
           const loc = l.sucursalId?.includes('ca') ? 'Centroamerica' : 'Km 10.5';
 
           rows.push(
-            `${p.numeroPoliza},${dateStr},${accntName},${deb},${cred},${desc},${className},${loc}`
+            `${csvField(p.numeroPoliza)},${dateStr},${accntName},${deb},${cred},${desc},${className},${loc}`
           );
         }
       }
@@ -2394,6 +2410,7 @@ export class AccountingService {
     usuarioId?: string,
   ) {
     this.requireEmpresa(empresaId);
+    await assertSinCierresVigentes(this.prisma, empresaId);
     const fechaCorte = this.parseFechaCorte(dto.fechaCorte);
     const catalogo = await this.loadCatalogoEmpresa(empresaId);
     const codeToName = new Map(catalogo.map((c) => [c.codigo, c.nombre]));
@@ -2490,6 +2507,7 @@ export class AccountingService {
     usuarioId?: string,
   ) {
     this.requireEmpresa(empresaId);
+    await assertSinCierresVigentes(this.prisma, empresaId);
     const fechaCorte = this.parseFechaCorte(dto.fechaCorte);
 
     for (const s of dto.saldos) {
@@ -2796,6 +2814,28 @@ export class AccountingService {
     const fecha = this.parseFechaCorte(dto.fecha);
     await this.assertFechaNoBloqueada(empresaId, fecha);
     const sucursalId = dto.sucursalId?.trim() || null;
+
+    // Clientes y sucursal referenciados deben pertenecer a la empresa.
+    const clienteIds = [
+      ...new Set(lineasProcesadas.map((l) => l.clienteId).filter(Boolean)),
+    ] as string[];
+    if (clienteIds.length > 0 && (this.prisma as any).cliente?.count) {
+      const n = await (this.prisma as any).cliente.count({
+        where: { id: { in: clienteIds }, empresaId },
+      });
+      if (n !== clienteIds.length) {
+        throw new BadRequestException('Uno o más clientes del asiento no pertenecen a la empresa.');
+      }
+    }
+    if (sucursalId && (this.prisma as any).sucursal?.findFirst) {
+      const suc = await (this.prisma as any).sucursal.findFirst({
+        where: { id: sucursalId, empresaId },
+        select: { id: true },
+      });
+      if (!suc) {
+        throw new BadRequestException('La sucursal no pertenece a la empresa.');
+      }
+    }
     const runInTx =
       typeof (this.prisma as any).$transaction === 'function'
         ? <T>(cb: (tx: any) => Promise<T>) => (this.prisma as any).$transaction(cb)
@@ -2868,6 +2908,15 @@ export class AccountingService {
     const motivoText = motivo?.trim() || 'Anulación solicitada por usuario contable';
 
     return this.prisma.$transaction(async (tx: any) => {
+      // Reclamo atómico: dos anulaciones simultáneas no generan dos reversiones.
+      const reclamo = await tx.asientoContable.updateMany({
+        where: { id: asiento.id, empresaId, estado: { not: 'ANULADO' } },
+        data: { estado: 'ANULADO' },
+      });
+      if (reclamo.count !== 1) {
+        throw new BadRequestException('Este asiento contable ya fue anulado.');
+      }
+
       const numeroReversion = await this.numberingService.next(tx, {
         empresaId,
         sucursalId: asiento.sucursalId || null,
@@ -2876,10 +2925,7 @@ export class AccountingService {
         usuarioId,
       });
 
-      const anulado = await tx.asientoContable.update({
-        where: { id: asiento.id },
-        data: { estado: 'ANULADO' },
-      });
+      const anulado = { ...asiento, estado: 'ANULADO', lineas: undefined };
 
       const reversion = await tx.asientoContable.create({
         data: {

@@ -15,7 +15,7 @@ describe('CxC & Numbering P0 Fixes - Unit Tests', () => {
     beforeEach(() => {
       mockPrisma = {
         cliente: {
-          findUnique: jest.fn().mockResolvedValue({ id: 'cli-1', nombre: 'Cliente Test', esRetenedor: false }),
+          findUnique: jest.fn().mockResolvedValue({ id: 'cli-1', empresaId: 'emp-1', nombre: 'Cliente Test', esRetenedor: false }),
         },
         sucursal: {
           findFirst: jest.fn(),
@@ -172,7 +172,7 @@ describe('CxC & Numbering P0 Fixes - Unit Tests', () => {
     beforeEach(() => {
       mockPrisma = {
         cliente: {
-          findUnique: jest.fn().mockResolvedValue({ id: 'cli-1', nombre: 'Cliente Test', esRetenedor: false }),
+          findUnique: jest.fn().mockResolvedValue({ id: 'cli-1', empresaId: 'emp-1', nombre: 'Cliente Test', esRetenedor: false }),
         },
         sucursal: {
           findFirst: jest.fn(),
@@ -257,6 +257,8 @@ describe('CxC & Numbering P0 Fixes - Unit Tests', () => {
         empresaId: 'emp-1',
         clienteId: 'cli-1',
         folio: 'FAC-001',
+        estadoCxc: 'PENDIENTE',
+        total: 1000,
         saldoPendiente: 1000,
       });
       mockPrisma.factura.update = jest.fn().mockResolvedValue({});
@@ -267,6 +269,7 @@ describe('CxC & Numbering P0 Fixes - Unit Tests', () => {
         fechaRecibo: '2026-11-10',
         montoEfectivoBancos: 900,
         otrasRetenciones: 100,
+        concepto: 'Retención municipal según constancia 123',
         metodoPago: MetodoPagoRecibo.TRANSFERENCIA,
         banco: '110203 - BANPRO 701-279-700',
         aplicarAutoFifo: false,

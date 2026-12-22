@@ -1,4 +1,4 @@
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
 import { FrecuenciaArreglo, MetodoAmortizacion } from '@prisma/client';
 
 export class SimularArregloDto {
@@ -7,14 +7,17 @@ export class SimularArregloDto {
   montoCapital: number;
 
   @IsNumber()
+  @Max(100)
   @Min(0)
   tasaInteresAnual: number; // Porcentaje anual (ej: 12%)
 
   @IsNumber()
+  @Max(25)
   @Min(0)
   porcentajeGastosAdmin: number; // Porcentaje administrativo (ej: 5%)
 
   @IsInt()
+  @Max(60)
   @Min(1)
   numeroCuotas: number;
 

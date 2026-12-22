@@ -8,10 +8,11 @@ import {
   Query,
   UseGuards,
   ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 
 import { CxcAntiguedadService } from '../services/cxc-antiguedad.service';
@@ -101,7 +102,7 @@ export class CxcController {
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION', 'COMERCIAL', 'VENDEDOR')
   async getEstadoCuenta(
     @GetUser('empresaId') empresaId: string,
-    @Param('clienteId') clienteId: string,
+    @Param('clienteId', ParseUUIDPipe) clienteId: string,
     @Query('moneda') moneda?: 'NIO' | 'USD',
     @Query('fechaDesde') fechaDesde?: string,
     @Query('fechaHasta') fechaHasta?: string,
@@ -147,9 +148,18 @@ export class CxcController {
   }
 
   @Post('tipo-cambio')
-  @Roles('ADMIN', 'CONTABILIDAD', 'GERENTE')
-  async setTipoCambio(@Body() dto: UpdateTipoCambioDto) {
-    const data = await this.tipoCambioService.registrarTasa(dto.fecha, dto.tasa);
+  @Roles('ADMIN')
+  @StrictRoles()
+  async setTipoCambio(
+    @Body() dto: UpdateTipoCambioDto,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.tipoCambioService.registrarTasa(
+      dto.fecha,
+      dto.tasa,
+      undefined,
+      usuarioId,
+    );
     return {
       success: true,
       data,
@@ -171,6 +181,7 @@ export class CxcController {
 
   @Patch('configuracion')
   @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async updateConfiguracion(
     @GetUser('empresaId') empresaId: string,
     @Body() dto: UpdateCxcConfigDto,
@@ -208,7 +219,7 @@ export class CxcController {
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION')
   async getReciboPorId(
     @GetUser('empresaId') empresaId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     const data = await this.recibosService.obtenerReciboPorId(empresaId, id);
     return {
@@ -233,10 +244,11 @@ export class CxcController {
 
   @Post('recibos/:id/anular')
   @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async anularRecibo(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body('motivo') motivo: string,
   ) {
     const data = await this.recibosService.anularRecibo(
@@ -288,7 +300,7 @@ export class CxcController {
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION')
   async getArregloPorId(
     @GetUser('empresaId') empresaId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     const data = await this.arreglosService.obtenerArregloPorId(empresaId, id);
     return {
@@ -299,6 +311,7 @@ export class CxcController {
 
   @Post('arreglos')
   @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async formalizarArreglo(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -313,10 +326,11 @@ export class CxcController {
 
   @Post('arreglos/:id/anular')
   @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async anularArreglo(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body('motivo') motivo: string,
   ) {
     const data = await this.arreglosService.anularArreglo(
@@ -333,10 +347,11 @@ export class CxcController {
 
   @Post('arreglos/:id/penalidad')
   @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async aplicarPenalidad(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     const data = await this.arreglosService.aplicarPenalidadIncumplimiento(
       empresaId,
@@ -377,7 +392,7 @@ export class CxcController {
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD', 'FACTURACION')
   async getNotaPorId(
     @GetUser('empresaId') empresaId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     const data = await this.notasService.obtenerNotaPorId(empresaId, id);
     return {
@@ -392,7 +407,17 @@ export class CxcController {
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
     @Body() dto: CreateNotaDto,
+    @GetUser('roles') roles?: string[],
   ) {
+    // Una nota de crédito condona cartera: requiere Contabilidad, Gerencia o Administración.
+    if (dto.tipoNota === TipoNotaCxc.CREDITO) {
+      const r = (roles || []).map((x) => String(x).toUpperCase());
+      if (!r.some((x) => ['ADMIN', 'GERENTE', 'CONTABILIDAD'].includes(x))) {
+        throw new ForbiddenException(
+          'Solo Contabilidad, Gerencia o Administración pueden emitir notas de crédito.',
+        );
+      }
+    }
     const data = await this.notasService.crearNota(empresaId, dto, usuarioId);
     return {
       success: true,
@@ -402,10 +427,11 @@ export class CxcController {
 
   @Post('notas/:id/anular')
   @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async anularNota(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body('motivo') motivo: string,
   ) {
     const data = await this.notasService.anularNota(

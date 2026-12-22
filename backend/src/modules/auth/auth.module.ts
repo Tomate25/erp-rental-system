@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { assertStrongJwtSecret } from './jwt-secret.util';
 
 @Module({
   imports: [
@@ -15,9 +16,16 @@ import { PrismaModule } from '../../prisma/prisma.module';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
-        const secret = configService.get<string>('JWT_ACCESS_SECRET');
-        if (!secret) {
-          throw new Error('JWT_ACCESS_SECRET environment variable is required');
+        const secret = assertStrongJwtSecret(
+          'JWT_ACCESS_SECRET',
+          configService.get<string>('JWT_ACCESS_SECRET'),
+        );
+        const refreshSecret = assertStrongJwtSecret(
+          'JWT_REFRESH_SECRET',
+          configService.get<string>('JWT_REFRESH_SECRET'),
+        );
+        if (refreshSecret === secret) {
+          throw new Error('JWT_REFRESH_SECRET debe ser distinto de JWT_ACCESS_SECRET');
         }
         return {
           secret,

@@ -5,6 +5,8 @@ import { TipoCambioService } from './tipo-cambio.service';
 import { CxcConfiguracionService } from './cxc-configuracion.service';
 import { EstadoNotaCxc, OrigenNotaCxc, TipoNotaCxc, TipoDocumentoSerie } from '@prisma/client';
 import { NumberingService } from '../../numbering/services/numbering.service';
+import { lockRowForUpdate } from '../../../common/utils/row-lock.util';
+import { assertFechaContableAbierta } from '../../accounting/utils/periodo-contable.util';
 
 @Injectable()
 export class CxcNotasService {
@@ -22,7 +24,7 @@ export class CxcNotasService {
     const cliente = await this.prisma.cliente.findUnique({
       where: { id: dto.clienteId },
     });
-    if (!cliente || ((cliente as any).empresaId && (cliente as any).empresaId !== empresaId)) {
+    if (!cliente || cliente.empresaId !== empresaId) {
       throw new NotFoundException(`Cliente con ID ${dto.clienteId} no encontrado`);
     }
 
@@ -36,8 +38,41 @@ export class CxcNotasService {
     if (Math.abs(subtotal + iva - total) > 0.05) {
       throw new BadRequestException('El total de la nota no coincide con la suma de subtotal + IVA');
     }
+    const ivaEsperado = Math.round(subtotal * 0.15 * 100) / 100;
+    if (iva !== 0 && Math.abs(iva - ivaEsperado) > 0.05) {
+      throw new BadRequestException(
+        `El IVA de la nota debe ser 0 o el 15% del subtotal (C$ ${ivaEsperado.toFixed(2)}).`,
+      );
+    }
 
     const tipoNota = dto.tipoNota || TipoNotaCxc.DEBITO;
+
+    // Una nota de crédito siempre reduce una factura concreta: sin referencia
+    // nacería pagada y condonaría cartera sin control.
+    if (tipoNota === TipoNotaCxc.CREDITO && !dto.facturaReferenciaId) {
+      throw new BadRequestException(
+        'La nota de crédito debe indicar la factura de referencia a la que se aplica.',
+      );
+    }
+
+    if (dto.facturaReferenciaId) {
+      const facRef = await this.prisma.factura.findFirst({
+        where: { id: dto.facturaReferenciaId, empresaId, clienteId: dto.clienteId },
+        select: { id: true },
+      });
+      if (!facRef) {
+        throw new NotFoundException('La factura de referencia no existe o no pertenece al cliente.');
+      }
+    }
+    if (dto.devolucionId) {
+      const dev = await this.prisma.devolucion.findFirst({
+        where: { id: dto.devolucionId, sucursal: { empresaId } },
+        select: { id: true },
+      });
+      if (!dev) {
+        throw new NotFoundException('La devolución de referencia no existe en la empresa.');
+      }
+    }
 
     const condicionPago = dto.condicionPago || 'CREDITO';
     const esContado = condicionPago === 'CONTADO';
@@ -77,6 +112,8 @@ export class CxcNotasService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFechaContableAbierta(tx, empresaId, new Date());
+
       const docTipo =
         tipoNota === TipoNotaCxc.DEBITO
           ? TipoDocumentoSerie.NOTA_DEBITO
@@ -120,13 +157,17 @@ export class CxcNotasService {
 
       // Si es Nota de Crédito con factura de referencia, validar y aplicar reducción de saldo
       if (tipoNota === TipoNotaCxc.CREDITO && dto.facturaReferenciaId) {
+        await lockRowForUpdate(tx, 'facturas', dto.facturaReferenciaId);
         const fac = await tx.factura.findUnique({ where: { id: dto.facturaReferenciaId } });
         if (
           !fac ||
-          ((fac as any).empresaId && (fac as any).empresaId !== empresaId) ||
-          ((fac as any).clienteId && (fac as any).clienteId !== dto.clienteId)
+          fac.empresaId !== empresaId ||
+          fac.clienteId !== dto.clienteId
         ) {
           throw new NotFoundException('La factura de referencia no existe o no pertenece al cliente.');
+        }
+        if (fac.estado === 'CANCELADA') {
+          throw new BadRequestException(`La factura ${fac.folio} está cancelada.`);
         }
         const saldoPrevio = Number(fac.saldoPendiente);
         if (total > saldoPrevio + 0.01) {
@@ -330,43 +371,47 @@ export class CxcNotasService {
   }
 
   async anularNota(empresaId: string, id: string, motivo: string, usuarioId?: string) {
-    const nota = await this.prisma.notaDebito.findFirst({
-      where: { id, empresaId },
-      include: {
-        reciboAplicaciones: {
-          include: {
-            reciboCaja: { select: { estado: true } },
-          },
-        },
-        arregloDocumentos: {
-          include: {
-            arreglo: true,
-          },
-        },
-        cliente: true,
-      },
-    });
-
-    if (!nota) {
-      throw new NotFoundException(`Nota con ID ${id} no encontrada`);
-    }
-    if (nota.estado === EstadoNotaCxc.ANULADA) {
-      throw new BadRequestException('La nota ya se encuentra anulada');
-    }
-    const recibosActivos = (nota.reciboAplicaciones || []).filter(
-      (r: any) => !r.reciboCaja || r.reciboCaja.estado !== 'ANULADO',
-    );
-    if (recibosActivos.length > 0) {
-      throw new BadRequestException('No se puede anular una nota que tiene abonos o pagos aplicados mediante Recibos de Caja');
-    }
-    const arreglosActivos = nota.arregloDocumentos.filter((a) => a.arreglo.estado !== 'ANULADO');
-    if (arreglosActivos.length > 0) {
-      throw new BadRequestException('No se puede anular una nota que está incorporada en un Arreglo de Pago activo');
-    }
-
     const config = await this.configService.obtenerConfiguracion(empresaId);
 
     return this.prisma.$transaction(async (tx) => {
+      // Bloqueo y relectura: dos anulaciones simultáneas no pueden restaurar el saldo dos veces.
+      await lockRowForUpdate(tx, 'notas_debito', id);
+      const nota = await tx.notaDebito.findFirst({
+        where: { id, empresaId },
+        include: {
+          reciboAplicaciones: {
+            include: {
+              reciboCaja: { select: { estado: true } },
+            },
+          },
+          arregloDocumentos: {
+            include: {
+              arreglo: true,
+            },
+          },
+          cliente: true,
+        },
+      });
+
+      if (!nota) {
+        throw new NotFoundException(`Nota con ID ${id} no encontrada`);
+      }
+      if (nota.estado === EstadoNotaCxc.ANULADA) {
+        throw new BadRequestException('La nota ya se encuentra anulada');
+      }
+      const recibosActivos = (nota.reciboAplicaciones || []).filter(
+        (r: any) => !r.reciboCaja || r.reciboCaja.estado !== 'ANULADO',
+      );
+      if (recibosActivos.length > 0) {
+        throw new BadRequestException('No se puede anular una nota que tiene abonos o pagos aplicados mediante Recibos de Caja');
+      }
+      const arreglosActivos = (nota.arregloDocumentos || []).filter((a) => a.arreglo.estado !== 'ANULADO');
+      if (arreglosActivos.length > 0) {
+        throw new BadRequestException('No se puede anular una nota que está incorporada en un Arreglo de Pago activo');
+      }
+
+      await assertFechaContableAbierta(tx, empresaId, new Date());
+
       const notaActualizada = await tx.notaDebito.update({
         where: { id },
         data: {
@@ -377,7 +422,13 @@ export class CxcNotasService {
 
       // Si fue una NC que redujo saldo de una factura, restaurar el saldo de la factura
       if (nota.tipoNota === TipoNotaCxc.CREDITO && nota.facturaReferenciaId) {
+        await lockRowForUpdate(tx, 'facturas', nota.facturaReferenciaId);
         const fac = await tx.factura.findUnique({ where: { id: nota.facturaReferenciaId } });
+        if (fac?.estado === 'CANCELADA') {
+          throw new BadRequestException(
+            `La factura ${fac.folio} está cancelada; no se puede reabrir su saldo.`,
+          );
+        }
         if (fac) {
           const nuevoSaldo = Math.min(
             Number(fac.total),

@@ -11,7 +11,7 @@ import {
 import { AccountingService } from '../services/accounting.service';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 import {
   AnularAsientoDto,
@@ -28,12 +28,13 @@ export class AccountingController {
   constructor(private readonly accountingService: AccountingService) {}
 
   // --- CATÁLOGO OFICIAL DE CUENTAS BM CONSTRUCCIONES (119 Cuentas Detalle / 163 Nodos) ---
-  // Accesible como catálogo base estándar para toda la aplicación
+  // Catálogo de la empresa autenticada (nunca se acepta empresaId desde la URL)
   @Get('catalogo')
+  @UseGuards(JwtAuthGuard)
   async getCatalogoCuentas(
+    @GetUser('empresaId') empresaId: string,
     @Query('nivel') nivel?: string,
     @Query('q') q?: string,
-    @Query('empresaId') empresaId?: string,
   ) {
     const data = await this.accountingService.getCatalogoCuentas(
       nivel ? Number(nivel) : undefined,
@@ -273,6 +274,7 @@ export class AccountingController {
   @Post('asientos/:id/anular')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @StrictRoles()
   async anularAsientoManual(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -323,6 +325,7 @@ export class AccountingController {
   @Post('cierres')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @StrictRoles()
   async crearCierreContable(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -342,7 +345,8 @@ export class AccountingController {
 
   @Post('cierres/:id/reabrir')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async reabrirCierreContable(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -364,6 +368,7 @@ export class AccountingController {
   @Post('cierres/:id/recerrar')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @StrictRoles()
   async recerrarCierreContable(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,

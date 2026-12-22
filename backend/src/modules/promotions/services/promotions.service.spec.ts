@@ -24,6 +24,13 @@ describe('PromotionsService', () => {
     cotizacion: {
       count: jest.fn(),
     },
+    // Todos los ids consultados pertenecen a la empresa.
+    producto: {
+      count: jest.fn(async ({ where }) => where.id.in.length),
+    },
+    equipo: {
+      count: jest.fn(async ({ where }) => where.id.in.length),
+    },
     auditoria: {
       create: jest.fn().mockResolvedValue({ id: 'aud-1' }),
     },
@@ -32,6 +39,23 @@ describe('PromotionsService', () => {
 
   const empresaId = 'emp-1';
   const usuarioId = 'usr-1';
+
+  it('rechaza productos de otra empresa en los items de la promoción', async () => {
+    mockPrisma.producto.count.mockResolvedValueOnce(0);
+    mockPrisma.promocion.findFirst.mockResolvedValue(null);
+    const svc = new PromotionsService(mockPrisma as any);
+    await expect(
+      svc.create(
+        {
+          codigo: 'X',
+          nombre: 'X',
+          items: [{ productoId: 'ajeno', cantidad: 1 }],
+        } as any,
+        empresaId,
+        usuarioId,
+      ),
+    ).rejects.toThrow('no pertenecen a la empresa');
+  });
 
   beforeEach(async () => {
     jest.clearAllMocks();

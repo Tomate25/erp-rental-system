@@ -1,5 +1,16 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { TipoDocumentoSerie } from '@prisma/client';
+import { lockRowForUpdate } from '../../../common/utils/row-lock.util';
+import { assertFechaContableAbierta } from '../../accounting/utils/periodo-contable.util';
+
+/** Proporción máxima del recibo que puede justificarse como "otras retenciones". */
+const MAX_PROPORCION_OTRAS_RETENCIONES = 0.1;
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateReciboCajaDto } from '../dto/create-recibo-caja.dto';
 import { TipoCambioService } from './tipo-cambio.service';
@@ -69,6 +80,56 @@ export class CxcRecibosService {
     return `${prefijo}-${String(siguiente).padStart(5, '0')}`;
   }
 
+  private async bloquearYVerificarSaldos(
+    tx: any,
+    aplicaciones: Array<{
+      tipoDocumento: 'FACTURA' | 'NOTA_DEBITO' | 'CUOTA_ARREGLO';
+      documentoId: string;
+      folio: string;
+      saldoAnterior: number;
+    }>,
+  ) {
+    const ordenadas = [...aplicaciones].sort((a, b) =>
+      `${a.tipoDocumento}:${a.documentoId}`.localeCompare(`${b.tipoDocumento}:${b.documentoId}`),
+    );
+    for (const app of ordenadas) {
+      let saldoActual: number | null = null;
+      if (app.tipoDocumento === 'FACTURA') {
+        await lockRowForUpdate(tx, 'facturas', app.documentoId);
+        const f = await tx.factura?.findUnique?.({
+          where: { id: app.documentoId },
+          select: { saldoPendiente: true },
+        });
+        saldoActual = f ? Number(f.saldoPendiente) : null;
+      } else if (app.tipoDocumento === 'NOTA_DEBITO') {
+        await lockRowForUpdate(tx, 'notas_debito', app.documentoId);
+        const n = await tx.notaDebito?.findUnique?.({
+          where: { id: app.documentoId },
+          select: { saldoPendiente: true },
+        });
+        saldoActual = n ? Number(n.saldoPendiente) : null;
+      } else {
+        const c = await tx.arregloPagoCuota?.findUnique?.({
+          where: { id: app.documentoId },
+          select: { saldoCuota: true, arregloId: true },
+        });
+        if (c?.arregloId) {
+          await lockRowForUpdate(tx, 'arreglos_pago', c.arregloId);
+          const c2 = await tx.arregloPagoCuota.findUnique({
+            where: { id: app.documentoId },
+            select: { saldoCuota: true },
+          });
+          saldoActual = c2 ? Number(c2.saldoCuota) : null;
+        }
+      }
+      if (saldoActual !== null && Math.abs(saldoActual - app.saldoAnterior) > 0.009) {
+        throw new ConflictException(
+          `El saldo de ${app.folio} cambió mientras se registraba el recibo. Actualice e intente de nuevo.`,
+        );
+      }
+    }
+  }
+
   /**
    * Registra un nuevo Recibo de Caja con validación de retenciones, imputación (FIFO o manual),
    * sobrepagos a anticipo, concepto automático y asiento contable automático.
@@ -126,9 +187,13 @@ export class CxcRecibosService {
       }
     }
 
-    // 2. Tipo de cambio
+    // 2. Tipo de cambio: la tasa oficial registrada prevalece; solo se acepta una
+    // tasa enviada por el usuario cuando no existe tasa oficial para esa fecha.
     const tcInfo = await this.tipoCambioService.getTipoCambioHoy(dto.fechaRecibo);
-    const tasaBcn = dto.tipoCambioBcn && dto.tipoCambioBcn > 0 ? dto.tipoCambioBcn : tcInfo.tasa;
+    const tasaBcn =
+      !tcInfo.esOficialHoy && dto.tipoCambioBcn && dto.tipoCambioBcn > 0
+        ? dto.tipoCambioBcn
+        : tcInfo.tasa;
 
     const montoEfectivo = Number(dto.montoEfectivoBancos || 0);
     const montoRetIr = Number(dto.montoRetencionIr || 0);
@@ -138,6 +203,20 @@ export class CxcRecibosService {
     const totalLiquidado = montoEfectivo + montoRetIr + montoRetImi + otrasRet;
     if (totalLiquidado <= 0) {
       throw new BadRequestException('El importe total a liquidar en el recibo debe ser mayor a cero.');
+    }
+
+    // Las "otras retenciones" no pueden usarse para saldar cartera sin cobro real.
+    if (otrasRet > 0) {
+      if (!dto.concepto || !dto.concepto.trim()) {
+        throw new BadRequestException(
+          'Debe detallar en el concepto el origen y respaldo de las otras retenciones.',
+        );
+      }
+      if (otrasRet > Math.round(totalLiquidado * MAX_PROPORCION_OTRAS_RETENCIONES * 100) / 100) {
+        throw new BadRequestException(
+          `Las otras retenciones no pueden superar el ${MAX_PROPORCION_OTRAS_RETENCIONES * 100}% del total del recibo.`,
+        );
+      }
     }
 
     // 3. Determinar o preparar aplicaciones
@@ -261,15 +340,29 @@ export class CxcRecibosService {
       }
     } else {
       // Aplicación manual/seleccionada por el usuario
+      const documentosVistos = new Set<string>();
       for (const app of dto.aplicaciones) {
+        const claveDoc = `${app.tipoDocumento}:${app.documentoId}`;
+        if (documentosVistos.has(claveDoc)) {
+          throw new BadRequestException(
+            `El documento ${app.documentoId} aparece más de una vez en el recibo.`,
+          );
+        }
+        documentosVistos.add(claveDoc);
+
         if (app.tipoDocumento === 'FACTURA') {
           const fac = await this.prisma.factura.findUnique({ where: { id: app.documentoId } });
           if (
             !fac ||
-            ((fac as any).empresaId && (fac as any).empresaId !== empresaId) ||
-            ((fac as any).clienteId && (fac as any).clienteId !== dto.clienteId)
+            fac.empresaId !== empresaId ||
+            fac.clienteId !== dto.clienteId
           ) {
             throw new NotFoundException(`Factura ${app.documentoId} no encontrada para este cliente`);
+          }
+          if (fac.estado === 'CANCELADA' || !['PENDIENTE', 'PARCIAL'].includes(String(fac.estadoCxc))) {
+            throw new BadRequestException(
+              `La factura ${fac.folio} no admite cobros directos (estado ${fac.estadoCxc}). Si está en arreglo de pago, cobre la cuota del arreglo.`,
+            );
           }
           const saldoFac = Number(fac.saldoPendiente);
           const montoApp = Math.round(Math.min(saldoFac, Number(app.montoAplicar)) * 100) / 100;
@@ -291,10 +384,16 @@ export class CxcRecibosService {
           const nd = await this.prisma.notaDebito.findUnique({ where: { id: app.documentoId } });
           if (
             !nd ||
-            ((nd as any).empresaId && (nd as any).empresaId !== empresaId) ||
-            ((nd as any).clienteId && (nd as any).clienteId !== dto.clienteId)
+            nd.empresaId !== empresaId ||
+            nd.clienteId !== dto.clienteId ||
+            nd.tipoNota !== 'DEBITO'
           ) {
             throw new NotFoundException(`Nota de débito ${app.documentoId} no encontrada para este cliente`);
+          }
+          if (!['PENDIENTE', 'PARCIAL'].includes(String(nd.estado))) {
+            throw new BadRequestException(
+              `La nota ${nd.numeroNota} no admite cobros (estado ${nd.estado}).`,
+            );
           }
           const saldoNd = Number(nd.saldoPendiente);
           const montoApp = Math.round(Math.min(saldoNd, Number(app.montoAplicar)) * 100) / 100;
@@ -319,8 +418,8 @@ export class CxcRecibosService {
           });
           if (
             !cuota ||
-            (cuota.arreglo?.empresaId && cuota.arreglo.empresaId !== empresaId) ||
-            (cuota.arreglo?.clienteId && cuota.arreglo.clienteId !== dto.clienteId)
+            cuota.arreglo?.empresaId !== empresaId ||
+            cuota.arreglo?.clienteId !== dto.clienteId
           ) {
             throw new NotFoundException(`Cuota ${app.documentoId} no encontrada para este cliente`);
           }
@@ -351,6 +450,21 @@ export class CxcRecibosService {
         `El monto aplicado a documentos (C$ ${totalAplicado.toFixed(2)}) excede el importe total liquidado del recibo (C$ ${totalLiquidado.toFixed(2)}).`,
       );
     }
+    // Las retenciones de ley no pueden exceder su tasa sobre lo cobrado en facturas.
+    const baseFacturas = aplicacionesAProcesar
+      .filter((a) => a.tipoDocumento === 'FACTURA')
+      .reduce((s, a) => s + a.montoAplicar, 0);
+    if (montoRetIr > Math.round(baseFacturas * 0.02 * 100) / 100 + 0.05) {
+      throw new BadRequestException(
+        'La retención IR no puede superar el 2% del monto aplicado a facturas.',
+      );
+    }
+    if (montoRetImi > Math.round(baseFacturas * 0.01 * 100) / 100 + 0.05) {
+      throw new BadRequestException(
+        'La retención IMI no puede superar el 1% del monto aplicado a facturas.',
+      );
+    }
+
     const montoExcedenteAnticipo = Math.max(0, Math.round((totalLiquidado - totalAplicado) * 100) / 100);
 
     // 5. Redactar concepto automático profesional
@@ -383,6 +497,12 @@ export class CxcRecibosService {
 
     // 6. Transacción atómica de base de datos
     return this.prisma.$transaction(async (tx) => {
+      await assertFechaContableAbierta(tx, empresaId, dto.fechaRecibo);
+
+      // Bloquear cada documento y confirmar que su saldo no cambió desde la lectura:
+      // dos cobros simultáneos sobre la misma factura nunca deben sobrescribirse.
+      await this.bloquearYVerificarSaldos(tx, aplicacionesAProcesar);
+
       const numeroRecibo = await this.numberingService.next(tx, {
         empresaId,
         sucursalId: sucursalIdResuelto,
@@ -662,39 +782,53 @@ export class CxcRecibosService {
       throw new BadRequestException('Debe indicar el motivo de la anulación del recibo de caja.');
     }
 
-    const recibo = await this.prisma.reciboCaja.findUnique({
-      where: { id: reciboId },
-      include: {
-        aplicaciones: true,
-        anticiposGenerados: true,
-      },
-    });
-
-    if (!recibo || (recibo.empresaId && recibo.empresaId !== empresaId)) {
-      throw new NotFoundException('Recibo de caja no encontrado');
-    }
-    if (recibo.estado === 'ANULADO') throw new BadRequestException('El recibo de caja ya fue anulado previamente.');
-
     const config = await this.configService.getConfiguracion(empresaId);
 
-    // Verificar si el anticipo generado ya fue consumido
-    if (recibo.anticiposGenerados && recibo.anticiposGenerados.length > 0) {
-      for (const ant of recibo.anticiposGenerados) {
+    return this.prisma.$transaction(async (tx) => {
+      // Bloqueo del recibo y relectura dentro de la transacción: dos anulaciones
+      // simultáneas no pueden restaurar los saldos dos veces.
+      await lockRowForUpdate(tx, 'recibos_caja', reciboId);
+      const recibo = await tx.reciboCaja.findUnique({
+        where: { id: reciboId },
+        include: {
+          aplicaciones: true,
+          anticiposGenerados: true,
+        },
+      });
+
+      if (!recibo || recibo.empresaId !== empresaId) {
+        throw new NotFoundException('Recibo de caja no encontrado');
+      }
+      if (recibo.estado === 'ANULADO') {
+        throw new BadRequestException('El recibo de caja ya fue anulado previamente.');
+      }
+
+      await assertFechaContableAbierta(tx, empresaId, new Date());
+
+      // Verificar si el anticipo generado ya fue consumido
+      for (const ant of recibo.anticiposGenerados || []) {
         if (Number(ant.saldoDisponible) < Number(ant.montoOriginal)) {
           throw new BadRequestException(
             'No se puede anular este recibo porque el anticipo generado ya fue aplicado parcialmente a otras operaciones.'
           );
         }
       }
-    }
 
-    return this.prisma.$transaction(async (tx) => {
       // 1. Restaurar saldos de facturas aplicadas
       for (const app of recibo.aplicaciones) {
         if (app.tipoDocumento === 'FACTURA' && app.facturaId) {
+          await lockRowForUpdate(tx, 'facturas', app.facturaId);
           const fac = await tx.factura.findUnique({ where: { id: app.facturaId } });
           if (fac) {
-            const saldoRestaurado = Number(fac.saldoPendiente) + Number(app.montoCapitalAplicado);
+            if (fac.estado === 'CANCELADA') {
+              throw new BadRequestException(
+                `La factura ${fac.folio} está cancelada; anule primero la cancelación antes de revertir el recibo.`,
+              );
+            }
+            const saldoRestaurado = Math.min(
+              Number(fac.total),
+              Math.round((Number(fac.saldoPendiente) + Number(app.montoCapitalAplicado)) * 100) / 100,
+            );
             await tx.factura.update({
               where: { id: app.facturaId },
               data: {
@@ -705,9 +839,13 @@ export class CxcRecibosService {
             });
           }
         } else if (app.tipoDocumento === 'NOTA_DEBITO' && app.notaDebitoId) {
+          await lockRowForUpdate(tx, 'notas_debito', app.notaDebitoId);
           const nd = await tx.notaDebito.findUnique({ where: { id: app.notaDebitoId } });
           if (nd) {
-            const saldoRestaurado = Number(nd.saldoPendiente) + Number(app.montoCapitalAplicado);
+            const saldoRestaurado = Math.min(
+              Number(nd.total),
+              Math.round((Number(nd.saldoPendiente) + Number(app.montoCapitalAplicado)) * 100) / 100,
+            );
             await tx.notaDebito.update({
               where: { id: app.notaDebitoId },
               data: {
@@ -753,7 +891,7 @@ export class CxcRecibosService {
       }
 
       // 2. Anular anticipos generados
-      if (recibo.anticiposGenerados) {
+      if (recibo.anticiposGenerados?.length) {
         for (const ant of recibo.anticiposGenerados) {
           await tx.anticipoCliente.update({
             where: { id: ant.id },
@@ -963,7 +1101,7 @@ export class CxcRecibosService {
 
   async obtenerReciboPorId(empresaId: string, id: string) {
     const recibo = await this.getReciboPorId(id);
-    if (recibo.empresaId && recibo.empresaId !== empresaId) {
+    if (recibo.empresaId !== empresaId) {
       throw new NotFoundException('Recibo de caja no encontrado');
     }
     return recibo;

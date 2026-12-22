@@ -5,47 +5,28 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class HealthService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Endpoint público: solo informa si el servicio y la base de datos responden.
+   * No expone versión de Node, memoria ni tiempos internos.
+   */
   async checkHealth() {
-    let dbLatencyMs = 0;
-
     try {
-      const start = Date.now();
       await this.prisma.$queryRaw`SELECT 1`;
-      dbLatencyMs = Date.now() - start;
     } catch {
       throw new HttpException(
         {
           status: 'error',
-          database: {
-            status: 'disconnected',
-            latencyMs: null,
-            error: 'No se pudo conectar a la base de datos PostgreSQL',
-          },
-          uptime: process.uptime(),
+          database: { status: 'disconnected' },
           timestamp: new Date().toISOString(),
         },
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
 
-    const memoryUsage = process.memoryUsage();
-
     return {
       status: 'ok',
       timestamp: new Date().toISOString(),
-      uptimeSeconds: Math.floor(process.uptime()),
-      database: {
-        status: 'healthy',
-        latencyMs: dbLatencyMs,
-      },
-      system: {
-        nodeVersion: process.version,
-        memoryUsageMb: {
-          rss: Math.round(memoryUsage.rss / 1024 / 1024),
-          heapTotal: Math.round(memoryUsage.heapTotal / 1024 / 1024),
-          heapUsed: Math.round(memoryUsage.heapUsed / 1024 / 1024),
-        },
-      },
+      database: { status: 'healthy' },
     };
   }
 }

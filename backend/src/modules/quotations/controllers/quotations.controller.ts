@@ -10,6 +10,7 @@ import {
   Query,
   Req,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -24,7 +25,7 @@ import { AcceptOnBehalfDto } from '../dto/accept-on-behalf.dto';
 import { ConfirmExternalAvailabilityDto } from '../dto/confirm-external-availability.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 import { extractClientIp } from '../../../common/utils/client-ip.util';
 import { EstadoCotizacion } from '@prisma/client';
@@ -193,8 +194,14 @@ export class QuotationsController {
 
   @Post('seed-sales-data')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('ADMIN', 'GERENTE')
+  @Roles('ADMIN')
+  @StrictRoles()
   async seedSalesData(@GetUser('empresaId') empresaId: string) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException(
+        'La generación de datos de prueba está deshabilitada en producción.',
+      );
+    }
     const data = await this.quotationsService.seedSalesTestData(empresaId);
     return {
       success: true,

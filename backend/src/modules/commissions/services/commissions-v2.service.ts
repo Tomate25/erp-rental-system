@@ -1,9 +1,14 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import {
+  lockRowForUpdate,
+  lockRowsForUpdate,
+} from '../../../common/utils/row-lock.util';
 import {
   BaseCalculoComision,
   EstadoAjusteComision,
@@ -742,11 +747,12 @@ export class CommissionsV2Service {
    */
   async aprobarLiquidacion(empresaId: string, liquidacionId: string, usuarioId: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'liquidaciones_comision', liquidacionId);
       const liq = await tx.liquidacionComision.findFirst({
         where: { id: liquidacionId, empresaId },
         include: {
           periodo: true,
-          vendedor: true,
+          vendedor: { include: { usuario: { select: { email: true } } } },
           documentos: true,
           ajustes: true,
         },
@@ -758,6 +764,12 @@ export class CommissionsV2Service {
         liq.estado !== EstadoLiquidacionComision.REVISADO
       ) {
         throw new BadRequestException('La liquidación no está en un estado apto para aprobación.');
+      }
+
+      if (liq.vendedor.usuarioId && liq.vendedor.usuarioId === usuarioId) {
+        throw new ForbiddenException(
+          'Un vendedor no puede aprobar su propia liquidación de comisiones.',
+        );
       }
 
       const tieneAjustesPendientes = liq.ajustes.some(
@@ -773,8 +785,22 @@ export class CommissionsV2Service {
         .map((d) => d.documentoId);
 
       if (facturaIds.length > 0) {
+        await lockRowsForUpdate(tx, 'facturas', facturaIds);
+        const yaComisionadas = await tx.factura.count({
+          where: {
+            id: { in: facturaIds },
+            empresaId,
+            periodoComisionId: { not: null },
+            NOT: { periodoComisionId: liq.periodoId },
+          },
+        });
+        if (yaComisionadas > 0) {
+          throw new ConflictException(
+            'Una o más facturas ya fueron comisionadas en otro período. Regenere la liquidación.',
+          );
+        }
         await tx.factura.updateMany({
-          where: { id: { in: facturaIds } },
+          where: { id: { in: facturaIds }, empresaId },
           data: { periodoComisionId: liq.periodoId },
         });
       }
@@ -804,15 +830,11 @@ export class CommissionsV2Service {
 
       // Interfaz con nómina (contrato 10.5 de la spec):
       // Si el vendedor no tiene empleadoId vinculado, auto-detectarlo por usuario o nombre
-      if (!liq.vendedor.empleadoId && tx.empleado?.findFirst) {
+      // Solo se vincula por correo exacto: el nombre parcial puede asociar al empleado equivocado.
+      const vendedorEmail = (liq.vendedor as any).usuario?.email as string | undefined;
+      if (!liq.vendedor.empleadoId && vendedorEmail && tx.empleado?.findFirst) {
         const empVinc = await tx.empleado.findFirst({
-          where: {
-            empresaId,
-            OR: [
-              { email: (liq.vendedor as any).usuario?.email },
-              { nombres: { contains: liq.vendedor.nombreMostrar, mode: 'insensitive' } },
-            ],
-          },
+          where: { empresaId, email: vendedorEmail },
         });
         if (empVinc) {
           await tx.vendedor.update({
@@ -980,6 +1002,7 @@ export class CommissionsV2Service {
    */
   async aprobarAjuste(empresaId: string, ajusteId: string, usuarioId: string) {
     return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'ajustes_comision', ajusteId);
       const ajuste = await tx.ajusteComision.findFirst({
         where: { id: ajusteId },
         include: { liquidacion: true },

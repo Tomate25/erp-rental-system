@@ -1,6 +1,7 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { RolesGuard } from './roles.guard';
+import { STRICT_ROLES_KEY } from '../decorators/roles.decorator';
 
 describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
   let reflector: Reflector;
@@ -13,13 +14,18 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
 
   const buildContext = (opts: {
     requiredRoles?: string[];
+    strictRoles?: boolean;
     user?: Record<string, unknown>;
     method?: string;
     originalUrl?: string;
   }): ExecutionContext => {
     jest
       .spyOn(reflector, 'getAllAndOverride')
-      .mockReturnValue(opts.requiredRoles ?? ['ADMIN', 'COMERCIAL']);
+      .mockImplementation((key: unknown) =>
+        key === STRICT_ROLES_KEY
+          ? (opts.strictRoles ?? false)
+          : (opts.requiredRoles ?? ['ADMIN', 'COMERCIAL']),
+      );
 
     const req = {
       user: opts.user,
@@ -457,5 +463,42 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it('con @StrictRoles exige el rol aunque el permiso personalizado sea ESCRITURA', () => {
+    const user = {
+      roles: ['OPERACIONES'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: { commissions: 'ESCRITURA' },
+    };
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'GERENTE'],
+          strictRoles: true,
+          user,
+          method: 'POST',
+          originalUrl: '/api/v1/commissions/v2/liquidaciones/abc/aprobar',
+        }),
+      ),
+    ).toThrow(ForbiddenException);
+  });
+
+  it('nunca permite a un no-ADMIN modificar usuarios o roles por permiso personalizado', () => {
+    const user = {
+      roles: ['GERENTE'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: { security: 'ESCRITURA' },
+    };
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user,
+          method: 'POST',
+          originalUrl: '/api/v1/users',
+        }),
+      ),
+    ).toThrow(ForbiddenException);
   });
 });

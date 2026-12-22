@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateClientDto } from '../dto/create-client.dto';
@@ -219,9 +220,51 @@ export class ClientsService {
     updateClientDto: UpdateClientDto,
     empresaId: string,
     usuarioId?: string,
+    roles?: string[],
   ) {
     // Verificar que exista y pertenezca a la empresa
     const anterior = await this.findOne(id, empresaId);
+
+    // Crédito, condición de pago y vendedor asignado (comisiones) son decisiones
+    // de Gerencia/Contabilidad; el área comercial no puede cambiarlos.
+    if (roles) {
+      const r = roles.map((x) => String(x).toUpperCase());
+      const privilegiado = r.some((x) => ['ADMIN', 'GERENTE', 'CONTABILIDAD'].includes(x));
+      if (!privilegiado) {
+        const a = anterior as unknown as Record<string, unknown>;
+        const cambios: string[] = [];
+        if (
+          updateClientDto.limiteCredito !== undefined &&
+          Number(updateClientDto.limiteCredito) !== Number(a.limiteCredito ?? 0)
+        ) {
+          cambios.push('límite de crédito');
+        }
+        if (
+          updateClientDto.condicionPago !== undefined &&
+          (updateClientDto.condicionPago || null) !== ((a.condicionPago as string) || null)
+        ) {
+          cambios.push('condición de pago');
+        }
+        if (
+          updateClientDto.vendedorId !== undefined &&
+          (updateClientDto.vendedorId || null) !== ((a.vendedorId as string) || null)
+        ) {
+          cambios.push('vendedor asignado');
+        }
+        if (
+          updateClientDto.vendedorId === undefined &&
+          updateClientDto.vendedor !== undefined &&
+          (updateClientDto.vendedor || '').trim() !== String(a.vendedor || '').trim()
+        ) {
+          cambios.push('vendedor asignado');
+        }
+        if (cambios.length > 0) {
+          throw new ForbiddenException(
+            `Solo Gerencia, Contabilidad o Administración pueden cambiar: ${[...new Set(cambios)].join(', ')}.`,
+          );
+        }
+      }
+    }
 
     let vendedor = updateClientDto.vendedor;
     let vendedorId = updateClientDto.vendedorId;

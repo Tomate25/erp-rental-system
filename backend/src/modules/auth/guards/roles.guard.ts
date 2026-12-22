@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PATH_METADATA } from '@nestjs/common/constants';
-import { ROLES_KEY } from '../decorators/roles.decorator';
+import { ROLES_KEY, STRICT_ROLES_KEY } from '../decorators/roles.decorator';
 import {
   hasAuxiliaryReadAccess,
   isAdminOnlyUserPasswordChangeRoute,
@@ -76,6 +76,11 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
+    const strictRoles = this.reflector.getAllAndOverride<boolean>(
+      STRICT_ROLES_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
     // Control granular por módulo (Sin acceso / Lectura / Escritura) cuando está personalizado
     if (user.permisosModulosPersonalizados) {
       const targetModule = resolveModuleFromRoutePath(routePath);
@@ -95,27 +100,30 @@ export class RolesGuard implements CanActivate {
             directLevel === 'ESCRITURA' ||
             hasAuxiliaryReadAccess(targetModule, routePath, modulePerms)
           ) {
-            return true;
+            if (!strictRoles) return true;
+          } else {
+            throw new ForbiddenException(
+              'No tienes permisos para consultar este módulo.',
+            );
           }
-          throw new ForbiddenException(
-            'No tienes permisos para consultar este módulo.',
-          );
-        }
-
-        // Métodos de escritura (POST, PUT, PATCH, DELETE) exigen explícitamente nivel ESCRITURA
-        if (directLevel === 'ESCRITURA') {
-          return true;
-        }
-
-        if (directLevel === 'LECTURA') {
+        } else if (directLevel === 'ESCRITURA') {
+          // Usuarios, roles, empresa y registro solo los modifica un ADMIN:
+          // un permiso personalizado nunca debe permitir autoasignarse privilegios.
+          if (targetModule === 'security') {
+            throw new ForbiddenException(
+              'Solo un administrador puede modificar usuarios, roles o la empresa.',
+            );
+          }
+          if (!strictRoles) return true;
+        } else if (directLevel === 'LECTURA') {
           throw new ForbiddenException(
             'Tu cuenta tiene acceso de solo lectura en este módulo. No puedes crear, editar ni eliminar registros.',
           );
+        } else {
+          throw new ForbiddenException(
+            'No tienes permisos para realizar modificaciones en este módulo.',
+          );
         }
-
-        throw new ForbiddenException(
-          'No tienes permisos para realizar modificaciones en este módulo.',
-        );
       }
     }
 

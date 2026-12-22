@@ -457,9 +457,10 @@ export class ReportsService {
   async getReporteConsolidado(
     empresaId: string,
     filters: ReportFilterQueryDto = {},
+    tiposPermitidos?: ReportType[],
   ) {
     this.requireEmpresa(empresaId);
-    const tipos: ReportType[] = [
+    const todos: ReportType[] = [
       ReportType.COTIZACIONES,
       ReportType.CONTRATOS,
       ReportType.INVENTARIO,
@@ -471,6 +472,9 @@ export class ReportsService {
       ReportType.NOMINA_COMISIONES,
       ReportType.CLIENTES,
     ];
+    const tipos = tiposPermitidos
+      ? todos.filter((t) => tiposPermitidos.includes(t))
+      : todos;
 
     const reportes = await Promise.all(
       tipos.map((t) => this.getReportePorTipo(empresaId, t, filters)),

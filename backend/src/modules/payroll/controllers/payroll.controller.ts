@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 import { PayrollService } from '../services/payroll.service';
 import {
@@ -180,6 +180,8 @@ export class PayrollController {
   }
 
   @Post('planillas/:id/aprobar')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async aprobarPlanilla(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -189,6 +191,8 @@ export class PayrollController {
   }
 
   @Post('planillas/:id/pagar')
+  @Roles('ADMIN', 'GERENTE', 'CONTABILIDAD')
+  @StrictRoles()
   async marcarPagada(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
@@ -198,6 +202,8 @@ export class PayrollController {
   }
 
   @Post('planillas/:id/anular')
+  @Roles('ADMIN', 'GERENTE')
+  @StrictRoles()
   async anularPlanilla(
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,

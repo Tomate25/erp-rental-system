@@ -756,6 +756,31 @@ export class InventoryService {
       );
     }
 
+    // Los estados operativos (reserva, despacho, renta, retorno) solo los cambian
+    // los flujos de operaciones; el formulario de inventario no puede saltárselos.
+    const estadosOperativos: EstadoEquipo[] = [
+      EstadoEquipo.RESERVADO,
+      EstadoEquipo.RENTADO,
+      EstadoEquipo.RETORNO,
+      EstadoEquipo.DESPACHADO,
+      EstadoEquipo.EN_ALQUILER,
+      EstadoEquipo.EN_RETORNO,
+    ];
+    if (
+      updateEquipmentDto.estado !== undefined &&
+      updateEquipmentDto.estado !== existente.estado &&
+      (estadosOperativos.includes(updateEquipmentDto.estado) ||
+        estadosOperativos.includes(existente.estado))
+    ) {
+      throw new BadRequestException(
+        `El estado ${existente.estado} → ${updateEquipmentDto.estado} solo puede cambiarse desde Operaciones (reserva, despacho o retorno).`,
+      );
+    }
+    if (existente.estado === EstadoEquipo.BAJA && updateEquipmentDto.estado === undefined &&
+      updateEquipmentDto.cantidadDisponible !== undefined && updateEquipmentDto.cantidadDisponible > 0) {
+      throw new BadRequestException('Un equipo dado de baja no puede tener unidades disponibles.');
+    }
+
     const {
       sucursalId,
       categoriaId,
@@ -764,8 +789,12 @@ export class InventoryService {
       numeroSerie,
       codigo,
       cantidadTotal,
-      cantidadDisponible,
     } = updateEquipmentDto;
+    let { cantidadDisponible } = updateEquipmentDto;
+    if (updateEquipmentDto.estado === EstadoEquipo.BAJA) {
+      // Un equipo dado de baja deja de estar disponible para renta.
+      cantidadDisponible = 0;
+    }
 
     if (
       (existente.estado === EstadoEquipo.EN_MANTENIMIENTO || existente.estado === EstadoEquipo.MANTENIMIENTO) &&
@@ -995,7 +1024,7 @@ export class InventoryService {
       return this.prisma.$transaction(async (tx) => {
         await tx.equipo.update({
           where: { id },
-          data: { estado: EstadoEquipo.BAJA },
+          data: { estado: EstadoEquipo.BAJA, cantidadDisponible: 0 },
         });
         await recordAuditInTx(tx, {
           empresaId,

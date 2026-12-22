@@ -1,8 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { lockRowForUpdate } from '../../../common/utils/row-lock.util';
+import { assertFechaContableAbierta } from '../../accounting/utils/periodo-contable.util';
 import {
   EstadoCompraInsumo,
   EstadoPagoCompra,
@@ -541,6 +544,14 @@ export class PurchasesService {
     const estadoPago = this.resolverEstadoPago(montoPagado, total);
 
     return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'compras_insumos', compra.id);
+      const vigente = await tx.compraInsumo.findFirst({
+        where: { id: compra.id, empresaId },
+        select: { estado: true },
+      });
+      if (vigente && vigente.estado !== EstadoCompraInsumo.BORRADOR) {
+        throw new ConflictException('La compra ya fue recibida o anulada por otro usuario.');
+      }
       const updated = await tx.compraInsumo.update({
         where: { id: compra.id },
         data: {
@@ -595,6 +606,17 @@ export class PurchasesService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'compras_insumos', compra.id);
+      const vigente = await tx.compraInsumo.findFirst({
+        where: { id: compra.id, empresaId },
+        select: { estado: true, montoPagado: true },
+      });
+      if (
+        vigente &&
+        (vigente.estado !== compra.estado || Number(vigente.montoPagado || 0) > 0)
+      ) {
+        throw new ConflictException('La compra cambió mientras se anulaba. Actualice e intente de nuevo.');
+      }
       if (compra.estado === EstadoCompraInsumo.RECIBIDA) {
         for (const item of compra.items) {
           const insumo = await tx.insumo.findFirst({
@@ -726,6 +748,8 @@ export class PurchasesService {
     const cuentaPago = this.resolverCuentaPago(dto.cuentaPagoCodigo, metodoPago);
 
     return this.prisma.$transaction(async (tx) => {
+      // Serializa pagos simultáneos sobre la misma compra (evita doble pago).
+      await lockRowForUpdate(tx, 'compras_insumos', id);
       const compra = await tx.compraInsumo.findFirst({
         where: { id, empresaId },
         include: {
@@ -1209,6 +1233,16 @@ export class PurchasesService {
 
         // Sincronizar asiento contable asociado si existe y aún no hay pagos registrados
         if (sub.asientoId && pagado === 0 && (tx as any).asientoContable?.update) {
+          // Un asiento publicado solo se corrige si su fecha original y la nueva
+          // están en períodos abiertos.
+          const asientoPrevio = await (tx as any).asientoContable.findFirst?.({
+            where: { id: sub.asientoId, empresaId },
+            select: { fecha: true },
+          });
+          if (asientoPrevio?.fecha) {
+            await assertFechaContableAbierta(tx, empresaId, asientoPrevio.fecha);
+          }
+          await assertFechaContableAbierta(tx, empresaId, fechaInicio);
           const nuevoConcepto = `Subarriendo maquinaria externa ${sub.codigo} (${proveedorNombre || sub.proveedorNombre}) - ${updatedEquipo.modelo || 'Maquinaria'}`;
           await (tx as any).asientoContable.update({
             where: { id: sub.asientoId },
@@ -1568,6 +1602,14 @@ export class PurchasesService {
     const nuevoEstadoPago = this.resolverEstadoPago(montoPagadoActual, montoFinal);
 
     return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'subarriendos_proveedores', sub.id);
+      const vigente = await tx.subarriendoProveedor.findFirst({
+        where: { id: sub.id, empresaId },
+        select: { estado: true, montoPagado: true },
+      });
+      if (vigente && vigente.estado !== EstadoSubarriendoProveedor.ACTIVO) {
+        throw new ConflictException('El subarriendo ya fue cerrado por otro usuario.');
+      }
       const updated = await tx.subarriendoProveedor.update({
         where: { id: sub.id },
         data: {
@@ -1701,6 +1743,7 @@ export class PurchasesService {
     const cuentaPago = this.resolverCuentaPago(dto.cuentaPagoCodigo, metodoPago);
 
     return this.prisma.$transaction(async (tx) => {
+      await lockRowForUpdate(tx, 'subarriendos_proveedores', id);
       const sub = await tx.subarriendoProveedor.findFirst({
         where: { id, empresaId },
         include: { equipo: { select: { codigo: true, modelo: true } } },

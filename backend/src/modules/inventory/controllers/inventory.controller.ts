@@ -20,7 +20,7 @@ import { UpdatePricingDto } from '../dto/update-pricing.dto';
 import { EstadoEquipo } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 
 const INVENTORY_READ_ROLES = [
@@ -170,6 +170,7 @@ export class InventoryController {
 
   @Post('categories')
   @Roles('ADMIN')
+  @StrictRoles()
   async createCategory(
     @Body('nombre') nombre: string,
     @Body('descripcion') descripcion?: string,
@@ -188,6 +189,7 @@ export class InventoryController {
 
   @Delete('categories/:id')
   @Roles('ADMIN')
+  @StrictRoles()
   async removeCategory(@Param('id', ParseUUIDPipe) id: string) {
     return this.inventoryService.removeCategory(id);
   }
@@ -204,6 +206,7 @@ export class InventoryController {
 
   @Post('subcategories')
   @Roles('ADMIN')
+  @StrictRoles()
   async createSubcategory(
     @Body('categoriaId') categoriaId: string,
     @Body('nombre') nombre: string,
@@ -222,6 +225,7 @@ export class InventoryController {
 
   @Delete('subcategories/:id')
   @Roles('ADMIN')
+  @StrictRoles()
   async removeSubcategory(@Param('id', ParseUUIDPipe) id: string) {
     return this.inventoryService.removeSubcategory(id);
   }
@@ -248,6 +252,7 @@ export class InventoryController {
 
   @Delete('brands/:id')
   @Roles('ADMIN')
+  @StrictRoles()
   async removeBrand(@Param('id', ParseUUIDPipe) id: string) {
     return this.inventoryService.removeBrand(id);
   }

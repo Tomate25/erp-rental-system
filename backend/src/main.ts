@@ -28,8 +28,9 @@ async function bootstrap() {
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const incomingRequestId = req.header('x-request-id')?.trim();
+    // Solo se acepta un identificador con caracteres seguros (evita inyección en logs).
     const requestId =
-      incomingRequestId && incomingRequestId.length <= 128
+      incomingRequestId && /^[A-Za-z0-9._:-]{1,128}$/.test(incomingRequestId)
         ? incomingRequestId
         : randomUUID();
     const userAgent = (req.header('user-agent') || 'Unknown').slice(0, 255);
@@ -117,18 +118,10 @@ async function bootstrap() {
       origin: string | undefined,
       callback: (err: Error | null, allow?: boolean) => void,
     ) => {
-      // Permitir solicitudes sin origen, orígenes autorizados o túneles de Cloudflare
-      const isCloudflareTunnel =
-        Boolean(origin) &&
-        (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(origin!) ||
-          origin!.endsWith('.trycloudflare.com'));
-
-      if (
-        !origin ||
-        allowedOrigins.includes(origin) ||
-        allowedOrigins.includes('*') ||
-        isCloudflareTunnel
-      ) {
+      // Solo orígenes explícitos. Los túneles de Cloudflare (cualquier
+      // *.trycloudflare.com) y el comodín '*' ya no se aceptan con credenciales;
+      // un túnel temporal debe agregarse a ALLOWED_ORIGINS fuera de producción.
+      if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
         callback(

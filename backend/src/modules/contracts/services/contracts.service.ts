@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Optional,
 } from '@nestjs/common';
+import { lockRowForUpdate } from '../../../common/utils/row-lock.util';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { assertPromovibleParaRenta } from '../../inventory/utils/origen-equipo';
 import { AvailabilityService } from '../../availability/availability.service';
@@ -391,7 +392,7 @@ export class ContractsService {
 
       // Verificar si ya existe un contrato activo/formalizado para esta cotización
       const existingContract = await tx.contrato.findFirst({
-        where: { cotizacionId },
+        where: { cotizacionId, sucursal: { empresaId } },
       });
       if (existingContract) {
         throw new ConflictException(
@@ -1397,7 +1398,29 @@ export class ContractsService {
       throw new BadRequestException('No se puede modificar un corte que ya ha sido facturado.');
     }
 
+    if (dto.monto !== undefined && (!Number.isFinite(Number(dto.monto)) || Number(dto.monto) < 0)) {
+      throw new BadRequestException('El monto del corte no puede ser negativo.');
+    }
+    const nuevoInicio = dto.fechaInicio ? new Date(dto.fechaInicio) : corte.fechaInicio;
+    const nuevoFin = dto.fechaFin ? new Date(dto.fechaFin) : corte.fechaFin;
+    if (
+      Number.isNaN(new Date(nuevoInicio).getTime()) ||
+      Number.isNaN(new Date(nuevoFin).getTime()) ||
+      new Date(nuevoFin).getTime() < new Date(nuevoInicio).getTime()
+    ) {
+      throw new BadRequestException('Las fechas del corte no son válidas.');
+    }
+
     return this.prisma.$transaction(async (tx) => {
+      // Un corte facturado en paralelo ya no puede alterarse.
+      await lockRowForUpdate(tx, 'cortes_facturacion', corteId);
+      const vigente = await tx.corteFacturacion.findFirst({
+        where: { id: corteId, contratoId: contrato.id },
+        select: { estado: true },
+      });
+      if (!vigente || vigente.estado === EstadoCorteFacturacion.FACTURADO) {
+        throw new ConflictException('El corte ya fue facturado; no se puede modificar.');
+      }
       const updated = await tx.corteFacturacion.update({
         where: { id: corteId },
         data: {

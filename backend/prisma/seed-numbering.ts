@@ -3,8 +3,10 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 
 const connectionString =
-  process.env.DATABASE_URL ||
-  'postgresql://postgres:7Hncl05dpakbMWpcoz9JpJJBhrckls4P_C5KPa0Rn3MjOPPaskm8p9yotj1lJics@localhost:5432/erp_dev?schema=public';
+  process.env.DATABASE_URL ??
+  (() => {
+    throw new Error('DATABASE_URL no está definida');
+  })();
 
 const pool = new Pool({ connectionString });
 const adapter = new PrismaPg(pool);

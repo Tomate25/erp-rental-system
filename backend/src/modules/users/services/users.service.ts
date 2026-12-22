@@ -637,6 +637,8 @@ export class UsersService {
           bloqueadoHasta: null,
           intentosFallidos: 0,
           requiereCambioPassword: true,
+          // La contraseña cambió: se cierran todas las sesiones abiertas.
+          sessionToken: null,
         },
       });
       await recordAuditInTx(tx, {

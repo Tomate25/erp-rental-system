@@ -2,8 +2,10 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { assertFechaContableAbierta } from '../../accounting/utils/periodo-contable.util';
 import {
   EstadoPlanilla,
   EstadoPeriodoNomina,
@@ -753,6 +755,26 @@ export class PayrollService {
       throw new NotFoundException(`Concepto ${dto.conceptoCodigo} no existe en la empresa`);
     }
 
+    // Empleado y período deben pertenecer a la empresa autenticada.
+    const [empleado, periodo] = await Promise.all([
+      this.prisma.empleado.findFirst({
+        where: { id: dto.empleadoId, empresaId },
+        select: { id: true },
+      }),
+      dto.periodoDestinoId
+        ? this.prisma.periodoNomina.findFirst({
+            where: { id: dto.periodoDestinoId, empresaId },
+            select: { id: true },
+          })
+        : Promise.resolve({ id: null }),
+    ]);
+    if (!empleado) {
+      throw new NotFoundException('Empleado no encontrado en la empresa');
+    }
+    if (!periodo) {
+      throw new NotFoundException('Período de nómina no encontrado en la empresa');
+    }
+
     return this.prisma.novedadNomina.create({
       data: {
         empresaId,
@@ -930,6 +952,7 @@ export class PayrollService {
       // Novedades para este empleado y período (pendientes o aplicadas si se recalcula)
       const novedades = await this.prisma.novedadNomina.findMany({
         where: {
+          empresaId,
           empleadoId: emp.id,
           periodoDestinoId: periodo.id,
           estado: { in: [EstadoNovedadNomina.PENDIENTE, EstadoNovedadNomina.APLICADA] },
@@ -944,16 +967,11 @@ export class PayrollService {
           where: { empleadoId: emp.id, empresaId },
         });
 
-        // Si no tiene empleadoId vinculado, detectar por email de usuario o nombre
-        if (!vendedor) {
+        // Si no tiene empleadoId vinculado, detectar solo por correo exacto
+        // (el nombre parcial puede atribuir ventas ajenas al empleado).
+        if (!vendedor && emp.email) {
           vendedor = await this.prisma.vendedor.findFirst({
-            where: {
-              empresaId,
-              OR: [
-                ...(emp.email ? [{ usuario: { email: emp.email } }] : []),
-                { nombreMostrar: { contains: emp.nombres, mode: 'insensitive' } },
-              ],
-            },
+            where: { empresaId, usuario: { email: emp.email } },
           });
           if (vendedor && !vendedor.empleadoId) {
             await this.prisma.vendedor.update({
@@ -992,22 +1010,22 @@ export class PayrollService {
           const vendedorUsuarioId = vendedor?.usuarioId;
           const usuarioVentas = vendedorUsuarioId
             ? await this.prisma.usuario.findUnique({ where: { id: vendedorUsuarioId } })
-            : await this.prisma.usuario.findFirst({
-                where: {
-                  empresaId,
-                  OR: [
-                    ...(emp.email ? [{ email: emp.email }] : []),
-                    { nombre: { contains: emp.nombres.split(' ')[0], mode: 'insensitive' } },
-                  ],
-                },
-              });
+            : emp.email
+              ? await this.prisma.usuario.findFirst({
+                  where: { empresaId, email: emp.email },
+                })
+              : null;
 
           const targetUserId = usuarioVentas?.id || vendedorUsuarioId;
           const fechaInicio = new Date(periodo.fechaInicio);
           const fechaFin = new Date(periodo.fechaFin);
 
+          // Sin vendedor ni usuario identificado no hay ventas atribuibles: nunca
+          // se toman las ventas de toda la empresa.
+          const atribuible = Boolean(targetUserId || vendedor);
+
           // Buscar cotizaciones ganadas para este asesor/vendedor en el período
-          const wonQuotes = await this.prisma.cotizacion.findMany({
+          const wonQuotes = !atribuible ? [] : await this.prisma.cotizacion.findMany({
             where: {
               empresaId,
               estado: {
@@ -1031,21 +1049,28 @@ export class PayrollService {
           });
 
           // Facturas comerciales emitidas en el período que pertenezcan a este vendedor (excluyendo CARGO_DANOS)
-          const directInvoices = this.prisma.factura?.findMany
+          const directInvoices = vendedor && this.prisma.factura?.findMany
             ? await this.prisma.factura.findMany({
                 where: {
                   empresaId,
                   tipoFactura: { not: TipoFactura.CARGO_DANOS },
                   estado: { not: EstadoFactura.CANCELADA },
                   cotizacionId: null, // Evitar duplicar si proviene de cotización
-                  ...(vendedor ? { vendedorId: vendedor.id } : {}),
+                  vendedorId: vendedor.id,
                   fechaEmision: { gte: fechaInicio, lte: fechaFin },
                 },
               })
             : [];
 
-          const totalCotizaciones = wonQuotes.reduce((acc, q) => acc + Number(q.total || 0), 0);
-          const totalFacturas = directInvoices.reduce((acc, f) => acc + Number(f.total || 0), 0);
+          // La comisión se calcula sobre la venta sin IVA.
+          const totalCotizaciones = wonQuotes.reduce(
+            (acc, q) => acc + Number(q.subtotal ?? q.total ?? 0),
+            0,
+          );
+          const totalFacturas = directInvoices.reduce(
+            (acc, f) => acc + Number(f.subtotal ?? f.total ?? 0),
+            0,
+          );
           const montoVentasPeriodo = Math.round((totalCotizaciones + totalFacturas) * 100) / 100;
 
           if (montoVentasPeriodo > 0) {
@@ -1535,9 +1560,44 @@ export class PayrollService {
       throw new BadRequestException('Quien aprueba la planilla debe ser distinto de quien la revisó (V9)');
     }
 
+    // Reclamo atómico del estado: dos aprobaciones simultáneas no pueden
+    // generar dos devengos ni aplicar dos veces las novedades.
+    const estadoPrevio = planilla.estado;
+    const reclamo = await this.prisma.planilla.updateMany({
+      where: {
+        id: planilla.id,
+        empresaId,
+        estado: { in: [EstadoPlanilla.CALCULADA, EstadoPlanilla.REVISADA] },
+      },
+      data: { estado: EstadoPlanilla.APROBADA, bloqueada: true },
+    });
+    if (reclamo.count !== 1) {
+      throw new ConflictException('La planilla ya fue aprobada o modificada por otro usuario.');
+    }
+    try {
+      return await this.completarAprobacionPlanilla(empresaId, planilla, userId);
+    } catch (err) {
+      await this.prisma.planilla.updateMany({
+        where: { id: planilla.id, empresaId, estado: EstadoPlanilla.APROBADA, asientoDevengoId: null },
+        data: { estado: estadoPrevio, bloqueada: false },
+      });
+      throw err;
+    }
+  }
+
+  private async completarAprobacionPlanilla(
+    empresaId: string,
+    planilla: Prisma.PlanillaGetPayload<{
+      include: { periodo: true; empleados: { include: { lineas: true } } };
+    }>,
+    userId: string,
+  ) {
+    await assertFechaContableAbierta(this.prisma, empresaId, new Date());
+
     // 1. Marcar novedades como APLICADAS
     await this.prisma.novedadNomina.updateMany({
       where: {
+        empresaId,
         periodoDestinoId: planilla.periodoId,
         estado: EstadoNovedadNomina.PENDIENTE,
       },
@@ -1757,6 +1817,17 @@ export class PayrollService {
     if (!planilla) throw new NotFoundException('Planilla no encontrada');
     if (planilla.estado !== EstadoPlanilla.APROBADA) {
       throw new BadRequestException('Solo una planilla APROBADA puede marcarse como PAGADA');
+    }
+
+    await assertFechaContableAbierta(this.prisma, empresaId, new Date());
+
+    // Reclamo atómico: impide registrar dos veces el egreso bancario.
+    const reclamo = await this.prisma.planilla.updateMany({
+      where: { id: planilla.id, empresaId, estado: EstadoPlanilla.APROBADA },
+      data: { estado: EstadoPlanilla.PAGADA },
+    });
+    if (reclamo.count !== 1) {
+      throw new ConflictException('La planilla ya fue pagada o modificada por otro usuario.');
     }
 
     const anio = planilla.periodo.anio;

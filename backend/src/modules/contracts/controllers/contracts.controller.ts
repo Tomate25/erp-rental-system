@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
   ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ContractsService } from '../services/contracts.service';
 import {
@@ -234,7 +235,17 @@ export class ContractsController {
     @Body() dto: UpdateCorteDto,
     @GetUser('empresaId') empresaId: string,
     @GetUser('id') usuarioId: string,
+    @GetUser('roles') roles?: string[],
   ) {
+    // Cambiar el monto a facturar es una decisión de gerencia, no comercial.
+    if (dto.monto !== undefined) {
+      const r = (roles || []).map((x) => String(x).toUpperCase());
+      if (!r.some((x) => ['ADMIN', 'GERENTE'].includes(x))) {
+        throw new ForbiddenException(
+          'Solo Gerencia o Administración pueden modificar el monto de un corte.',
+        );
+      }
+    }
     const data = await this.contractsService.updateCorte(
       id,
       corteId,

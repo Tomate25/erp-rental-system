@@ -1,4 +1,13 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { lockRowForUpdate, lockRowsForUpdate } from '../../../common/utils/row-lock.util';
+import { assertFechaContableAbierta } from '../../accounting/utils/periodo-contable.util';
 import { TipoDocumentoSerie } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SimularArregloDto } from '../dto/simular-arreglo.dto';
@@ -222,8 +231,33 @@ export class CxcArreglosService {
       },
     });
 
+    if (new Set(dto.facturasIds).size !== dto.facturasIds.length) {
+      throw new BadRequestException('Hay facturas repetidas en la solicitud.');
+    }
     if (facturas.length !== dto.facturasIds.length) {
       throw new BadRequestException('Una o más facturas seleccionadas no son válidas o ya no tienen saldo pendiente.');
+    }
+
+    // Una factura no puede estar en dos arreglos activos a la vez.
+    const enOtroArreglo = await this.prisma.arregloPagoDocumento.findFirst({
+      where: {
+        facturaId: { in: dto.facturasIds },
+        arreglo: {
+          empresaId,
+          estado: { in: ['BORRADOR', 'SOLICITADO', 'APROBADO', 'FORMALIZADO', 'VIGENTE', 'INCUMPLIDO'] },
+        },
+      },
+      select: { arreglo: { select: { numeroArreglo: true } } },
+    });
+    if (enOtroArreglo) {
+      throw new BadRequestException(
+        `Una de las facturas ya está incluida en el arreglo ${enOtroArreglo.arreglo?.numeroArreglo}.`,
+      );
+    }
+
+    const fechaPrimera = new Date(String(dto.fechaPrimeraCuota).slice(0, 10));
+    if (Number.isNaN(fechaPrimera.getTime())) {
+      throw new BadRequestException('La fecha de la primera cuota no es válida.');
     }
 
     const capitalTotal = facturas.reduce((sum, f) => sum + Number(f.saldoPendiente), 0);
@@ -324,33 +358,61 @@ export class CxcArreglosService {
       include: { documentos: true, cliente: true },
     });
 
-    if (!arreglo || (arreglo.empresaId && arreglo.empresaId !== empresaId)) {
+    if (!arreglo || arreglo.empresaId !== empresaId) {
       throw new NotFoundException('Arreglo de pago no encontrado');
     }
-    if (arreglo.estado === 'FORMALIZADO' || arreglo.estado === 'VIGENTE') {
-      throw new BadRequestException('El arreglo ya se encuentra formalizado.');
+    if (!['BORRADOR', 'SOLICITADO', 'APROBADO'].includes(arreglo.estado)) {
+      throw new BadRequestException(`El arreglo no puede formalizarse desde el estado ${arreglo.estado}.`);
     }
+    // Segregación de funciones: quien solicita no aprueba (salvo administrador).
+    const esAdmin = rolesUsuario.some((r) => ['ADMIN', 'SUPERADMIN'].includes(String(r).toUpperCase()));
+    if (!esAdmin && arreglo.solicitadoPorId && arreglo.solicitadoPorId === usuarioId) {
+      throw new ForbiddenException('Quien solicitó el arreglo no puede aprobarlo.');
+    }
+    await assertFechaContableAbierta(this.prisma, empresaId, new Date());
 
     return this.prisma.$transaction(async (tx) => {
-      // 1. Actualizar facturas consolidadas a EN_ARREGLO
-      for (const doc of arreglo.documentos) {
-        if (doc.facturaId) {
-          await tx.factura.update({
-            where: { id: doc.facturaId },
-            data: { estadoCxc: 'EN_ARREGLO' },
-          });
-        }
-      }
-
-      // 2. Formalizar arreglo
-      const formalizado = await tx.arregloPago.update({
-        where: { id: arregloId },
+      // Reclamo atómico del estado: impide dos formalizaciones (y dos asientos) simultáneas.
+      const reclamo = await tx.arregloPago.updateMany({
+        where: { id: arregloId, empresaId, estado: { in: ['BORRADOR', 'SOLICITADO', 'APROBADO'] } },
         data: {
           estado: 'FORMALIZADO',
           aprobadoPorId: usuarioId,
           fechaAprobacion: new Date(),
           fechaFormalizacion: new Date(),
         },
+      });
+      if (reclamo.count !== 1) {
+        throw new ConflictException('El arreglo ya fue formalizado o modificado por otro usuario.');
+      }
+
+      // 1. Las facturas deben seguir pendientes y con el mismo saldo incorporado.
+      const facturaIds = arreglo.documentos.map((d) => d.facturaId).filter(Boolean) as string[];
+      await lockRowsForUpdate(tx, 'facturas', facturaIds);
+      for (const doc of arreglo.documentos) {
+        if (!doc.facturaId) continue;
+        const fac = await tx.factura.findFirst({
+          where: { id: doc.facturaId, empresaId },
+          select: { estadoCxc: true, saldoPendiente: true, folio: true },
+        });
+        if (
+          !fac ||
+          !['PENDIENTE', 'PARCIAL'].includes(String(fac.estadoCxc)) ||
+          Math.abs(Number(fac.saldoPendiente) - Number(doc.saldoIncorporado)) > 0.01
+        ) {
+          throw new ConflictException(
+            `La factura ${fac?.folio ?? doc.facturaId} cambió desde la solicitud del arreglo. Anule y vuelva a solicitarlo.`,
+          );
+        }
+        await tx.factura.update({
+          where: { id: doc.facturaId },
+          data: { estadoCxc: 'EN_ARREGLO' },
+        });
+      }
+
+      // 2. Formalizar arreglo
+      const formalizado = await tx.arregloPago.findUniqueOrThrow({
+        where: { id: arregloId },
         include: {
           documentos: true,
           cuotas: true,
@@ -461,12 +523,18 @@ export class CxcArreglosService {
       include: { cliente: true },
     });
 
-    if (!arreglo || (arreglo.empresaId && arreglo.empresaId !== empresaId)) {
+    if (!arreglo || arreglo.empresaId !== empresaId) {
       throw new NotFoundException('Arreglo no encontrado');
     }
-    if (arreglo.estado === 'ANULADO' || arreglo.estado === 'FINALIZADO') {
-      throw new BadRequestException('No se puede aplicar penalidad a un arreglo anulado o finalizado.');
+    // La penalidad se aplica una sola vez y solo a un arreglo formalizado.
+    if (!['FORMALIZADO', 'VIGENTE'].includes(arreglo.estado)) {
+      throw new BadRequestException(
+        arreglo.estado === 'INCUMPLIDO'
+          ? 'La penalidad de este arreglo ya fue aplicada.'
+          : 'Solo se puede aplicar penalidad a un arreglo formalizado o vigente.',
+      );
     }
+    await assertFechaContableAbierta(this.prisma, empresaId, new Date());
     const penalidadUsd = Number(arreglo.penalidadIncumplimientoUsd);
     if (penalidadUsd <= 0) {
       throw new BadRequestException('Este arreglo de pago no tiene una penalidad por incumplimiento pactada.');
@@ -478,6 +546,15 @@ export class CxcArreglosService {
     const montoCordobas = Math.round(penalidadUsd * tasaBcn * 100) / 100;
 
     return this.prisma.$transaction(async (tx) => {
+      // Reclamo atómico: evita emitir dos notas de débito por la misma penalidad.
+      const reclamo = await tx.arregloPago.updateMany({
+        where: { id: arregloId, empresaId, estado: { in: ['FORMALIZADO', 'VIGENTE'] } },
+        data: { estado: 'INCUMPLIDO' },
+      });
+      if (reclamo.count !== 1) {
+        throw new ConflictException('La penalidad ya fue aplicada o el arreglo cambió de estado.');
+      }
+
       const numeroNota = await this.numberingService.next(tx, {
         empresaId,
         sucursalId: arreglo.sucursalId,
@@ -557,12 +634,6 @@ export class CxcArreglosService {
         });
       }
 
-      // 3. Marcar arreglo como incumplido
-      await tx.arregloPago.update({
-        where: { id: arregloId },
-        data: { estado: 'INCUMPLIDO' },
-      });
-
       return { nota, montoCordobas, tasaBcn, penalidadUsd };
     });
   }
@@ -580,10 +651,13 @@ export class CxcArreglosService {
       },
     });
 
-    if (!arreglo || (arreglo.empresaId && arreglo.empresaId !== empresaId)) {
+    if (!arreglo || arreglo.empresaId !== empresaId) {
       throw new NotFoundException('Arreglo no encontrado');
     }
     if (arreglo.estado === 'ANULADO') throw new BadRequestException('El acuerdo ya se encuentra anulado.');
+    if (arreglo.estado === 'FINALIZADO') {
+      throw new BadRequestException('No se puede anular un acuerdo ya finalizado.');
+    }
 
     const tieneCuotasAbonadas = (arreglo.cuotas || []).some(
       (c: any) => Number(c.saldoCuota) < Number(c.totalCuota) - 0.01,
@@ -597,11 +671,43 @@ export class CxcArreglosService {
     const config = await this.configService.getConfiguracion(empresaId);
     const fueFormalizado = ['FORMALIZADO', 'VIGENTE', 'INCUMPLIDO'].includes(arreglo.estado);
 
+    if (fueFormalizado) {
+      await assertFechaContableAbierta(this.prisma, empresaId, new Date());
+    }
+
     return this.prisma.$transaction(async (tx) => {
-      // Restaurar estado PENDIENTE / PARCIAL en facturas consolidadas
+      // Reclamo atómico y verificación de abonos dentro de la transacción: un recibo
+      // aplicado en paralelo o una doble anulación no pasan.
+      await lockRowForUpdate(tx, 'arreglos_pago', arregloId);
+      const vigente = await tx.arregloPago.findFirst({
+        where: { id: arregloId, empresaId },
+        select: { estado: true, cuotas: { select: { saldoCuota: true, totalCuota: true } } },
+      });
+      if (!vigente || vigente.estado !== arreglo.estado) {
+        throw new ConflictException('El acuerdo cambió de estado mientras se anulaba.');
+      }
+      if (
+        (vigente.cuotas || []).some(
+          (c: any) => Number(c.saldoCuota) < Number(c.totalCuota) - 0.01,
+        )
+      ) {
+        throw new BadRequestException(
+          'No se puede anular un acuerdo de pago que ya tiene cuotas abonadas o pagadas. Anule primero los recibos de caja aplicados.',
+        );
+      }
+
+      const facturaIds = arreglo.documentos.map((d) => d.facturaId).filter(Boolean) as string[];
+      await lockRowsForUpdate(tx, 'facturas', facturaIds);
+
+      // Restaurar estado PENDIENTE / PARCIAL en facturas consolidadas (solo las que
+      // este acuerdo puso en EN_ARREGLO).
       for (const doc of arreglo.documentos) {
         if (doc.facturaId) {
-          const fac = (doc as any).factura;
+          const fac = await tx.factura.findFirst({
+            where: { id: doc.facturaId, empresaId },
+            select: { estadoCxc: true, saldoPendiente: true, total: true },
+          });
+          if (!fac || (fueFormalizado ? fac.estadoCxc !== 'EN_ARREGLO' : true)) continue;
           const esParcial =
             fac && Number(fac.saldoPendiente) < Number(fac.total) - 0.01;
           await tx.factura.update({

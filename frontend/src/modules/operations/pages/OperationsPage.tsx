@@ -183,7 +183,7 @@ export const OperationsPage: React.FC = () => {
     setError(null);
     try {
       const [cData, dData, rData, sData, srData] = await Promise.all([
-        getContracts(),
+        getContracts({ excludeHistorical: true }),
         getDespachos(),
         getRetornos(),
         getSolicitudesDespacho(),

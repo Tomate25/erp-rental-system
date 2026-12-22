@@ -1,29 +1,51 @@
 import { LoadingState } from '../../../shared/components/LoadingState';
 import { ErrorAlert } from '../../../shared/components/ErrorAlert';
 import { EmptyState } from '../../../shared/components/EmptyState';
-import React, { useState, useEffect } from 'react';
-import type { Contract } from '../../operations/services/operations.api';
-import { getContracts, finalizeContract } from '../../operations/services/operations.api';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { Contract, ContractsPaginatedCounts } from '../../operations/services/operations.api';
+import { getContractsPaginated, finalizeContract } from '../../operations/services/operations.api';
 import { ContractForm } from '../components/ContractForm';
 import { ContractPrintView } from '../components/ContractPrintView';
 import { ContractCortesModal } from '../components/ContractCortesModal';
 import { ContractOpenModal } from '../components/ContractOpenModal';
 import { SwapEquipmentModal } from '../../operations/components/SwapEquipmentModal';
 import { isContractContado } from '../utils/contractCondition';
+import { parseHistoricalContractMeta, isHistoricalContado } from '../utils/historicalContractMeta';
 import { getContractOpsSummary } from '../utils/contractFinalize';
 import { totalExtendedDays } from '../utils/contractExtension';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 import { serverErrorMessage } from '../../../shared/utils/errors';
-import { FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock, CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight, CalendarPlus } from 'lucide-react';
+import {
+  FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock,
+  CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight, CalendarPlus,
+  XCircle, Archive, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+} from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 
+const EMPTY_COUNTS: ContractsPaginatedCounts = {
+  ALL: 0,
+  SIN_ABRIR: 0,
+  ACTIVO: 0,
+  FINALIZADO: 0,
+  CANCELADO: 0,
+  HISTORICO: 0,
+  OPERATIVO: 0,
+};
 
 export const ContractsPage: React.FC = () => {
   const [contracts, setContracts] = useState<Contract[]>([]);
-  const [filteredContracts, setFilteredContracts] = useState<Contract[]>([]);
+  const [counts, setCounts] = useState<ContractsPaginatedCounts>(EMPTY_COUNTS);
+  const [advisors, setAdvisors] = useState<{ id: string; nombre: string }[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(24);
+  const [totalPages, setTotalPages] = useState(1);
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedAdvisor, setSelectedAdvisor] = useState('ALL');
-  const [activeTab, setActiveTab] = useState<'ALL' | 'SIN_ABRIR' | 'ACTIVO' | 'FINALIZADO'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'SIN_ABRIR' | 'ACTIVO' | 'FINALIZADO' | 'CANCELADO'>('ALL');
+  const [activeOrigin, setActiveOrigin] = useState<'ALL' | 'OPERATIVO' | 'HISTORICO'>('ALL');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,51 +93,41 @@ export const ContractsPage: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [contractToFinalize, isFinalizing]);
 
-  const loadContracts = async () => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadContracts = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await getContracts();
-      setContracts(data);
-      setFilteredContracts(data);
+      const data = await getContractsPaginated({
+        page,
+        limit,
+        estado: activeTab,
+        origen: activeOrigin,
+        search: debouncedSearch,
+        advisorId: selectedAdvisor,
+      });
+      setContracts(data.items || []);
+      setTotal(data.total || 0);
+      setTotalPages(Math.max(1, data.totalPages || 1));
+      setCounts(data.counts || EMPTY_COUNTS);
+      setAdvisors(data.advisors || []);
     } catch {
       setError('Error al cargar la lista de contratos de alquiler');
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [page, limit, activeTab, activeOrigin, debouncedSearch, selectedAdvisor]);
 
   useEffect(() => {
-    loadContracts();
-  }, []);
-
-  useEffect(() => {
-    let list = contracts;
-
-    if (activeTab === 'SIN_ABRIR') {
-      list = list.filter(c => c.estado === 'SIN_ABRIR');
-    } else if (activeTab === 'ACTIVO') {
-      list = list.filter(c => c.estado === 'ACTIVO');
-    } else if (activeTab === 'FINALIZADO') {
-      list = list.filter(c => c.estado === 'FINALIZADO');
-    }
-
-    if (selectedAdvisor !== 'ALL') {
-      list = list.filter(c => (c.cotizacion?.asesorId || (c.cotizacion as any)?.asesor?.id) === selectedAdvisor);
-    }
-
-    const q = searchQuery.toLowerCase().trim();
-    if (q) {
-      list = list.filter(c =>
-        c.codigo.toLowerCase().includes(q) ||
-        (c.cliente?.nombre || '').toLowerCase().includes(q) ||
-        (c.cotizacion?.numeroCotizacion || '').toLowerCase().includes(q) ||
-        ((c.cotizacion as any)?.asesor ? `${(c.cotizacion as any).asesor.nombre} ${(c.cotizacion as any).asesor.apellido}`.toLowerCase().includes(q) : false)
-      );
-    }
-
-    setFilteredContracts(list);
-  }, [searchQuery, selectedAdvisor, activeTab, contracts]);
+    void loadContracts();
+  }, [loadContracts]);
 
   const openFinalizeModal = (contract: Contract) => {
     setActionNotice(null);
@@ -168,6 +180,12 @@ export const ContractsPage: React.FC = () => {
         return (
           <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-300 flex items-center gap-1 font-bold">
             <Flag className="w-3 h-3 text-slate-500" /> Finalizado
+          </span>
+        );
+      case 'CANCELADO':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-50 text-red-700 border border-red-200 flex items-center gap-1 font-bold">
+            <XCircle className="w-3 h-3 text-red-600" /> Cancelado
           </span>
         );
       default:
@@ -248,88 +266,132 @@ export const ContractsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Pestañas de Estado con Contadores */}
-      {(() => {
-        const countAll = contracts.length;
-        const countSinAbrir = contracts.filter((c) => c.estado === 'SIN_ABRIR').length;
-        const countAbiertos = contracts.filter((c) => c.estado === 'ACTIVO').length;
-        const countFinalizados = contracts.filter((c) => c.estado === 'FINALIZADO').length;
-
-        return (
-          <div className="bg-white p-4 rounded-2xl border border-[#E5E8EE] flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
-            <div className="flex bg-[#F4F6F9] p-1 rounded-xl w-full md:w-auto border border-[#E5E8EE] overflow-x-auto">
-              {[
-                { id: 'ALL', label: 'Todos', count: countAll },
-                { id: 'SIN_ABRIR', label: 'Sin Abrir', count: countSinAbrir },
-                { id: 'ACTIVO', label: 'Abiertos', count: countAbiertos },
-                { id: 'FINALIZADO', label: 'Finalizados', count: countFinalizados },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
-                  className={`flex-1 md:flex-none px-3.5 py-1.5 text-[11px] font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
+      {/* Pestañas de Estado, Origen y Filtros */}
+      <div className="bg-white p-4 rounded-2xl border border-[#E5E8EE] flex flex-col gap-3 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex bg-[#F4F6F9] p-1 rounded-xl w-full lg:w-auto border border-[#E5E8EE] overflow-x-auto">
+            {[
+              { id: 'ALL', label: 'Todos', count: counts.ALL },
+              { id: 'SIN_ABRIR', label: 'Sin Abrir', count: counts.SIN_ABRIR },
+              { id: 'ACTIVO', label: 'Abiertos', count: counts.ACTIVO },
+              { id: 'FINALIZADO', label: 'Finalizados', count: counts.FINALIZADO },
+              { id: 'CANCELADO', label: 'Cancelados', count: counts.CANCELADO },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  setActiveTab(tab.id as typeof activeTab);
+                  setPage(1);
+                }}
+                className={`flex-1 lg:flex-none px-3.5 py-1.5 text-[11px] font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-white text-[#1A73E8] shadow-xs border border-[#E5E8EE]'
+                    : 'text-[#747780] hover:text-[#1B1D22]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
                     activeTab === tab.id
-                      ? 'bg-white text-[#1A73E8] shadow-xs border border-[#E5E8EE]'
-                      : 'text-[#747780] hover:text-[#1B1D22]'
+                      ? 'bg-[#E8F0FE] text-[#1A73E8]'
+                      : 'bg-[#E5E8EE] text-[#747780]'
                   }`}
                 >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                      activeTab === tab.id
-                        ? 'bg-[#E8F0FE] text-[#1A73E8]'
-                        : 'bg-[#E5E8EE] text-[#747780]'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-              <div className="relative w-full md:w-64">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#747780]">
-                  <Search className="w-4 h-4" />
-                </div>
-                <input
-                  type="text"
-                  placeholder="Buscar contrato, cliente, folio..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="precision-input pl-10 text-xs w-full"
-                />
-              </div>
-
-              {!isAdvisorOnly && (
-                <div className="relative">
-                  <select
-                    value={selectedAdvisor}
-                    onChange={(e) => setSelectedAdvisor(e.target.value)}
-                    className="bg-[#F4F6F9] border border-[#E5E8EE] rounded-xl px-3 py-2 text-xs font-bold text-[#1B1D22] focus:outline-none cursor-pointer"
-                  >
-                    <option value="ALL">Todos los Asesores</option>
-                    {Array.from(
-                      new Map(
-                        contracts
-                          .filter((c: any) => c.cotizacion?.asesor)
-                          .map((c: any) => [
-                            c.cotizacion.asesor.id,
-                            `${c.cotizacion.asesor.nombre} ${c.cotizacion.asesor.apellido}`,
-                          ])
-                      ).entries()
-                    ).map(([id, name]) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
+                  {tab.count.toLocaleString('es-NI')}
+                </span>
+              </button>
+            ))}
           </div>
-        );
-      })()}
+
+          <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+            <div className="relative w-full sm:w-72">
+              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#747780]">
+                <Search className="w-4 h-4" />
+              </div>
+              <input
+                type="text"
+                placeholder="Buscar acta, contrato, cliente, vendedor, proyecto..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="precision-input pl-10 text-xs w-full"
+              />
+            </div>
+
+            {!isAdvisorOnly && (
+              <div className="relative">
+                <select
+                  value={selectedAdvisor}
+                  onChange={(e) => {
+                    setSelectedAdvisor(e.target.value);
+                    setPage(1);
+                  }}
+                  className="bg-[#F4F6F9] border border-[#E5E8EE] rounded-xl px-3 py-2 text-xs font-bold text-[#1B1D22] focus:outline-none cursor-pointer"
+                >
+                  <option value="ALL">Todos los Asesores</option>
+                  {advisors.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Selector rápido de origen y resumen de página */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#F0F2F6]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#747780] mr-1">Origen:</span>
+            {[
+              { id: 'ALL', label: 'Todos', count: counts.ALL },
+              { id: 'OPERATIVO', label: 'Operativos', count: counts.OPERATIVO },
+              { id: 'HISTORICO', label: 'Históricos (2024–2026)', count: counts.HISTORICO },
+            ].map((org) => (
+              <button
+                key={org.id}
+                type="button"
+                onClick={() => {
+                  setActiveOrigin(org.id as typeof activeOrigin);
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                  activeOrigin === org.id
+                    ? org.id === 'HISTORICO'
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                      : 'bg-[#1D2B4E] text-white border-[#1D2B4E]'
+                    : 'bg-white text-[#747780] border-[#E5E8EE] hover:text-[#1B1D22]'
+                }`}
+              >
+                {org.id === 'HISTORICO' && <Archive className="w-3 h-3" />}
+                <span>{org.label}</span>
+                <span className="tabular-nums opacity-80">({org.count.toLocaleString('es-NI')})</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px] text-[#747780] font-medium">
+            <span className="tabular-nums">
+              {total === 0
+                ? '0 contratos'
+                : `Mostrando ${((page - 1) * limit + 1).toLocaleString('es-NI')}–${Math.min(page * limit, total).toLocaleString('es-NI')} de ${total.toLocaleString('es-NI')}`}
+            </span>
+            <select
+              value={limit}
+              onChange={(e) => {
+                setLimit(Number(e.target.value));
+                setPage(1);
+              }}
+              aria-label="Contratos por página"
+              className="bg-[#F4F6F9] border border-[#E5E8EE] rounded-lg px-2 py-1 text-[11px] font-bold text-[#1B1D22] focus:outline-none cursor-pointer"
+            >
+              <option value={24}>24 / pág.</option>
+              <option value={48}>48 / pág.</option>
+              <option value={96}>96 / pág.</option>
+            </select>
+          </div>
+        </div>
+      </div>
 
       {/* Content */}
       {actionNotice && (
@@ -355,7 +417,7 @@ export const ContractsPage: React.FC = () => {
         <LoadingState message="Cargando contratos jurídicos..." />
       ) : error ? (
         <ErrorAlert message={error} />
-      ) : filteredContracts.length === 0 ? (
+      ) : contracts.length === 0 ? (
         <EmptyState
           icon={FileText}
           tone="neutral"
@@ -363,27 +425,41 @@ export const ContractsPage: React.FC = () => {
           description="Aún no hay contratos registrados para los criterios seleccionados."
         />
       ) : (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredContracts.map((c) => {
+          {contracts.map((c) => {
             const ops = getContractOpsSummary(c);
+            const hist = parseHistoricalContractMeta(c.condiciones);
+            const isContado = hist ? isHistoricalContado(hist) : isContractContado(c);
             return (
             <div
               key={c.id}
-              className="bg-white border border-[#E5E8EE] hover:border-[#37474F]/40 rounded-2xl p-5 shadow-xs transition-all flex flex-col justify-between"
+              className={`bg-white border rounded-2xl p-5 shadow-xs transition-all flex flex-col justify-between ${
+                hist
+                  ? 'border-indigo-200/80 hover:border-indigo-400'
+                  : 'border-[#E5E8EE] hover:border-[#37474F]/40'
+              }`}
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-2">
-                  <span className="text-xs font-black font-mono text-[#37474F] bg-[#F4F6F9] px-2.5 py-1 rounded-lg border border-[#E5E8EE]">
-                    {c.codigo}
-                  </span>
+                <div className="flex items-center justify-between gap-2 border-b border-[#E5E8EE] pb-2 flex-wrap">
                   <div className="flex items-center gap-1.5">
-                    {isContractContado(c) ? (
+                    <span className="text-xs font-black font-mono text-[#37474F] bg-[#F4F6F9] px-2.5 py-1 rounded-lg border border-[#E5E8EE]">
+                      {c.codigo}
+                    </span>
+                    {hist && (
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                        <Archive className="w-2.5 h-2.5" /> Histórico
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {isContado ? (
                       <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-300 font-mono">
-                         Contado
+                        {hist?.condicionPago || 'Contado'}
                       </span>
                     ) : (
                       <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-blue-50 text-blue-800 border border-blue-300 font-mono">
-                         Crédito
+                        {hist?.condicionPago || 'Crédito'}
                       </span>
                     )}
                     {getStatusBadge(c.estado)}
@@ -391,7 +467,7 @@ export const ContractsPage: React.FC = () => {
                 </div>
 
                 {/* Indicadores operativos de cierre manual, ampliaciones y sustituciones */}
-                {(ops.todosDevueltos || ops.sustituciones.length > 0 || (c.ampliaciones && c.ampliaciones.length > 0)) && (
+                {!hist && (ops.todosDevueltos || ops.sustituciones.length > 0 || (c.ampliaciones && c.ampliaciones.length > 0)) && (
                   <div className="flex flex-wrap gap-1.5">
                     {c.ampliaciones && c.ampliaciones.length > 0 && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#1D2B4E] border border-[#1A73E8]/30">
@@ -424,19 +500,49 @@ export const ContractsPage: React.FC = () => {
                 <div>
                   <span className="text-[9px] font-extrabold text-[#747780] uppercase block">Arrendatario / Cliente</span>
                   <h4 className="text-sm font-black text-[#1B1D22]">{c.cliente?.nombre}</h4>
-                  {c.cotizacion?.numeroCotizacion ? (
-                    <span className="text-[10px] text-[#1A73E8] font-mono font-bold block mt-0.5">
-                      Vínculo: Cotización {c.cotizacion.numeroCotizacion}
-                    </span>
+                  {hist ? (
+                    <>
+                      <span className="text-[10px] text-indigo-700 font-mono font-bold block mt-0.5">
+                        Acta #{hist.acta} · Historial Excel ({hist.tipo})
+                      </span>
+                      {hist.vendedor && (
+                        <span className="text-[10px] text-[#37474F] font-semibold block mt-0.5">
+                          Vendedor: {hist.vendedor}
+                        </span>
+                      )}
+                      {hist.proyecto && (
+                        <span className="text-[10px] text-[#555966] block mt-0.5 truncate" title={hist.proyecto}>
+                          Proyecto: {hist.proyecto}
+                        </span>
+                      )}
+                      {hist.ubicacion && (
+                        <span className="text-[10px] text-[#555966] block mt-0.5 truncate" title={hist.ubicacion}>
+                          Ubicación: {hist.ubicacion}
+                        </span>
+                      )}
+                      {hist.facturaProlongo && (
+                        <span className="text-[10px] text-amber-700 font-semibold block mt-0.5">
+                          Prórroga: {hist.facturaProlongo}
+                        </span>
+                      )}
+                    </>
                   ) : (
-                    <span className="text-[10px] text-emerald-700 font-mono font-bold block mt-0.5">
-                      Origen: Creación Directa sin Cotización
-                    </span>
-                  )}
-                  {(c.cotizacion as any)?.asesor && (
-                    <span className="text-[10px] text-[#37474F] font-semibold block mt-0.5">
-                      Asesor: {(c.cotizacion as any).asesor.nombre} {(c.cotizacion as any).asesor.apellido}
-                    </span>
+                    <>
+                      {c.cotizacion?.numeroCotizacion ? (
+                        <span className="text-[10px] text-[#1A73E8] font-mono font-bold block mt-0.5">
+                          Vínculo: Cotización {c.cotizacion.numeroCotizacion}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-emerald-700 font-mono font-bold block mt-0.5">
+                          Origen: Creación Directa sin Cotización
+                        </span>
+                      )}
+                      {(c.cotizacion as any)?.asesor && (
+                        <span className="text-[10px] text-[#37474F] font-semibold block mt-0.5">
+                          Asesor: {(c.cotizacion as any).asesor.nombre} {(c.cotizacion as any).asesor.apellido}
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -452,66 +558,69 @@ export const ContractsPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <span className="text-[9px] font-extrabold text-[#747780] uppercase block">Depósito de Garantía</span>
-                  <span className="text-sm font-black font-mono text-[#1B1D22]">
-                    {formatCurrency(c.depositoGarantia)}
+                  <span className="text-[9px] font-extrabold text-[#747780] uppercase block">
+                    {hist ? 'Total Histórico (Excel)' : 'Depósito de Garantía'}
+                  </span>
+                  <span className={`text-sm font-black font-mono ${hist ? 'text-indigo-900' : 'text-[#1B1D22]'}`}>
+                    {hist ? formatCurrency(hist.total ?? 0) : formatCurrency(c.depositoGarantia)}
                   </span>
                 </div>
               </div>
 
               <div className="border-t border-[#E5E8EE] pt-3 mt-4 flex flex-col gap-2">
-                {c.estado === 'SIN_ABRIR' ? (
-                  <button
-                    onClick={() => setSelectedContractForOpen(c)}
-                    className={`text-white text-xs py-2 w-full flex items-center justify-center gap-1.5 shadow-xs font-black cursor-pointer rounded-xl transition-all ${
-                      isContractContado(c)
-                        ? 'bg-emerald-600 hover:bg-emerald-700'
-                        : 'bg-[#1A73E8] hover:bg-[#1557B0]'
-                    }`}
-                  >
-                    <Key className="w-3.5 h-3.5" />
-                    {isContractContado(c)
-                      ? 'Abrir Contrato (Contado)'
-                      : 'Abrir Contrato (Crédito)'}
-                  </button>
-                ) : (
-
-                  <div className="flex gap-2">
+                {!hist && (
+                  c.estado === 'SIN_ABRIR' ? (
                     <button
-                      onClick={() => setSelectedContractForCortes({ contract: c, mode: 'cortes' })}
-                      className="btn-precision-primary bg-[#1A73E8] hover:bg-[#1557B0] text-xs py-2 flex-1 flex items-center justify-center gap-1.5 shadow-xs font-bold"
+                      onClick={() => setSelectedContractForOpen(c)}
+                      className={`text-white text-xs py-2 w-full flex items-center justify-center gap-1.5 shadow-xs font-black cursor-pointer rounded-xl transition-all ${
+                        isContractContado(c)
+                          ? 'bg-emerald-600 hover:bg-emerald-700'
+                          : 'bg-[#1A73E8] hover:bg-[#1557B0]'
+                      }`}
                     >
-                      Cortes
+                      <Key className="w-3.5 h-3.5" />
+                      {isContractContado(c)
+                        ? 'Abrir Contrato (Contado)'
+                        : 'Abrir Contrato (Crédito)'}
                     </button>
-                    {c.estado === 'ACTIVO' && !ops.todosDevueltos && (
+                  ) : (
+                    <div className="flex gap-2">
                       <button
-                        type="button"
-                        onClick={() => setSelectedContractForCortes({ contract: c, mode: 'extend' })}
-                        className="text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#D99B00] bg-[#FFFDF5] text-[#1D2B4E] hover:bg-[#FFF5D6] transition-all cursor-pointer shadow-xs"
-                        title="Ampliar plazo del contrato, agregar nuevos cortes y actualizar Operaciones"
+                        onClick={() => setSelectedContractForCortes({ contract: c, mode: 'cortes' })}
+                        className="btn-precision-primary bg-[#1A73E8] hover:bg-[#1557B0] text-xs py-2 flex-1 flex items-center justify-center gap-1.5 shadow-xs font-bold"
                       >
-                        <CalendarPlus className="w-3.5 h-3.5 text-[#D99B00]" /> Ampliar
+                        Cortes
                       </button>
-                    )}
-                    {c.estado === 'ACTIVO' && (
-                      <button
-                        type="button"
-                        onClick={() => openFinalizeModal(c)}
-                        className={`text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border transition-all cursor-pointer ${
-                          ops.listoParaCerrar
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
-                            : 'btn-precision-outline border-slate-300 text-slate-700 hover:bg-slate-100'
-                        }`}
-                        title={
-                          ops.listoParaCerrar
-                            ? 'Todos los equipos regresaron y no hay pendientes: cerrar contrato'
-                            : ops.blockers[0]?.title || 'Finalizar contrato manualmente (valida retornos, cortes y liquidaciones)'
-                        }
-                      >
-                        <Flag className={`w-3.5 h-3.5 ${ops.listoParaCerrar ? 'text-white' : 'text-slate-500'}`} /> Finalizar
-                      </button>
-                    )}
-                  </div>
+                      {c.estado === 'ACTIVO' && !ops.todosDevueltos && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedContractForCortes({ contract: c, mode: 'extend' })}
+                          className="text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#D99B00] bg-[#FFFDF5] text-[#1D2B4E] hover:bg-[#FFF5D6] transition-all cursor-pointer shadow-xs"
+                          title="Ampliar plazo del contrato, agregar nuevos cortes y actualizar Operaciones"
+                        >
+                          <CalendarPlus className="w-3.5 h-3.5 text-[#D99B00]" /> Ampliar
+                        </button>
+                      )}
+                      {c.estado === 'ACTIVO' && (
+                        <button
+                          type="button"
+                          onClick={() => openFinalizeModal(c)}
+                          className={`text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border transition-all cursor-pointer ${
+                            ops.listoParaCerrar
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
+                              : 'btn-precision-outline border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                          title={
+                            ops.listoParaCerrar
+                              ? 'Todos los equipos regresaron y no hay pendientes: cerrar contrato'
+                              : ops.blockers[0]?.title || 'Finalizar contrato manualmente (valida retornos, cortes y liquidaciones)'
+                          }
+                        >
+                          <Flag className={`w-3.5 h-3.5 ${ops.listoParaCerrar ? 'text-white' : 'text-slate-500'}`} /> Finalizar
+                        </button>
+                      )}
+                    </div>
+                  )
                 )}
 
                 <div className="flex items-center justify-between gap-2">
@@ -534,6 +643,54 @@ export const ContractsPage: React.FC = () => {
             );
           })}
         </div>
+
+        {/* Barra de Paginación */}
+        {totalPages > 1 && (
+          <div className="bg-white border border-[#E5E8EE] rounded-2xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
+            <span className="text-xs text-[#747780] font-medium tabular-nums">
+              Página <strong className="text-[#1B1D22]">{page}</strong> de{' '}
+              <strong className="text-[#1B1D22]">{totalPages}</strong> ·{' '}
+              {total.toLocaleString('es-NI')} contratos en total
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage(1)}
+                className="btn-precision-outline p-2 disabled:opacity-40 cursor-pointer"
+                aria-label="Primera página"
+              >
+                <ChevronsLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="btn-precision-outline px-3 py-1.5 text-xs flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="btn-precision-outline px-3 py-1.5 text-xs flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+              >
+                Siguiente <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage(totalPages)}
+                className="btn-precision-outline p-2 disabled:opacity-40 cursor-pointer"
+                aria-label="Última página"
+              >
+                <ChevronsRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+        </>
       )}
 
       {/* Modal de Cortes de Facturación / Ampliación */}
@@ -587,40 +744,110 @@ export const ContractsPage: React.FC = () => {
             </div>
 
             <div className="p-6 overflow-y-auto space-y-5 flex-1 text-xs">
-              <div className="grid grid-cols-2 gap-4 bg-[#F8FAFC] p-4 rounded-2xl border border-[#E5E8EE]">
-                <div>
-                  <span className="text-[10px] font-extrabold text-[#747780] uppercase block">Período de Contrato</span>
-                  <span className="font-extrabold text-[#1B1D22]">
-                    {formatDate(selectedContractForDetail.fechaInicio)} - {formatDate(selectedContractForDetail.fechaFinPactada || selectedContractForDetail.fechaFin)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] font-extrabold text-[#747780] uppercase block">Depósito de Garantía Custodiado</span>
-                  <span className="font-mono font-black text-sm text-[#1B1D22]">
-                    {formatCurrency(selectedContractForDetail.depositoGarantia)}
-                  </span>
-                </div>
-              </div>
+              {(() => {
+                const detailHist = parseHistoricalContractMeta(selectedContractForDetail.condiciones);
+                if (!detailHist) {
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 gap-4 bg-[#F8FAFC] p-4 rounded-2xl border border-[#E5E8EE]">
+                        <div>
+                          <span className="text-[10px] font-extrabold text-[#747780] uppercase block">Período de Contrato</span>
+                          <span className="font-extrabold text-[#1B1D22]">
+                            {formatDate(selectedContractForDetail.fechaInicio)} - {formatDate(selectedContractForDetail.fechaFinPactada || selectedContractForDetail.fechaFin)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-extrabold text-[#747780] uppercase block">Depósito de Garantía Custodiado</span>
+                          <span className="font-mono font-black text-sm text-[#1B1D22]">
+                            {formatCurrency(selectedContractForDetail.depositoGarantia)}
+                          </span>
+                        </div>
+                      </div>
 
-              <div>
-                <h4 className="font-black text-[#1B1D22] uppercase tracking-wider text-[11px] mb-2">Equipos y Valores de Renta</h4>
-                <div className="border border-[#E5E8EE] rounded-xl overflow-hidden divide-y divide-[#E5E8EE]">
-                  {selectedContractForDetail.items.map((it, idx) => (
-                    <div key={idx} className="p-3 flex items-center justify-between font-medium">
                       <div>
-                        <span className="font-extrabold text-[#1B1D22] block">{formatEquipmentFullName(it.equipo, { includeCode: true })}</span>
-                        <span className="text-[10px] text-[#747780]">
-                          Tipo Control: {it.tipoControl || it.equipo?.tipoControl}
+                        <h4 className="font-black text-[#1B1D22] uppercase tracking-wider text-[11px] mb-2">Equipos y Valores de Renta</h4>
+                        <div className="border border-[#E5E8EE] rounded-xl overflow-hidden divide-y divide-[#E5E8EE]">
+                          {selectedContractForDetail.items.map((it, idx) => (
+                            <div key={idx} className="p-3 flex items-center justify-between font-medium">
+                              <div>
+                                <span className="font-extrabold text-[#1B1D22] block">{formatEquipmentFullName(it.equipo, { includeCode: true })}</span>
+                                <span className="text-[10px] text-[#747780]">
+                                  Tipo Control: {it.tipoControl || it.equipo?.tipoControl}
+                                </span>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-mono font-bold text-[#1A73E8] block">{formatCurrency(it.precioRenta)} /día</span>
+                                <span className="text-[10px] text-[#747780]">Cantidad: {it.cantidad} u.</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 bg-indigo-50/50 p-4 rounded-2xl border border-indigo-200">
+                      <div>
+                        <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Período de Contrato</span>
+                        <span className="font-extrabold text-[#1B1D22]">
+                          {formatDate(selectedContractForDetail.fechaInicio)} - {formatDate(selectedContractForDetail.fechaFinPactada || selectedContractForDetail.fechaFin)}
                         </span>
                       </div>
-                      <div className="text-right">
-                        <span className="font-mono font-bold text-[#1A73E8] block">{formatCurrency(it.precioRenta)} /día</span>
-                        <span className="text-[10px] text-[#747780]">Cantidad: {it.cantidad} u.</span>
+                      <div>
+                        <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Acta / Tipo</span>
+                        <span className="font-mono font-black text-[#1B1D22]">
+                          #{detailHist.acta} · {detailHist.tipo}
+                        </span>
                       </div>
+                      <div>
+                        <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Total Histórico (Excel)</span>
+                        <span className="font-mono font-black text-sm text-indigo-900">
+                          {formatCurrency(detailHist.total ?? 0)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Estado Original</span>
+                        <span className="font-bold text-[#1B1D22]">{detailHist.estadoOriginal || selectedContractForDetail.estado}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Condición de Pago</span>
+                        <span className="font-bold text-[#1B1D22]">{detailHist.condicionPago || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Vendedor</span>
+                        <span className="font-bold text-[#1B1D22]">{detailHist.vendedor || '—'}</span>
+                      </div>
+                      {detailHist.proyecto && (
+                        <div className="col-span-2 sm:col-span-3">
+                          <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Proyecto</span>
+                          <span className="font-semibold text-[#1B1D22]">{detailHist.proyecto}</span>
+                        </div>
+                      )}
+                      {detailHist.ubicacion && (
+                        <div className="col-span-2 sm:col-span-3">
+                          <span className="text-[10px] font-extrabold text-indigo-700 uppercase block">Ubicación</span>
+                          <span className="font-semibold text-[#1B1D22]">{detailHist.ubicacion}</span>
+                        </div>
+                      )}
+                      {detailHist.facturaProlongo && (
+                        <div className="col-span-2 sm:col-span-3">
+                          <span className="text-[10px] font-extrabold text-amber-700 uppercase block">Factura que Prolongó</span>
+                          <span className="font-mono font-bold text-amber-900">{detailHist.facturaProlongo}</span>
+                        </div>
+                      )}
                     </div>
-                  ))}
-                </div>
-              </div>
+
+                    <div className="rounded-xl bg-[#F8FAFC] border border-[#E5E8EE] p-3.5 text-[#555966] flex items-center gap-2.5">
+                      <Archive className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>
+                        Registro histórico importado desde Excel (2024–2026) sin desglose de maquinaria individual ni impacto en facturación, CxC, contabilidad o inventario.
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
 
               {/* Historial de Ampliaciones / Prórrogas */}
               {(selectedContractForDetail.ampliaciones || []).length > 0 && (

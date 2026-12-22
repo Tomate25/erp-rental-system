@@ -260,9 +260,56 @@ export interface CreateRetornoPayload {
   }[];
 }
 
-export const getContracts = async (): Promise<Contract[]> => {
-  const response = await api.get('/contracts');
+export interface ContractsPaginatedCounts {
+  ALL: number;
+  SIN_ABRIR: number;
+  ACTIVO: number;
+  FINALIZADO: number;
+  CANCELADO: number;
+  HISTORICO: number;
+  OPERATIVO: number;
+}
+
+export interface ContractsPaginatedQuery {
+  page?: number;
+  limit?: number;
+  estado?: string;
+  origen?: string;
+  search?: string;
+  advisorId?: string;
+  all?: boolean;
+}
+
+export interface ContractsPaginatedResponse {
+  items: Contract[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  counts: ContractsPaginatedCounts;
+  advisors: { id: string; nombre: string }[];
+}
+
+export const getContracts = async (params?: { excludeHistorical?: boolean }): Promise<Contract[]> => {
+  const response = await api.get('/contracts', {
+    params: params?.excludeHistorical ? { excludeHistorical: 'true' } : undefined,
+  });
   return extractArray<Contract>(response.data);
+};
+
+export const getContractsPaginated = async (
+  query: ContractsPaginatedQuery = {},
+): Promise<ContractsPaginatedResponse> => {
+  const params: Record<string, string | number> = {};
+  if (query.page) params.page = query.page;
+  if (query.limit) params.limit = query.limit;
+  if (query.estado && query.estado !== 'ALL') params.estado = query.estado;
+  if (query.origen && query.origen !== 'ALL') params.origen = query.origen;
+  if (query.search && query.search.trim()) params.search = query.search.trim();
+  if (query.advisorId && query.advisorId !== 'ALL') params.advisorId = query.advisorId;
+  if (query.all) params.all = 'true';
+  const response = await api.get('/contracts/paginated', { params });
+  return extractObject<ContractsPaginatedResponse>(response.data);
 };
 
 export const getContractById = async (id: string): Promise<Contract> => {

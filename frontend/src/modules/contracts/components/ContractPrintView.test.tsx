@@ -51,4 +51,36 @@ describe('ContractPrintView: duracion de la linea', () => {
       expect(salida).toContain('>—<');
     }
   );
+
+  it('renderiza contrato histórico sin items con su total real, vendedor y sin fila dummy de andamio', () => {
+    const histContract = {
+      codigo: 'ACTA-22145',
+      fechaInicio: '2026-12-18T12:00:00.000Z',
+      fechaFin: '2026-12-28T12:00:00.000Z',
+      cliente: { nombre: 'SEMACSA' },
+      condiciones: [
+        '[HISTORIAL_EXCEL_2024]',
+        'Acta: 22145',
+        'Tipo: RENTA',
+        'Estado original: FACTURADO',
+        'Total: 24288.00',
+        'Vendedor: NYLSKA JOHANNY GARCIA CASTILLO',
+        'Condición de pago: CRÉDITO 30 DIAS',
+        'Ubicación: Carretera Masaya km 8',
+      ].join('\n'),
+      items: [],
+    } as unknown as Contract;
+
+    const salida = renderToStaticMarkup(
+      <ContractPrintView contract={histContract} onBack={() => undefined} />,
+    );
+    expect(salida).toContain('ACTA-22145');
+    expect(salida).toContain('C$ 24,288.00');
+    expect(salida).toContain('NYLSKA JOHANNY GARCIA CASTILLO');
+    expect(salida).toContain('Carretera Masaya km 8');
+    expect(salida).toContain('CRÉDITO 30 DIAS');
+    expect(salida).not.toContain('ANDAMIO ESTÁNDAR Y RODOS');
+    expect(salida).not.toContain('[HISTORIAL_EXCEL_2024]');
+    expect(salida).not.toContain('role="alert"');
+  });
 });

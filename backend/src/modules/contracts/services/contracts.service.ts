@@ -55,6 +55,18 @@ import {
 } from '../../../common/utils/decimal.util';
 import { isContractContado } from '../utils/contract-condition.util';
 
+export const HISTORICAL_CONTRACT_MARKER = '[HISTORIAL_EXCEL_2024]';
+
+export interface ContractsPaginatedQuery {
+  page?: number;
+  limit?: number;
+  estado?: string;
+  origen?: string;
+  search?: string;
+  advisorId?: string;
+  all?: boolean;
+}
+
 @Injectable()
 
 export class ContractsService {
@@ -1513,7 +1525,38 @@ export class ContractsService {
     return roles.includes('COMERCIAL') || roles.includes('VENDEDOR');
   }
 
-  async findAll(
+  private getContractListInclude(): Prisma.ContratoInclude {
+    return {
+      cliente: true,
+      cotizacion: {
+        include: {
+          items: true,
+          asesor: {
+            select: { id: true, nombre: true, apellido: true, email: true },
+          },
+        },
+      },
+      items: {
+        include: { equipo: { include: { categoria: true } } },
+      },
+      cortesFacturacion: true,
+      despachos: {
+        include: {
+          items: { include: { equipo: true, inspeccionesSalida: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      },
+      devoluciones: {
+        include: {
+          items: { include: { equipo: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      },
+      liquidacionRetorno: true,
+    };
+  }
+
+  private buildBaseScopeWhere(
     empresaId: string,
     user?: {
       id: string;
@@ -1522,7 +1565,7 @@ export class ContractsService {
       permisosModulos?: Record<string, string> | null;
     },
     all?: boolean,
-  ) {
+  ): { whereClause: Prisma.ContratoWhereInput; isComercialOnly: boolean } {
     const whereClause: Prisma.ContratoWhereInput = {
       sucursal: { empresaId },
     };
@@ -1540,40 +1583,209 @@ export class ContractsService {
       ];
     }
 
+    return { whereClause, isComercialOnly };
+  }
+
+  async findAll(
+    empresaId: string,
+    user?: {
+      id: string;
+      roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
+    },
+    all?: boolean,
+    options?: { excludeHistorical?: boolean },
+  ) {
+    const { whereClause } = this.buildBaseScopeWhere(empresaId, user, all);
+
+    if (options?.excludeHistorical === true) {
+      const existingAnd = Array.isArray(whereClause.AND)
+        ? whereClause.AND
+        : whereClause.AND
+          ? [whereClause.AND]
+          : [];
+      whereClause.AND = [
+        ...existingAnd,
+        {
+          NOT: {
+            condiciones: { contains: HISTORICAL_CONTRACT_MARKER },
+          },
+        },
+      ];
+    }
+
     const contratos = await this.prisma.contrato.findMany({
       where: whereClause,
-      include: {
-        cliente: true,
-        cotizacion: {
-          include: {
-            items: true,
-            asesor: {
-              select: { id: true, nombre: true, apellido: true, email: true },
-            },
-          },
-        },
-        items: {
-          include: { equipo: { include: { categoria: true } } },
-        },
-        cortesFacturacion: true,
-        despachos: {
-          include: {
-            items: { include: { equipo: true, inspeccionesSalida: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-        devoluciones: {
-          include: {
-            items: { include: { equipo: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-        },
-        liquidacionRetorno: true,
-      },
+      include: this.getContractListInclude(),
       orderBy: { createdAt: 'desc' },
     });
 
     return this.attachExtensionsHistory(contratos, empresaId);
+  }
+
+  async findPaginated(
+    empresaId: string,
+    user?: {
+      id: string;
+      roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
+    },
+    query: ContractsPaginatedQuery = {},
+  ) {
+    const rawPage = Number(query.page);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const rawLimit = Number(query.limit);
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit >= 1
+        ? Math.min(100, Math.floor(rawLimit))
+        : 24;
+    const skip = (page - 1) * limit;
+
+    const { whereClause: baseScopeWhere, isComercialOnly } =
+      this.buildBaseScopeWhere(empresaId, user, query.all);
+
+    const extraConditions: Prisma.ContratoWhereInput[] = [];
+
+    const validStates = new Set<string>(Object.values(EstadoContrato));
+    const estadoParam = (query.estado || '').trim().toUpperCase();
+    if (estadoParam && estadoParam !== 'ALL' && validStates.has(estadoParam)) {
+      extraConditions.push({ estado: estadoParam as EstadoContrato });
+    }
+
+    const origenParam = (query.origen || '').trim().toUpperCase();
+    if (origenParam === 'HISTORICO') {
+      extraConditions.push({
+        condiciones: { contains: HISTORICAL_CONTRACT_MARKER },
+      });
+    } else if (origenParam === 'OPERATIVO') {
+      extraConditions.push({
+        NOT: {
+          condiciones: { contains: HISTORICAL_CONTRACT_MARKER },
+        },
+      });
+    }
+
+    const advisorIdParam = (query.advisorId || '').trim();
+    if (advisorIdParam && advisorIdParam !== 'ALL') {
+      if (advisorIdParam.startsWith('HIST:')) {
+        const vendorName = advisorIdParam.slice('HIST:'.length).trim();
+        if (vendorName) {
+          extraConditions.push({
+            condiciones: {
+              contains: `Vendedor: ${vendorName}`,
+              mode: 'insensitive',
+            },
+          });
+        }
+      } else {
+        extraConditions.push({
+          OR: [
+            { cotizacion: { asesorId: advisorIdParam } },
+            { cliente: { vendedorId: advisorIdParam } },
+          ],
+        });
+      }
+    }
+
+    const search = (query.search || '').trim();
+    if (search) {
+      extraConditions.push({
+        OR: [
+          { codigo: { contains: search, mode: 'insensitive' } },
+          { cliente: { nombre: { contains: search, mode: 'insensitive' } } },
+          {
+            cotizacion: {
+              numeroCotizacion: { contains: search, mode: 'insensitive' },
+            },
+          },
+          { condiciones: { contains: search, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    const filteredWhere: Prisma.ContratoWhereInput =
+      extraConditions.length > 0
+        ? { AND: [baseScopeWhere, ...extraConditions] }
+        : baseScopeWhere;
+
+    const historicalScopeWhere: Prisma.ContratoWhereInput = {
+      AND: [
+        baseScopeWhere,
+        { condiciones: { contains: HISTORICAL_CONTRACT_MARKER } },
+      ],
+    };
+
+    const usuarioRepo = (this.prisma as any).usuario;
+
+    const [itemsRaw, total, groupedCounts, historicoCount, advisorsRaw] =
+      await Promise.all([
+        this.prisma.contrato.findMany({
+          where: filteredWhere,
+          include: this.getContractListInclude(),
+          orderBy: [
+            { fechaInicio: 'desc' },
+            { createdAt: 'desc' },
+            { codigo: 'desc' },
+          ],
+          skip,
+          take: limit,
+        }),
+        this.prisma.contrato.count({ where: filteredWhere }),
+        this.prisma.contrato.groupBy({
+          by: ['estado'],
+          where: baseScopeWhere,
+          _count: { _all: true },
+        }),
+        this.prisma.contrato.count({ where: historicalScopeWhere }),
+        !isComercialOnly && usuarioRepo?.findMany
+          ? usuarioRepo.findMany({
+              where: { empresaId },
+              select: { id: true, nombre: true, apellido: true },
+              orderBy: [{ nombre: 'asc' }, { apellido: 'asc' }],
+            })
+          : Promise.resolve([]),
+      ]);
+
+    const items = await this.attachExtensionsHistory(itemsRaw, empresaId);
+
+    const counts = {
+      ALL: 0,
+      SIN_ABRIR: 0,
+      ACTIVO: 0,
+      FINALIZADO: 0,
+      CANCELADO: 0,
+      HISTORICO: historicoCount || 0,
+      OPERATIVO: 0,
+    };
+
+    for (const row of groupedCounts || []) {
+      const n = Number(row?._count?._all || 0);
+      counts.ALL += n;
+      if (row.estado === EstadoContrato.SIN_ABRIR) counts.SIN_ABRIR = n;
+      else if (row.estado === EstadoContrato.ACTIVO) counts.ACTIVO = n;
+      else if (row.estado === EstadoContrato.FINALIZADO) counts.FINALIZADO = n;
+      else if (row.estado === EstadoContrato.CANCELADO) counts.CANCELADO = n;
+    }
+    counts.OPERATIVO = Math.max(0, counts.ALL - counts.HISTORICO);
+
+    const advisors = (advisorsRaw || []).map(
+      (u: { id: string; nombre: string; apellido?: string | null }) => ({
+        id: u.id,
+        nombre: `${u.nombre || ''} ${u.apellido || ''}`.trim(),
+      }),
+    );
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      counts,
+      advisors,
+    };
   }
 
   async findOne(

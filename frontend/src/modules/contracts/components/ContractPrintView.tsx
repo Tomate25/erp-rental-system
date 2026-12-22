@@ -3,6 +3,7 @@ import type { Contract } from '../../operations/services/operations.api';
 import { Printer, ArrowLeft } from 'lucide-react';
 import { formatDuracion } from '../../../shared/utils/numbers';
 import { duracionDeLinea, lineasSinDuracionValida } from '../utils/duracion-linea';
+import { parseHistoricalContractMeta, formatHistoricalSummaryText } from '../utils/historicalContractMeta';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
 import { useCompanyProfile } from '../../../shared/hooks/useCompanyProfile';
 import { resolveDocumentCompany } from '../../../shared/services/company.api';
@@ -34,14 +35,23 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
     return `C$ ${val.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
+  const historicalMeta = parseHistoricalContractMeta(contract.condiciones);
+  const isHistoricalWithoutItems = Boolean(
+    historicalMeta && (!contract.items || contract.items.length === 0),
+  );
+
   // Cálculo de totales para el formato impreso
   // Si alguna linea no tiene una duracion valida (vacia, 0 o no numerica) NO se calcula con 1: se avisa en pantalla
   // y en el documento, y los importes dependientes se muestran como '—'.
-  const lineasInvalidas = lineasSinDuracionValida(contract.items);
-  const totalesCalculables = lineasInvalidas.length === 0;
-  const subtotal = contract.items?.reduce((sum, item) => sum + (item.precioRenta * item.cantidad * duracionDeLinea(item)), 0) || 0;
-  const iva = subtotal * 0.15;
-  const totalGeneral = subtotal + iva;
+  const lineasInvalidas = isHistoricalWithoutItems ? [] : lineasSinDuracionValida(contract.items);
+  const totalesCalculables = isHistoricalWithoutItems ? true : lineasInvalidas.length === 0;
+  const subtotal = isHistoricalWithoutItems
+    ? 0
+    : contract.items?.reduce((sum, item) => sum + (item.precioRenta * item.cantidad * duracionDeLinea(item)), 0) || 0;
+  const iva = isHistoricalWithoutItems ? 0 : subtotal * 0.15;
+  const totalGeneral = isHistoricalWithoutItems
+    ? (historicalMeta?.total ?? 0)
+    : subtotal + iva;
   const importe = (valor: number) => (totalesCalculables ? formatCurrency(valor) : '—');
 
   return (
@@ -233,7 +243,9 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
           <div className="grid grid-cols-3 divide-x divide-slate-300">
             <div className="p-2 col-span-2 space-y-0.5">
               <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block">DIRECCIÓN / UBICACIÓN DEL PROYECTO</span>
-              <span className="font-medium text-slate-800 block leading-tight">{(contract.cliente as any)?.direccion || 'MANAGUA, NICARAGUA'}</span>
+              <span className="font-medium text-slate-800 block leading-tight">
+                {historicalMeta?.ubicacion || (contract.cliente as any)?.direccion || 'MANAGUA, NICARAGUA'}
+              </span>
             </div>
             <div className="p-2 col-span-1 space-y-0.5 bg-slate-50/30">
               <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block">CONTACTO DIRECTO</span>
@@ -253,7 +265,12 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
             </div>
             <div className="p-1.5">
               <span className="text-[8px] font-black uppercase text-slate-500 block">ASESOR COMERCIAL</span>
-              <span className="font-bold text-slate-900">DEPARTAMENTO DE VENTAS</span>
+              <span className="font-bold text-slate-900">
+                {historicalMeta?.vendedor ||
+                  ((contract.cotizacion as any)?.asesor
+                    ? `${(contract.cotizacion as any).asesor.nombre} ${(contract.cotizacion as any).asesor.apellido}`.trim()
+                    : 'DEPARTAMENTO DE VENTAS')}
+              </span>
             </div>
           </div>
         </div>
@@ -324,15 +341,31 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
                     </tr>
                   );
                 })
+              ) : isHistoricalWithoutItems && historicalMeta ? (
+                <tr className="h-8">
+                  <td className="border-r border-slate-300 p-1.5 text-center font-mono font-bold">
+                    ACTA-{historicalMeta.acta}
+                  </td>
+                  <td className="border-r border-slate-300 p-1.5 font-bold uppercase leading-snug" colSpan={2}>
+                    REGISTRO HISTÓRICO DE ARRENDAMIENTO ({historicalMeta.tipo}) —{' '}
+                    {historicalMeta.proyecto || 'Sin desglose individual de equipos en archivo histórico'}
+                    {historicalMeta.ubicacion ? ` · Ubicación: ${historicalMeta.ubicacion}` : ''}
+                    {historicalMeta.facturaProlongo ? ` · Prórroga: ${historicalMeta.facturaProlongo}` : ''}
+                  </td>
+                  <td className="border-r border-slate-300 p-1.5 text-center font-bold">
+                    {historicalMeta.condicionPago || '—'}
+                  </td>
+                  <td className="border-r border-slate-300 p-1.5 text-right font-mono font-bold">—</td>
+                  <td className="border-r border-slate-300 p-1.5 text-right font-mono">—</td>
+                  <td className="p-1.5 text-right font-mono font-black text-slate-900">
+                    {formatCurrency(historicalMeta.total ?? 0)}
+                  </td>
+                </tr>
               ) : (
-                <tr className="h-6">
-                  <td className="border-r border-slate-300 p-1.5 text-center font-mono font-bold">06-03</td>
-                  <td className="border-r border-slate-300 p-1.5 font-bold uppercase">ANDAMIO ESTÁNDAR Y RODOS</td>
-                  <td className="border-r border-slate-300 p-1.5 font-mono text-[9px]">SN-ANDAMIO-01</td>
-                  <td className="border-r border-slate-300 p-1.5 text-center font-bold">3 Días</td>
-                  <td className="border-r border-slate-300 p-1.5 text-right font-mono font-bold">1.00</td>
-                  <td className="border-r border-slate-300 p-1.5 text-right font-mono">C$ 500.00 / día</td>
-                  <td className="p-1.5 text-right font-mono font-black">C$ 1,500.00</td>
+                <tr className="h-8">
+                  <td className="border-r border-slate-300 p-2 text-center text-slate-500 italic" colSpan={7}>
+                    Sin equipos registrados en este contrato.
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -344,22 +377,24 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
           <div className="col-span-2 border border-slate-300 p-2 text-[9px] space-y-1 rounded-sm">
             <span className="font-black block uppercase text-[8.5px] text-slate-500 tracking-wider">OBSERVACIONES / CONDICIONES DE ENTREGA:</span>
             <p className="text-[9px] text-slate-700 font-medium italic leading-relaxed">
-              {contract.condiciones || 'El equipo se entrega inspeccionado, limpio y en óptimo estado de operación. Se requiere devolución bajo las mismas condiciones.'}
+              {historicalMeta
+                ? formatHistoricalSummaryText(historicalMeta)
+                : contract.condiciones || 'El equipo se entrega inspeccionado, limpio y en óptimo estado de operación. Se requiere devolución bajo las mismas condiciones.'}
             </p>
           </div>
 
           <div className="col-span-1 border border-slate-300 rounded-sm text-[9.5px] divide-y divide-slate-200 font-mono">
             <div className="p-1.5 flex justify-between">
               <span className="font-bold text-slate-600">SUB TOTAL:</span>
-              <span className="font-black text-slate-900">{importe(subtotal)}</span>
+              <span className="font-black text-slate-900">{isHistoricalWithoutItems ? '—' : importe(subtotal)}</span>
             </div>
             <div className="p-1.5 flex justify-between text-slate-500">
               <span>DESCUENTO:</span>
-              <span>C$ 0.00</span>
+              <span>{isHistoricalWithoutItems ? '—' : 'C$ 0.00'}</span>
             </div>
             <div className="p-1.5 flex justify-between">
               <span className="font-bold text-slate-600">IVA (15%):</span>
-              <span className="font-bold text-slate-900">{importe(iva)}</span>
+              <span className="font-bold text-slate-900">{isHistoricalWithoutItems ? '—' : importe(iva)}</span>
             </div>
             <div className="print-total-row p-1.5 flex justify-between bg-slate-900 text-white text-[10px] font-black print:bg-slate-200 print:text-black print:border-t-2 print:border-slate-900">
               <span>TOTAL GENERAL:</span>

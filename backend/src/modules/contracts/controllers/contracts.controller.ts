@@ -290,11 +290,62 @@ export class ContractsController {
       permisosModulos?: Record<string, string> | null;
     },
     @Query('all') all?: string,
+    @Query('excludeHistorical') excludeHistorical?: string,
   ) {
-    const data =
-      user !== undefined || all !== undefined
+    const exclude = excludeHistorical === 'true';
+    const data = exclude
+      ? await this.contractsService.findAll(empresaId, user, all === 'true', {
+          excludeHistorical: true,
+        })
+      : user !== undefined || all !== undefined
         ? await this.contractsService.findAll(empresaId, user, all === 'true')
         : await this.contractsService.findAll(empresaId);
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Get('paginated')
+  @Roles(
+    'ADMIN',
+    'GERENTE',
+    'COMERCIAL',
+    'OPERACIONES',
+    'FACTURACION',
+    'CONTABILIDAD',
+    'INVENTARIO',
+    'MANTENIMIENTO',
+    'LOGISTICA',
+    'BODEGA',
+    'SUPERVISOR',
+  )
+  async findPaginated(
+    @GetUser('empresaId') empresaId: string,
+    @GetUser()
+    user?: {
+      id: string;
+      roles?: (string | { nombre?: string; rol?: { nombre?: string } })[];
+      permisosModulosPersonalizados?: boolean;
+      permisosModulos?: Record<string, string> | null;
+    },
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('estado') estado?: string,
+    @Query('origen') origen?: string,
+    @Query('search') search?: string,
+    @Query('advisorId') advisorId?: string,
+    @Query('all') all?: string,
+  ) {
+    const data = await this.contractsService.findPaginated(empresaId, user, {
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+      estado,
+      origen,
+      search,
+      advisorId,
+      all: all === 'true',
+    });
     return {
       success: true,
       data,

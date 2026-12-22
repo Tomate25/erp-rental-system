@@ -57,7 +57,7 @@ export const AvailabilityPage: React.FC = () => {
   useEffect(() => {
     if (viewMode === 'KANBAN') {
       void Promise.all([
-        getContracts().catch(() => []),
+        getContracts({ excludeHistorical: true }).catch(() => []),
         getDespachos().catch(() => []),
         getRetornos().catch(() => []),
         getSolicitudesDespacho().catch(() => []),

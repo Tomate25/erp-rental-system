@@ -32,11 +32,29 @@ describe('el backend no hace peticiones HTTP salientes (decision 0029)', () => {
     return acumulado;
   };
 
-  it('src/ no importa clientes HTTP ni generadores de PDF y no llama a fetch()', () => {
+  const ALLOWED_OUTBOUND_FILES = new Set([
+    'modules/mail/services/telegram-notification.service.ts',
+  ]);
+
+  it('src/ no importa clientes HTTP ni generadores de PDF y no llama a fetch() fuera de la lista permitida', () => {
     const src = path.resolve(__dirname, '..', '..');
     const infractores = recorrer(src)
-      .filter((f) => SALIENTE.test(fs.readFileSync(f, 'utf8')))
+      .filter((f) => {
+        const rel = path.relative(src, f).replace(/\\/g, '/');
+        if (ALLOWED_OUTBOUND_FILES.has(rel)) return false;
+        return SALIENTE.test(fs.readFileSync(f, 'utf8'));
+      })
       .map((f) => path.relative(src, f));
     expect(infractores).toEqual([]);
+  });
+
+  it('telegram-notification.service.ts solo usa host fijo api.telegram.org y no referencia comprobanteUrl ni fetch()', () => {
+    const src = path.resolve(__dirname, '..', '..');
+    const file = path.join(src, 'modules', 'mail', 'services', 'telegram-notification.service.ts');
+    const content = fs.readFileSync(file, 'utf8');
+    expect(content).toContain("const TELEGRAM_API_HOST = 'api.telegram.org';");
+    expect(content).toContain('hostname: TELEGRAM_API_HOST');
+    expect(content).not.toMatch(/comprobanteUrl/);
+    expect(content).not.toMatch(/\bfetch\(/);
   });
 });

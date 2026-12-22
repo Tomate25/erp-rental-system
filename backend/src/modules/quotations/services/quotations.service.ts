@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { OutboxService } from '../../mail/services/outbox.service';
+import { TelegramNotificationService } from '../../mail/services/telegram-notification.service';
 import { generateQuotationEmailHtml } from '../../mail/templates/quotation-email.template';
 import { SendQuotationEmailDto } from '../dto/send-quotation-email.dto';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -93,7 +94,63 @@ export class QuotationsService {
     private prisma: PrismaService,
     @Optional() private readonly outboxService?: OutboxService,
     @Optional() private readonly availabilityService?: AvailabilityService,
+    @Optional() private readonly telegramService?: TelegramNotificationService,
   ) {}
+
+  private async notifyPendingApprovalIfNeeded(
+    cotizacion: any,
+    asesorId?: string | null,
+    usuarioId?: string | null,
+  ): Promise<void> {
+    if (!this.telegramService || !cotizacion) return;
+    try {
+      let asesorNombre: string | null = null;
+      if (cotizacion.asesor?.nombre) {
+        asesorNombre = `${cotizacion.asesor.nombre} ${cotizacion.asesor.apellido || ''}`.trim();
+      } else {
+        const lookupId = asesorId || cotizacion.asesorId || usuarioId;
+        if (lookupId && this.prisma.usuario?.findUnique) {
+          const asesor = await this.prisma.usuario
+            .findUnique({
+              where: { id: lookupId },
+              select: { nombre: true, apellido: true },
+            })
+            .catch(() => null);
+          if (asesor) {
+            asesorNombre = `${asesor.nombre || ''} ${asesor.apellido || ''}`.trim() || null;
+          }
+        }
+      }
+
+      const condRaw =
+        cotizacion.condiciones ||
+        cotizacion.cliente?.condicionPago ||
+        null;
+      const condUpper = String(condRaw || '').toUpperCase();
+      const condicionPago = condUpper.includes('CONTADO')
+        ? 'CONTADO'
+        : condUpper.includes('CREDITO') || condUpper.includes('CRÉDITO')
+          ? String(condRaw).slice(0, 60)
+          : condRaw
+            ? String(condRaw).slice(0, 60)
+            : null;
+
+      await this.telegramService.notifyQuotationPendingApproval({
+        numeroCotizacion: cotizacion.numeroCotizacion || cotizacion.id,
+        version: Number(cotizacion.version || 1),
+        clienteNombre: cotizacion.cliente?.nombre || 'Cliente',
+        asesorNombre,
+        proyecto: cotizacion.proyecto || null,
+        itemsCount: Array.isArray(cotizacion.items) ? cotizacion.items.length : undefined,
+        condicionPago,
+        total: Number(cotizacion.total || 0),
+        notasRevision: cotizacion.notasRevision || null,
+        esNuevaVersion: Number(cotizacion.version || 1) > 1,
+      });
+    } catch {
+      // No bloqueante: un fallo de notificación nunca debe afectar la cotización.
+    }
+  }
 
   private getAvailabilityService(): AvailabilityService {
     return this.availabilityService ?? new AvailabilityService(this.prisma);
@@ -948,7 +1005,7 @@ export class QuotationsService {
       total = calculation.totals.total;
     }
 
-    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const created = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       let effectiveSucursalId = sucursalId;
       if (effectiveSucursalId) {
         await assertSucursalEnEmpresa(tx, effectiveSucursalId, empresaId);
@@ -1042,6 +1099,16 @@ export class QuotationsService {
 
       return cotizacion;
     });
+
+    if (created?.estado === EstadoCotizacion.EN_REVISION) {
+      void this.notifyPendingApprovalIfNeeded(
+        created,
+        createDto.asesorId,
+        usuarioId,
+      ).catch(() => undefined);
+    }
+
+    return created;
   }
 
   async createPublic(createDto: CreatePublicQuotationDto) {
@@ -3136,8 +3203,9 @@ export class QuotationsService {
       );
     }
     const existing = await this.findOne(id, empresaId, user);
+    let previousEstado: EstadoCotizacion | undefined;
 
-    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const updated = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // Bloqueo pesimista de fila en PostgreSQL para evitar aprobaciones simultáneas
       await tx.$executeRaw`SELECT id FROM "cotizaciones" WHERE id = ${id} FOR UPDATE`;
 
@@ -3149,6 +3217,7 @@ export class QuotationsService {
       if (!current) {
         throw new NotFoundException(`Cotización con ID ${id} no encontrada`);
       }
+      previousEstado = current.estado;
 
       this.assertAdvisorOwnership(current, user, 'modificar');
 
@@ -3681,6 +3750,19 @@ export class QuotationsService {
 
       return cotizacion;
     });
+
+    if (
+      updated?.estado === EstadoCotizacion.EN_REVISION &&
+      previousEstado !== EstadoCotizacion.EN_REVISION
+    ) {
+      void this.notifyPendingApprovalIfNeeded(
+        updated,
+        updated.asesorId,
+        usuarioId,
+      ).catch(() => undefined);
+    }
+
+    return updated;
   }
 
   async createNewVersion(

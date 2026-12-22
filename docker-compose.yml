@@ -36,6 +36,9 @@ services:
       - SMTP_APP_PASSWORD=${SMTP_APP_PASSWORD:-}
       - SMTP_FROM=${SMTP_FROM:-}
       - FRONTEND_PUBLIC_URL=${FRONTEND_PUBLIC_URL:-https://bmconstruccionesnic.digital}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - TELEGRAM_ENABLED=${TELEGRAM_ENABLED:-true}
     healthcheck:
       test:
         [

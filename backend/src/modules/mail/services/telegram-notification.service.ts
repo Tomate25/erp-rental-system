@@ -13,6 +13,7 @@ const TELEGRAM_REQUEST_TIMEOUT_MS = 8000;
 export interface QuotationPendingApprovalPayload {
   numeroCotizacion: string;
   version?: number;
+  estadoLabel?: string | null;
   clienteNombre: string;
   asesorNombre?: string | null;
   proyecto?: string | null;
@@ -82,8 +83,15 @@ export class TelegramNotificationService {
       `<b>🔔 ${this.escapeHtml(title)}</b>`,
       '',
       `<b>Folio:</b> <code>${this.escapeHtml(payload.numeroCotizacion)}${this.escapeHtml(versionLabel)}</code>`,
-      `<b>Cliente:</b> ${this.escapeHtml(payload.clienteNombre || 'Cliente')}`,
     ];
+
+    if (payload.estadoLabel) {
+      lines.push(`<b>Estado:</b> ${this.escapeHtml(payload.estadoLabel)}`);
+    }
+
+    lines.push(
+      `<b>Cliente:</b> ${this.escapeHtml(payload.clienteNombre || 'Cliente')}`,
+    );
 
     if (payload.asesorNombre) {
       lines.push(`<b>Asesor:</b> ${this.escapeHtml(payload.asesorNombre)}`);
@@ -192,7 +200,11 @@ export class TelegramNotificationService {
   ): Promise<TelegramSendResult> {
     try {
       const message = this.formatQuotationPendingMessage(payload);
-      return await this.sendMessage(message);
+      const res = await this.sendMessage(message);
+      this.logger.log(
+        `Telegram cotización ${payload.numeroCotizacion}: sent=${res.sent}, failed=${res.failed}${res.skipped ? ' (skipped)' : ''}`,
+      );
+      return res;
     } catch {
       this.logger.warn('No fue posible enviar la notificación de cotización por Telegram.');
       return { sent: 0, failed: 1 };

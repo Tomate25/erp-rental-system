@@ -43,6 +43,7 @@ describe('TelegramNotificationService', () => {
     const html = svc.formatQuotationPendingMessage({
       numeroCotizacion: 'COT-2026-0045',
       version: 2,
+      estadoLabel: 'Borrador (pendiente de aprobación)',
       clienteNombre: 'Constructora <A & B>',
       asesorNombre: 'Carlos Sánchez',
       proyecto: 'Ampliación Nave > Norte',
@@ -55,6 +56,7 @@ describe('TelegramNotificationService', () => {
 
     expect(html).toContain('Nueva versión de cotización por aprobar');
     expect(html).toContain('COT-2026-0045 v2');
+    expect(html).toContain('Borrador (pendiente de aprobación)');
     expect(html).toContain('Constructora &lt;A &amp; B&gt;');
     expect(html).toContain('Carlos Sánchez');
     expect(html).toContain('Ampliación Nave &gt; Norte');

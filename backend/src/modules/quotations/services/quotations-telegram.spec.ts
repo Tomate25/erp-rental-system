@@ -122,7 +122,7 @@ describe('QuotationsService - Notificaciones Telegram en EN_REVISION', () => {
     );
   });
 
-  it('NO envía aviso por Telegram cuando create() guarda la cotización en BORRADOR', async () => {
+  it('envía aviso por Telegram cuando create() guarda la cotización en BORRADOR (pendiente de aprobación)', async () => {
     prisma.cotizacion.create.mockResolvedValue({
       id: 'cot-2',
       numeroCotizacion: 'COT-2026-0011',
@@ -154,7 +154,57 @@ describe('QuotationsService - Notificaciones Telegram en EN_REVISION', () => {
     );
 
     await new Promise((r) => setImmediate(r));
-    expect(telegram.notifyQuotationPendingApproval).not.toHaveBeenCalled();
+    expect(telegram.notifyQuotationPendingApproval).toHaveBeenCalledTimes(1);
+    expect(telegram.notifyQuotationPendingApproval).toHaveBeenCalledWith(
+      expect.objectContaining({
+        numeroCotizacion: 'COT-2026-0011',
+        estadoLabel: 'Borrador (pendiente de aprobación)',
+        clienteNombre: 'Constructora Demo',
+        total: 1150,
+      }),
+    );
+  });
+
+  it('envía aviso por Telegram cuando create() guarda la cotización en PENDIENTE', async () => {
+    prisma.cotizacion.create.mockResolvedValue({
+      id: 'cot-2b',
+      numeroCotizacion: 'COT-2026-0013',
+      version: 1,
+      estado: EstadoCotizacion.PENDIENTE,
+      total: 2300,
+      cliente: { nombre: 'Constructora Demo' },
+      items: [{ id: 'it-1' }],
+    });
+
+    await service.create(
+      {
+        clienteId: 'cli-1',
+        estado: EstadoCotizacion.PENDIENTE,
+        items: [
+          {
+            equipoId: 'eq-1',
+            descripcion: 'Excavadora',
+            cantidad: 1,
+            dias: 2,
+            precioUnitario: 1000,
+            subtotal: 2000,
+          },
+        ],
+      } as any,
+      'emp-1',
+      'suc-1',
+      'ase-1',
+    );
+
+    await new Promise((r) => setImmediate(r));
+    expect(telegram.notifyQuotationPendingApproval).toHaveBeenCalledTimes(1);
+    expect(telegram.notifyQuotationPendingApproval).toHaveBeenCalledWith(
+      expect.objectContaining({
+        numeroCotizacion: 'COT-2026-0013',
+        estadoLabel: 'Pendiente de aprobación',
+        total: 2300,
+      }),
+    );
   });
 
   it('envía aviso por Telegram al pasar de BORRADOR a EN_REVISION en update(), y NO duplica si ya estaba EN_REVISION', async () => {

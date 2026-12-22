@@ -88,6 +88,12 @@ interface AdvisorStats {
   apoyosBrindados: number;
 }
 
+const APPROVAL_PENDING_STATES = new Set<EstadoCotizacion>([
+  EstadoCotizacion.BORRADOR,
+  EstadoCotizacion.PENDIENTE,
+  EstadoCotizacion.EN_REVISION,
+]);
+
 @Injectable()
 export class QuotationsService {
   constructor(
@@ -101,6 +107,7 @@ export class QuotationsService {
     cotizacion: any,
     asesorId?: string | null,
     usuarioId?: string | null,
+    customEstadoLabel?: string | null,
   ): Promise<void> {
     if (!this.telegramService || !cotizacion) return;
     try {
@@ -135,9 +142,20 @@ export class QuotationsService {
             ? String(condRaw).slice(0, 60)
             : null;
 
+      const estadoLabel =
+        customEstadoLabel ||
+        (cotizacion.estado === EstadoCotizacion.EN_REVISION
+          ? 'Por aprobar (En revisión)'
+          : cotizacion.estado === EstadoCotizacion.PENDIENTE
+            ? 'Pendiente de aprobación'
+            : cotizacion.estado === EstadoCotizacion.BORRADOR
+              ? 'Borrador (pendiente de aprobación)'
+              : String(cotizacion.estado || ''));
+
       await this.telegramService.notifyQuotationPendingApproval({
         numeroCotizacion: cotizacion.numeroCotizacion || cotizacion.id,
         version: Number(cotizacion.version || 1),
+        estadoLabel,
         clienteNombre: cotizacion.cliente?.nombre || 'Cliente',
         asesorNombre,
         proyecto: cotizacion.proyecto || null,
@@ -1091,6 +1109,7 @@ export class QuotationsService {
           entidadId: cotizacion.id,
           detalles: {
             numeroCotizacion: cotizacion.numeroCotizacion,
+            estado: cotizacion.estado,
             total: cotizacion.total,
             clienteId: cotizacion.clienteId,
           },
@@ -1100,7 +1119,7 @@ export class QuotationsService {
       return cotizacion;
     });
 
-    if (created?.estado === EstadoCotizacion.EN_REVISION) {
+    if (created && APPROVAL_PENDING_STATES.has(created.estado)) {
       void this.notifyPendingApprovalIfNeeded(
         created,
         createDto.asesorId,
@@ -1115,8 +1134,9 @@ export class QuotationsService {
     const validez = createDto.validezDias || 15;
     const fechaVence = new Date();
     fechaVence.setDate(fechaVence.getDate() + validez);
+    let createdCotizacion: any = null;
 
-    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const publicResult = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       let empresa: { id: string } | null = null;
       if (createDto.empresaId) {
         empresa = await tx.empresa.findUnique({
@@ -1297,6 +1317,8 @@ export class QuotationsService {
         },
       });
 
+      createdCotizacion = cotizacion;
+
       return {
         numeroCotizacion: cotizacion.numeroCotizacion,
         tokenPublico: cotizacion.tokenPublico,
@@ -1359,6 +1381,17 @@ export class QuotationsService {
           : [],
       };
     });
+
+    if (createdCotizacion) {
+      void this.notifyPendingApprovalIfNeeded(
+        createdCotizacion,
+        null,
+        null,
+        'Solicitud web (pendiente de aprobación)',
+      ).catch(() => undefined);
+    }
+
+    return publicResult;
   }
 
   assertAdvisorOwnership(
@@ -3759,6 +3792,7 @@ export class QuotationsService {
         updated,
         updated.asesorId,
         usuarioId,
+        'Enviada a autorización',
       ).catch(() => undefined);
     }
 

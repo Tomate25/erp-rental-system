@@ -3555,6 +3555,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
         isOpen={isEquipmentModalOpen}
         fechaInicioRenta={fechaInicioRenta || undefined}
         fechaFinRenta={fechaFinRenta || undefined}
+        excludeCotizacionId={activeQuoteId || undefined}
         currentItems={items}
         onClose={() => setIsEquipmentModalOpen(false)}
         onSelect={(equipment, cantidadAAgregar = 1, selectOptions) => {

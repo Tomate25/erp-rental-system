@@ -1553,12 +1553,12 @@ export class ContractsService {
           },
         },
         items: {
-          include: { equipo: true },
+          include: { equipo: { include: { categoria: true } } },
         },
         cortesFacturacion: true,
         despachos: {
           include: {
-            items: { include: { equipo: true } },
+            items: { include: { equipo: true, inspeccionesSalida: true } },
           },
           orderBy: { createdAt: 'desc' },
         },

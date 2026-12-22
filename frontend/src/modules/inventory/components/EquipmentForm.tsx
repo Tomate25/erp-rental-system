@@ -480,6 +480,9 @@ export const EquipmentForm: React.FC<EquipmentFormProps> = ({
                   <option value="PORCENTAJE">Porcentaje % (Generadores Grandes / Compresores)</option>
                   <option value="PULGADAS">Pulgadas (Regla: Generador Pequeño / Compactadora / Torres)</option>
                 </select>
+                <p className="text-[11px] text-[#686B76] mt-1">
+                  Al elegir Barras, Porcentaje o Pulgadas se habilita la lectura de combustible tanto en Despacho (salida) como en Retorno (devolución). Si marca «¿Tiene motor?» sin elegir escala, el sistema usará Porcentaje % por defecto.
+                </p>
               </div>
             </div>
           </section>

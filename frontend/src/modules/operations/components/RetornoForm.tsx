@@ -19,6 +19,15 @@ import { QuantityStepper } from '../../../shared/components/QuantityStepper';
 import { StickyActionBar } from '../../../shared/components/StickyActionBar';
 import { SectionCard } from '../../../shared/components/SectionCard';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import {
+  CUSTOM_FUEL_VALUE,
+  FUEL_PRESETS,
+  FUEL_UNIT_META,
+  type FuelUnit,
+  getDispatchFuelReading,
+  isPresetFuelValue,
+  resolveFuelConfig,
+} from '../utils/fuelMeasurement';
 
 interface RetornoFormProps {
   contract: Contract;
@@ -93,13 +102,18 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
       const saldoEnObra = Math.max(0, despachadas - yaRetornadas);
       const inicialRetornada = saldoEnObra;
 
+      const fuelCfg = resolveFuelConfig(item.equipo as any);
+      const combustibleSalida = getDispatchFuelReading(despachosPrevios, item.equipoId);
+
       return {
         equipoId: item.equipoId,
         nombreEquipo: formatEquipmentFullName(item.equipo, { includeCode: true }),
         tipoControl: resolvedTipoControl,
         tieneHorometro,
+        requiereCombustible: fuelCfg.requiereCombustible,
         numeroSerie: item.equipo?.numeroSerie || '',
-        tipoMedicionCombustible: item.equipo?.tipoMedicionCombustible || 'NO_APLICA',
+        tipoMedicionCombustible: (fuelCfg.unidad || 'NO_APLICA') as FuelUnit | 'NO_APLICA',
+        combustibleSalida,
         cantidadDespachada: despachadas,
         cantidadYaRetornada: yaRetornadas,
         saldoEnObra,
@@ -114,6 +128,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
         horometroInicial: tieneHorometro ? (item.equipo?.horometro || item.horometroInicial || 0) : 0,
         horometroFinal: (tieneHorometro ? '' : 0) as number | string,
         combustibleRetorno: '',
+        combustiblePersonalizado: false,
         inspeccionEstado: {
           funcionamiento: 'FUNCIONA' as '' | 'FUNCIONA' | 'NO_FUNCIONA' | 'NO_VERIFICADO',
           estadoFisico: 'BUENO' as '' | 'BUENO' | 'DESGASTE_NORMAL' | 'DANADO',
@@ -429,8 +444,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
         const isReturning = (Number(item.cantidadRetornada) || 0) > 0;
         if (!isReturning) return false;
         return (
-          item.tieneHorometro &&
-          item.tipoMedicionCombustible !== 'NO_APLICA' &&
+          item.requiereCombustible &&
           !item.combustibleRetorno.trim()
         );
       })
@@ -553,7 +567,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
               horometroInicial: item.tieneHorometro ? Number(item.horometroInicial) : 0,
               horometroFinal: !item.tieneHorometro || item.horometroFinal === '' ? undefined : Number(item.horometroFinal),
               horasTrabajadas: !item.tieneHorometro || item.horometroFinal === '' ? undefined : Math.max(0, Number(item.horometroFinal) - Number(item.horometroInicial)),
-              combustibleRetorno: item.combustibleRetorno || undefined,
+              combustibleRetorno: item.requiereCombustible ? (item.combustibleRetorno.trim() || undefined) : 'N/A',
               inspeccionEstado: item.inspeccionEstado,
               danios: finalDanios,
             };
@@ -590,7 +604,7 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
             cantidadPendienteObra: pend,
             cantidadPerdida: perd,
             horometroFinal: !item.tieneHorometro || item.horometroFinal === '' ? undefined : Number(item.horometroFinal),
-            combustibleRetorno: item.combustibleRetorno || undefined,
+            combustibleRetorno: item.requiereCombustible ? (item.combustibleRetorno.trim() || undefined) : 'N/A',
             inspeccionEstado: {
               funcionamiento: (item.inspeccionEstado.funcionamiento || (dan > 0 ? 'NO_FUNCIONA' : 'FUNCIONA')) as 'FUNCIONA' | 'NO_FUNCIONA' | 'NO_VERIFICADO',
               estadoFisico: (item.inspeccionEstado.estadoFisico || (dan > 0 ? 'DANADO' : 'BUENO')) as 'BUENO' | 'DESGASTE_NORMAL' | 'DANADO',
@@ -1043,20 +1057,82 @@ export const RetornoForm: React.FC<RetornoFormProps> = ({ contract, onBack, onSu
                           </div>
                         </div>
                       </div>
+                    </div>
+                  )}
 
-                      {item.tipoMedicionCombustible !== 'NO_APLICA' && (
-                        <div>
-                          <label className="text-xs font-semibold text-precision-neutral-dark uppercase block mb-1">
-                            Combustible al retornar ({item.tipoMedicionCombustible})
-                          </label>
-                          <input
-                            value={item.combustibleRetorno}
-                            onChange={(e) => handleItemChange(idx, 'combustibleRetorno', e.target.value)}
-                            className="w-full precision-input text-xs bg-white text-precision-neutral-dark border-precision-neutral-border focus:border-precision-secondary font-medium"
-                            placeholder="Nivel o lectura del indicador"
-                            required={estaRecibido}
-                          />
+                  {/* COMBUSTIBLE AL RETORNAR (Independiente de horómetro, para todo equipo con motor) */}
+                  {item.requiereCombustible && item.tipoMedicionCombustible !== 'NO_APLICA' && !estaEnObra && (
+                    <div className="space-y-2 border-t border-precision-neutral-border pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-precision-neutral-dark uppercase">
+                          Combustible al retornar ({item.tipoMedicionCombustible}) {estaRecibido ? '*' : ''}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {item.combustibleSalida && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300">
+                              Salida: {item.combustibleSalida}
+                            </span>
+                          )}
+                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded ${
+                            item.tipoMedicionCombustible === 'BARRAS'
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : item.tipoMedicionCombustible === 'PULGADAS'
+                              ? 'bg-blue-100 text-blue-900 border border-blue-300'
+                              : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                          }`}>
+                            {FUEL_UNIT_META[item.tipoMedicionCombustible].badge}
+                          </span>
                         </div>
+                      </div>
+                      <select
+                        value={
+                          item.combustiblePersonalizado ||
+                          (item.combustibleRetorno && !isPresetFuelValue(item.tipoMedicionCombustible, item.combustibleRetorno))
+                            ? CUSTOM_FUEL_VALUE
+                            : item.combustibleRetorno
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const unit = item.tipoMedicionCombustible as FuelUnit;
+                          if (val === CUSTOM_FUEL_VALUE) {
+                            const updated = [...itemForms];
+                            updated[idx] = {
+                              ...updated[idx],
+                              combustiblePersonalizado: true,
+                              combustibleRetorno: isPresetFuelValue(unit, updated[idx].combustibleRetorno)
+                                ? ''
+                                : updated[idx].combustibleRetorno,
+                            };
+                            setItemForms(updated);
+                          } else {
+                            const updated = [...itemForms];
+                            updated[idx] = {
+                              ...updated[idx],
+                              combustiblePersonalizado: false,
+                              combustibleRetorno: val,
+                            };
+                            setItemForms(updated);
+                          }
+                        }}
+                        className="w-full precision-input text-xs font-mono font-semibold bg-white text-precision-neutral-dark border-precision-neutral-border focus:border-precision-secondary cursor-pointer"
+                        required={estaRecibido}
+                      >
+                        <option value="">-- Seleccionar lectura de retorno --</option>
+                        {FUEL_PRESETS[item.tipoMedicionCombustible].map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                        <option value={CUSTOM_FUEL_VALUE}>Otra lectura (escribir manual)...</option>
+                      </select>
+                      {(item.combustiblePersonalizado ||
+                        (item.combustibleRetorno && !isPresetFuelValue(item.tipoMedicionCombustible, item.combustibleRetorno))) && (
+                        <input
+                          type="text"
+                          value={item.combustibleRetorno}
+                          onChange={(e) => handleItemChange(idx, 'combustibleRetorno', e.target.value)}
+                          className="w-full precision-input text-xs font-mono bg-white text-precision-neutral-dark border-precision-neutral-border focus:border-precision-secondary font-medium"
+                          placeholder={FUEL_UNIT_META[item.tipoMedicionCombustible].placeholder}
+                          required={estaRecibido}
+                        />
                       )}
                     </div>
                   )}

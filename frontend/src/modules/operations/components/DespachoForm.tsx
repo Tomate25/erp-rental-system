@@ -7,46 +7,19 @@ import { StickyActionBar } from '../../../shared/components/StickyActionBar';
 import { StatusBadge } from '../../../shared/components/StatusBadge';
 import { SectionCard } from '../../../shared/components/SectionCard';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import {
+  CUSTOM_FUEL_VALUE,
+  FUEL_PRESETS,
+  FUEL_UNIT_META,
+  isPresetFuelValue,
+  resolveFuelConfig,
+} from '../utils/fuelMeasurement';
 
 interface DespachoFormProps {
   contract: Contract;
   onBack: () => void;
   onSuccess: (result: { despacho: any; actaData: any }) => void;
 }
-
-const FUEL_PRESETS = {
-  BARRAS: [
-    '10 BARRAS (LLENO)',
-    '8 BARRAS',
-    '6 BARRAS',
-    '4 BARRAS',
-    '2 BARRAS',
-    '1 BARRA (RESERVA)'
-  ],
-  PORCENTAJE: [
-    '100% (LLENO)',
-    '75% (3/4)',
-    '50% (1/2)',
-    '25% (1/4)',
-    '10% (RESERVA)'
-  ],
-  PULGADAS: [
-    '14 PULGADAS (LLENO)',
-    '12 PULGADAS',
-    '10 PULGADAS',
-    '8 PULGADAS',
-    '6 PULGADAS',
-    '4 PULGADAS',
-    '2 PULGADAS'
-  ]
-};
-
-const getDefaultFuel = (tipoMedicion?: string | null) => {
-  if (tipoMedicion === 'BARRAS' || tipoMedicion === 'PULGADAS' || tipoMedicion === 'PORCENTAJE') {
-    return ''; // Sin preseleccionar LLENO para exigir lectura real en salida
-  }
-  return 'N/A';
-};
 
 export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, onSuccess }) => {
   // 1. Datos de Emisión del Acta Oficial y Logística
@@ -93,15 +66,10 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           ? 'POR_CANTIDAD'
           : (explicitTipoControl || (hasAssignedSerial ? 'SERIALIZADO' : 'POR_CANTIDAD'));
 
-        const tieneMotor = Boolean(
-          item.equipo?.tieneHorometro ||
-          item.equipo?.tipoMedicionCombustible ||
-          (item.equipo?.horometro || 0) > 0 ||
-          Boolean((item.equipo as any)?.categoria?.isLineaAmarilla)
-        );
-
-        const tipoMedicion = tieneMotor ? (item.equipo?.tipoMedicionCombustible || null) : null;
-        const tieneHorometro = tieneMotor && (item.equipo?.tieneHorometro !== false);
+        const fuelCfg = resolveFuelConfig(item.equipo as any);
+        const tieneMotor = fuelCfg.tieneMotor;
+        const tipoMedicion = fuelCfg.unidad;
+        const tieneHorometro = fuelCfg.tieneHorometro;
 
         const cantidadTotal = Number(item.cantidad) || 1;
         const cantidadYaDespachada = despachosPrevios.reduce((acc: number, d: any) => {
@@ -123,6 +91,7 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           tipoControl: resolvedTipoControl,
           tieneMotor,
           tieneHorometro,
+          requiereCombustible: fuelCfg.requiereCombustible,
           numeroSerie: item.equipo?.numeroSerie || '',
           cantidadTotal,
           cantidadYaDespachada,
@@ -135,7 +104,8 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           tipoMedicionCombustible: tipoMedicion,
           estadoSalida: 'BUENO',
           checklistOk: true,
-          combustible: tieneMotor && tipoMedicion ? getDefaultFuel(tipoMedicion) : 'N/A',
+          combustible: fuelCfg.requiereCombustible ? '' : 'N/A',
+          combustiblePersonalizado: false,
           aceiteOk: true,
           llantasOk: true,
           hidraulicoOk: true,
@@ -158,11 +128,11 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
     setIsSubmitting(true);
     setError(null);
 
-    // Validación estricta solo para equipos con motor que tengan tipo de medición de panel asignado
+    // Validación estricta solo para equipos con motor que requieren lectura de combustible
     for (const it of itemForms) {
-      if (it.tieneMotor && it.tipoMedicionCombustible && ['BARRAS', 'PORCENTAJE', 'PULGADAS'].includes(it.tipoMedicionCombustible)) {
+      if (it.requiereCombustible && it.tipoMedicionCombustible) {
         if (!it.combustible || !it.combustible.trim() || it.combustible === 'N/A') {
-          setError(`Debe registrar la lectura real de combustible en el indicador (${it.tipoMedicionCombustible}) para el equipo: ${it.nombreEquipo}`);
+          setError(`Debe registrar la lectura real de combustible (${it.tipoMedicionCombustible}) para el equipo: ${it.nombreEquipo}`);
           setIsSubmitting(false);
           return;
         }
@@ -235,7 +205,7 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
           estadoSalida: item.estadoSalida,
           checklistOk: item.checklistOk,
           observaciones: item.observaciones,
-          inspeccionSalida: (item.tieneMotor && item.tieneHorometro) ? {
+          inspeccionSalida: ((item.tieneMotor && item.tieneHorometro) || item.requiereCombustible) ? {
             combustible: item.combustible,
             aceiteOk: item.aceiteOk,
             llantasOk: item.llantasOk,
@@ -620,7 +590,7 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-xs font-extrabold text-precision-neutral uppercase">
-                          Lectura de Combustible {item.tieneMotor && item.tipoMedicionCombustible ? '*' : ''}
+                          Lectura de Combustible {item.requiereCombustible && item.tipoMedicionCombustible ? '*' : ''}
                         </label>
                         <span className={`text-xs font-black px-1.5 py-0.5 rounded ${
                           item.tipoMedicionCombustible === 'BARRAS'
@@ -631,29 +601,63 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
                             ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
                             : 'bg-slate-100 text-slate-700 border border-slate-300'
                         }`}>
-                          {item.tieneMotor && item.tipoMedicionCombustible === 'BARRAS' && 'Panel: Barras'}
-                          {item.tieneMotor && item.tipoMedicionCombustible === 'PULGADAS' && 'Regla: Pulgadas'}
-                          {item.tieneMotor && item.tipoMedicionCombustible === 'PORCENTAJE' && 'Porcentaje %'}
-                          {(!item.tieneMotor || !item.tipoMedicionCombustible) && 'Sin motor (N/A)'}
+                          {item.requiereCombustible && item.tipoMedicionCombustible
+                            ? FUEL_UNIT_META[item.tipoMedicionCombustible].badge
+                            : 'Sin motor (N/A)'}
                         </span>
                       </div>
 
-                      {item.tieneMotor && item.tipoMedicionCombustible ? (
+                      {item.requiereCombustible && item.tipoMedicionCombustible ? (
                         <div className="space-y-1.5">
                           <select
-                            value={item.combustible}
-                            onChange={(e) => handleItemChange(idx, 'combustible', e.target.value)}
+                            value={
+                              item.combustiblePersonalizado ||
+                              (item.combustible && !isPresetFuelValue(item.tipoMedicionCombustible, item.combustible))
+                                ? CUSTOM_FUEL_VALUE
+                                : item.combustible
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === CUSTOM_FUEL_VALUE) {
+                                const updated = [...itemForms];
+                                updated[idx] = {
+                                  ...updated[idx],
+                                  combustiblePersonalizado: true,
+                                  combustible: isPresetFuelValue(item.tipoMedicionCombustible, updated[idx].combustible)
+                                    ? ''
+                                    : updated[idx].combustible,
+                                };
+                                setItemForms(updated);
+                              } else {
+                                const updated = [...itemForms];
+                                updated[idx] = {
+                                  ...updated[idx],
+                                  combustiblePersonalizado: false,
+                                  combustible: val,
+                                };
+                                setItemForms(updated);
+                              }
+                            }}
                             className="precision-input text-xs font-mono font-black cursor-pointer bg-white text-precision-tertiary"
                             required
                           >
                             <option value="">-- Seleccionar lectura de panel/tanque --</option>
-                            {FUEL_PRESETS[item.tipoMedicionCombustible as keyof typeof FUEL_PRESETS]?.map((opt) => (
+                            {FUEL_PRESETS[item.tipoMedicionCombustible].map((opt) => (
                               <option key={opt} value={opt}>{opt}</option>
                             ))}
-                            {item.combustible && !FUEL_PRESETS[item.tipoMedicionCombustible as keyof typeof FUEL_PRESETS]?.includes(item.combustible) && (
-                              <option value={item.combustible}>{item.combustible}</option>
-                            )}
+                            <option value={CUSTOM_FUEL_VALUE}>Otra lectura (escribir manual)...</option>
                           </select>
+                          {(item.combustiblePersonalizado ||
+                            (item.combustible && !isPresetFuelValue(item.tipoMedicionCombustible, item.combustible))) && (
+                            <input
+                              type="text"
+                              value={item.combustible}
+                              onChange={(e) => handleItemChange(idx, 'combustible', e.target.value)}
+                              placeholder={FUEL_UNIT_META[item.tipoMedicionCombustible].placeholder}
+                              className="precision-input text-xs font-mono font-bold bg-white text-precision-neutral-dark"
+                              required
+                            />
+                          )}
                         </div>
                       ) : (
                         <input
@@ -665,10 +669,9 @@ export const DespachoForm: React.FC<DespachoFormProps> = ({ contract, onBack, on
                       )}
                       
                       <span className="text-xs text-precision-neutral font-bold block mt-1">
-                        {item.tieneMotor && item.tipoMedicionCombustible === 'BARRAS' && 'Mapeo: Backhoe, Minicargador, Rodo 3TM.'}
-                        {item.tieneMotor && item.tipoMedicionCombustible === 'PORCENTAJE' && 'Mapeo: Generadores Grandes, Compresores.'}
-                        {item.tieneMotor && item.tipoMedicionCombustible === 'PULGADAS' && 'Mapeo: Compactadoras, Torres, Rodos Menores.'}
-                        {(!item.tieneMotor || !item.tipoMedicionCombustible) && 'Equipo sin motor de combustión. No requiere combustible.'}
+                        {item.requiereCombustible && item.tipoMedicionCombustible
+                          ? FUEL_UNIT_META[item.tipoMedicionCombustible].helper
+                          : 'Equipo sin motor de combustión. No requiere combustible.'}
                       </span>
                     </div>
 

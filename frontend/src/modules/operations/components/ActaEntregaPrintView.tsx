@@ -348,7 +348,7 @@ export const ActaEntregaPrintView: React.FC<ActaEntregaPrintViewProps> = ({ desp
         <div className="pt-1">
           <table className="w-full border-collapse border border-slate-800 text-[13px] print:text-[9px]">
             <thead>
-              <tr className="bg-slate-800 text-white font-black text-[13px] print:text-[8.5px] uppercase">
+              <tr className="bg-slate-800 text-white font-black text-[13px] print:text-[8.5px] print:bg-slate-100 print:text-black uppercase">
                 <th className="border border-slate-800 p-1 text-center w-10">ÍTEM</th>
                 <th className="border border-slate-800 p-1 text-center w-12">CANT</th>
                 <th className="border border-slate-800 p-1 text-left">DESCRIPCIÓN</th>

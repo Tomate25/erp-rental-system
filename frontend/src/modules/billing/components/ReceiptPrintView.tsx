@@ -31,6 +31,7 @@ export const ReceiptPrintView: React.FC<ReceiptPrintViewProps> = ({ factura, pag
     : (isCancelacion ? 'Cancelación de factura' : 'Pago a cuenta de factura');
 
   return <div className="billing-print-preview">
+    <style>{`@media print { @page { size: 8.5in 5.5in; margin: 0; } }`}</style>
     <div className="billing-print-controls">
       <button onClick={onBack}><ArrowLeft size={16} /> Volver a Facturación</button>
       <button onClick={() => window.print()}><Printer size={16} /> Imprimir recibo / Guardar PDF</button>

@@ -90,6 +90,8 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
   }, 0);
   const descuentoGlobal = Number(quotation.descuento) || 0;
   const subtotalNeto = Math.max(0, subtotalBruto - totalDescuentoItems - descuentoGlobal);
+  const docCompany = resolveDocumentCompany(null, quotation.empresa as any);
+  const logoSrc = (docCompany as any)?.logoUrl || '/bm-logo.png';
 
   return (
     <div className="bg-[#F1F5F9] min-h-screen py-8 px-4 print:bg-white print:p-0 print:m-0 font-sans">
@@ -99,7 +101,7 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
             size: letter portrait;
             margin: 8mm;
           }
-          html, body, #root, #root > div, main, div {
+          html, body, #root, #root > div, main {
             background: white !important;
             background-color: white !important;
             box-shadow: none !important;
@@ -116,12 +118,60 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
             display: none !important;
           }
           .print-sheet {
+            position: relative !important;
+            display: flex !important;
+            flex-direction: column !important;
+            min-height: 255mm !important;
             border: none !important;
             box-shadow: none !important;
             padding: 0 !important;
             margin: 0 !important;
             width: 100% !important;
             max-width: 100% !important;
+            background: white !important;
+            background-color: white !important;
+          }
+          .quotation-watermark {
+            position: fixed !important;
+            inset: 0 !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            pointer-events: none !important;
+            z-index: 0 !important;
+            background: transparent !important;
+          }
+          .quotation-watermark img {
+            width: 115mm !important;
+            max-width: 65% !important;
+            opacity: 0.08 !important;
+            object-fit: contain !important;
+          }
+          .quotation-print-content {
+            position: relative !important;
+            z-index: 1 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            flex: 1 1 auto !important;
+            background: transparent !important;
+          }
+          .signature-section {
+            margin-top: auto !important;
+            padding-top: 22mm !important;
+            padding-bottom: 2mm !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+          }
+          .quotation-print-content > div,
+          .quotation-print-content table,
+          .quotation-print-content tr,
+          .quotation-print-content td {
+            background-color: transparent !important;
+          }
+          .quotation-print-content thead tr {
+            background: #f1f5f9 !important;
+            background-color: #f1f5f9 !important;
+            color: #000000 !important;
           }
           tr {
             page-break-inside: avoid !important;
@@ -188,33 +238,53 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
       )}
 
       {/* HOJA DE LA COTIZACIÓN (FORMATO OFICIAL IMPRIMIBLE) */}
-      <div className="max-w-[215mm] mx-auto bg-white border border-slate-300 shadow-lg rounded-sm p-6 print-sheet print:border-none print:shadow-none print:p-0 print:m-0 space-y-4">
+      <div className="max-w-[215mm] min-h-[255mm] flex flex-col mx-auto bg-white border border-slate-300 shadow-lg rounded-sm p-6 print-sheet print:border-none print:shadow-none print:p-0 print:m-0 relative overflow-hidden print:overflow-visible">
+        {/* Marca de agua centrada */}
+        <div
+          className="quotation-watermark pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0"
+          aria-hidden="true"
+        >
+          <img
+            src={logoSrc}
+            alt=""
+            className="w-[340px] max-w-[65%] opacity-[0.07] object-contain"
+          />
+        </div>
+
+        <div className="quotation-print-content relative z-10 flex-1 flex flex-col">
+        <div className="space-y-4">
         
         {/* Cabecera */}
         {(() => {
-          const docCompany = resolveDocumentCompany(null, quotation.empresa as any);
           return (
-            <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
-              <div className="space-y-0.5">
-                <h1 className="text-lg font-black text-slate-900 tracking-tight uppercase">
-                  {docCompany.nombre}
-                </h1>
-                <div className="text-[9.5px] text-slate-600 space-y-0.5 font-medium leading-snug">
-                  {docCompany.direccion && <p>{docCompany.direccion}</p>}
-                  {(docCompany.telefono || docCompany.rfc) && (
-                    <p>
-                      {docCompany.telefono ? `Tel.: ${docCompany.telefono}` : ''}
-                      {docCompany.telefono && docCompany.rfc ? ' | ' : ''}
-                      {docCompany.rfc ? `RUC: ${docCompany.rfc}` : ''}
-                    </p>
-                  )}
-                  {(docCompany.email || docCompany.sitioWeb) && (
-                    <p>
-                      {docCompany.email ? `Correo: ${docCompany.email}` : ''}
-                      {docCompany.email && docCompany.sitioWeb ? ' | ' : ''}
-                      {docCompany.sitioWeb || ''}
-                    </p>
-                  )}
+            <div className="flex justify-between items-start gap-4 border-b-2 border-[#1D2B4E] print:border-slate-900 pb-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <img
+                  src={logoSrc}
+                  alt={docCompany.nombre}
+                  className="h-12 sm:h-14 print:h-[14mm] w-auto object-contain shrink-0 select-none"
+                />
+                <div className="space-y-0.5 min-w-0">
+                  <h1 className="text-lg font-black text-slate-900 tracking-tight uppercase leading-tight">
+                    {docCompany.nombre}
+                  </h1>
+                  <div className="text-[9.5px] text-slate-600 space-y-0.5 font-medium leading-snug">
+                    {docCompany.direccion && <p>{docCompany.direccion}</p>}
+                    {(docCompany.telefono || docCompany.rfc) && (
+                      <p>
+                        {docCompany.telefono ? `Tel.: ${docCompany.telefono}` : ''}
+                        {docCompany.telefono && docCompany.rfc ? ' | ' : ''}
+                        {docCompany.rfc ? `RUC: ${docCompany.rfc}` : ''}
+                      </p>
+                    )}
+                    {(docCompany.email || docCompany.sitioWeb) && (
+                      <p>
+                        {docCompany.email ? `Correo: ${docCompany.email}` : ''}
+                        {docCompany.email && docCompany.sitioWeb ? ' | ' : ''}
+                        {docCompany.sitioWeb || ''}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
               
@@ -285,7 +355,7 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
         <div>
           <table className="w-full text-left text-[9.5px] border-collapse border border-slate-300">
             <thead>
-              <tr className="bg-slate-900 text-white uppercase text-[8.5px] tracking-wider">
+              <tr className="bg-slate-900 text-white uppercase text-[8.5px] tracking-wider print:bg-slate-100 print:text-black">
                 <th className="p-1.5 border border-slate-800 text-center w-10">#</th>
                 <th className="p-1.5 border border-slate-800">Descripción del Equipo / Servicio</th>
                 <th className="p-1.5 border border-slate-800 text-center w-14">Cant.</th>
@@ -400,7 +470,8 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
             </div>
           );
         })()}
-        <div className="grid grid-cols-2 gap-10 pt-6 text-center text-[9.5px]">
+        </div>
+        <div className="signature-section avoid-break grid grid-cols-2 gap-10 mt-auto pt-24 pb-2 text-center text-[9.5px]">
           <div className="space-y-0.5">
             <div className="border-t border-slate-400 w-3/4 mx-auto pt-1.5"></div>
             <p className="font-bold text-slate-900 uppercase">
@@ -415,6 +486,7 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
             </p>
             <p className="text-[8.5px] text-slate-500 uppercase">Aceptación de la Oferta</p>
           </div>
+        </div>
         </div>
       </div>
     </div>

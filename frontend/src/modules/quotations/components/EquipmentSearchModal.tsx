@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { getEquipments, getCategories } from '../../inventory/services/inventory.api';
+import { getCategories } from '../../inventory/services/inventory.api';
 import { getEquipmentPeriodAvailability } from '../../availability/services/availability.api';
 import type { Equipment, Category } from '../../inventory/types/inventory.types';
 import type { EquipmentPeriodStatus } from '../../availability/types/availability.types';
@@ -33,12 +33,26 @@ interface EquipmentSearchModalProps {
   ) => void;
   fechaInicioRenta?: string;
   fechaFinRenta?: string;
+  excludeCotizacionId?: string;
   currentItems?: QuotationLineItemLike[];
 }
 
-type AvailabilityFilter = 'ALL' | 'AVAILABLE' | 'OUT_OF_STOCK';
+type AvailabilityFilter =
+  | 'ALL'
+  | 'AVAILABLE'
+  | 'QUOTED'
+  | 'IN_USE'
+  | 'MAINTENANCE'
+  | 'OUT_OF_STOCK';
 
 type EnrichedEquipment = Equipment & Partial<EquipmentPeriodStatus>;
+
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
   isOpen,
@@ -46,6 +60,7 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
   onSelect,
   fechaInicioRenta,
   fechaFinRenta,
+  excludeCotizacionId,
   currentItems = [],
 }) => {
   const [equipments, setEquipments] = useState<EnrichedEquipment[]>([]);
@@ -89,64 +104,77 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
           const catData = await getCategories();
           setCategories(catData);
 
-          if (hasRentalPeriod && fechaInicioRenta && fechaFinRenta) {
-            const periodData = await getEquipmentPeriodAvailability(
-              fechaInicioRenta,
-              fechaFinRenta,
-            );
-            // Mapear EquipmentPeriodStatus a Equipment compatible
-            const mapped = periodData.map((item) => ({
-              id: item.id,
-              codigo: item.codigo,
-              descripcion: item.descripcion,
-              modelo: item.modelo,
-              numeroSerie: item.numeroSerie,
-              categoriaId: item.categoriaId,
-              categoria: { id: item.categoriaId, nombre: item.categoriaNombre || '' } as any,
-              subcategoria: item.subcategoriaNombre
-                ? ({ id: '', nombre: item.subcategoriaNombre } as any)
-                : undefined,
-              productoId: item.productoId,
-              producto: item.productoNombre
-                ? ({ id: item.productoId || '', nombre: item.productoNombre } as any)
-                : undefined,
-              marca: item.marcaNombre ? ({ nombre: item.marcaNombre } as any) : undefined,
-              tipoControl: item.tipoControl,
-              cantidadTotal: item.cantidadTotal,
-              cantidadDisponible: item.cantidadDisponibleActual,
-              cantidadDisponiblePeriodo: item.cantidadDisponiblePeriodo,
-              estado: (item.estadoEquipo ||
-                (item.statusPeriodo === 'OCUPADO'
-                  ? 'RENTADO'
-                  : item.statusPeriodo === 'MANTENIMIENTO'
-                    ? 'MANTENIMIENTO'
-                    : 'DISPONIBLE')) as Equipment['estado'],
-              precioRentaDia: item.precioRentaDia,
-              precioRentaHora: item.precioRentaHora,
-              precioDiaB: item.precioDiaB,
-              precioDiaC: item.precioDiaC,
-              precioHoraB: item.precioHoraB,
-              precioHoraC: item.precioHoraC,
-              modalidadRenta: item.modalidadRenta,
-              isLineaAmarilla: item.isLineaAmarilla,
-              statusPeriodo: item.statusPeriodo,
-              isAvailable: item.isAvailable,
-              fechaEstimadaLiberacion: item.fechaEstimadaLiberacion,
-              motivoOcupacion: item.motivoOcupacion,
-              sucursalId: '',
-              empresaId: '',
-              createdAt: '',
-              updatedAt: '',
-              origenEquipo: item.origenEquipo,
-              proveedorNombre: item.proveedorNombre,
-              precioProveedor: item.precioProveedor,
-              disponibleParaRenta: item.disponibleParaRenta,
-            })) as EnrichedEquipment[];
-            setEquipments(mapped);
-          } else {
-            const eqData = await getEquipments();
-            setEquipments(eqData as EnrichedEquipment[]);
-          }
+          const nowDate = new Date();
+          const defaultEnd = new Date(nowDate);
+          defaultEnd.setDate(defaultEnd.getDate() + 30);
+          const effectiveStart =
+            hasRentalPeriod && fechaInicioRenta ? fechaInicioRenta : formatLocalDate(nowDate);
+          const effectiveEnd =
+            hasRentalPeriod && fechaFinRenta ? fechaFinRenta : formatLocalDate(defaultEnd);
+
+          const periodData = await getEquipmentPeriodAvailability(
+            effectiveStart,
+            effectiveEnd,
+            undefined,
+            excludeCotizacionId,
+          );
+          // Mapear EquipmentPeriodStatus a Equipment compatible preservando el desglose real
+          const mapped = periodData.map((item) => ({
+            id: item.id,
+            codigo: item.codigo,
+            descripcion: item.descripcion,
+            modelo: item.modelo,
+            numeroSerie: item.numeroSerie,
+            categoriaId: item.categoriaId,
+            categoria: { id: item.categoriaId, nombre: item.categoriaNombre || '' } as any,
+            subcategoria: item.subcategoriaNombre
+              ? ({ id: '', nombre: item.subcategoriaNombre } as any)
+              : undefined,
+            productoId: item.productoId,
+            producto: item.productoNombre
+              ? ({ id: item.productoId || '', nombre: item.productoNombre } as any)
+              : undefined,
+            marca: item.marcaNombre ? ({ nombre: item.marcaNombre } as any) : undefined,
+            tipoControl: item.tipoControl,
+            cantidadTotal: item.cantidadTotal,
+            cantidadDisponible: item.cantidadDisponibleActual,
+            cantidadDisponiblePeriodo: item.cantidadDisponiblePeriodo,
+            estado: (item.estadoEquipo ||
+              (item.statusPeriodo === 'OCUPADO'
+                ? 'RENTADO'
+                : item.statusPeriodo === 'MANTENIMIENTO'
+                  ? 'MANTENIMIENTO'
+                  : 'DISPONIBLE')) as Equipment['estado'],
+            estadoEquipo: item.estadoEquipo,
+            precioRentaDia: item.precioRentaDia,
+            precioRentaHora: item.precioRentaHora,
+            precioDiaB: item.precioDiaB,
+            precioDiaC: item.precioDiaC,
+            precioHoraB: item.precioHoraB,
+            precioHoraC: item.precioHoraC,
+            modalidadRenta: item.modalidadRenta,
+            isLineaAmarilla: item.isLineaAmarilla,
+            statusPeriodo: item.statusPeriodo,
+            isAvailable: item.isAvailable,
+            fechaEstimadaLiberacion: item.fechaEstimadaLiberacion,
+            motivoOcupacion: item.motivoOcupacion,
+            unidadesEnUso: item.unidadesEnUso ?? 0,
+            unidadesEnCotizacion: item.unidadesEnCotizacion ?? 0,
+            unidadesEnMantenimiento: item.unidadesEnMantenimiento ?? 0,
+            enMantenimientoProgramado: Boolean(item.enMantenimientoProgramado),
+            detalleUso: item.detalleUso ?? [],
+            detalleCotizaciones: item.detalleCotizaciones ?? [],
+            detalleMantenimiento: item.detalleMantenimiento ?? [],
+            sucursalId: '',
+            empresaId: '',
+            createdAt: '',
+            updatedAt: '',
+            origenEquipo: item.origenEquipo,
+            proveedorNombre: item.proveedorNombre,
+            precioProveedor: item.precioProveedor,
+            disponibleParaRenta: item.disponibleParaRenta,
+          })) as EnrichedEquipment[];
+          setEquipments(mapped);
         } catch (e: any) {
           console.error('Error cargando inventario o disponibilidad:', e);
           // Fail-closed estricto: limpia equipos y bloquea selección
@@ -165,11 +193,11 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
       setAvailabilityFilter('ALL');
       setSelectedQtys({});
     }
-  }, [isOpen, hasRentalPeriod, fechaInicioRenta, fechaFinRenta, loadTrigger]);
+  }, [isOpen, hasRentalPeriod, fechaInicioRenta, fechaFinRenta, excludeCotizacionId, loadTrigger]);
 
   const computeStatus = useCallback(
     (e: EnrichedEquipment) => {
-      const estadoStr = String(e.estado || '');
+      const estadoStr = String(e.estadoEquipo || e.estado || '');
       const isMaint =
         e.statusPeriodo === 'MANTENIMIENTO' ||
         estadoStr === 'MANTENIMIENTO' ||
@@ -193,6 +221,25 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
       const yaEnCotizacion = cantEnCotizacion > 0;
       const isAgotado = stockPeriodo <= 0 || quedan <= 0;
 
+      const unidadesEnUso = Number(e.unidadesEnUso) || 0;
+      const unidadesEnOtrasCotizaciones = Number(e.unidadesEnCotizacion) || 0;
+      const unidadesEnMantenimiento = Number(e.unidadesEnMantenimiento) || 0;
+      const enMantenimientoProgramado = Boolean(e.enMantenimientoProgramado);
+      const isPhysicallyInUse = [
+        'RENTADO',
+        'DESPACHADO',
+        'EN_ALQUILER',
+        'RESERVADO',
+        'RETORNO',
+        'EN_RETORNO',
+      ].includes(estadoStr);
+      const hasUsage = unidadesEnUso > 0 || (isPhysicallyInUse && !isMaint);
+      const hasOtherQuotes = unidadesEnOtrasCotizaciones > 0;
+      const hasPartialCommitments =
+        !isMaint &&
+        !isAgotado &&
+        (hasUsage || hasOtherQuotes || unidadesEnMantenimiento > 0 || enMantenimientoProgramado);
+
       return {
         estadoStr,
         isMaint,
@@ -202,6 +249,14 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
         isSerial,
         yaEnCotizacion,
         isAgotado,
+        unidadesEnUso,
+        unidadesEnOtrasCotizaciones,
+        unidadesEnMantenimiento,
+        enMantenimientoProgramado,
+        isPhysicallyInUse,
+        hasUsage,
+        hasOtherQuotes,
+        hasPartialCommitments,
       };
     },
     [currentItems],
@@ -251,26 +306,53 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
     });
   }, [rentableEquipments, selectedCategory, search]);
 
-  const { availableInBase, outOfStockInBase } = useMemo(() => {
+  const {
+    availableInBase,
+    quotedInBase,
+    inUseInBase,
+    maintInBase,
+    outOfStockInBase,
+  } = useMemo(() => {
     let available = 0;
+    let quoted = 0;
+    let inUse = 0;
+    let maint = 0;
     let outOfStock = 0;
     for (const item of baseFiltered) {
-      const { isMaint, isAgotado } = computeStatus(item);
-      if (!isMaint && !isAgotado) {
-        available += 1;
-      } else {
-        outOfStock += 1;
-      }
+      const s = computeStatus(item);
+      if (!s.isMaint && !s.isAgotado) available += 1;
+      if (s.yaEnCotizacion || s.hasOtherQuotes) quoted += 1;
+      if (s.hasUsage) inUse += 1;
+      if (s.isMaint || s.unidadesEnMantenimiento > 0 || s.enMantenimientoProgramado) maint += 1;
+      if (s.isMaint || s.isAgotado) outOfStock += 1;
     }
-    return { availableInBase: available, outOfStockInBase: outOfStock };
+    return {
+      availableInBase: available,
+      quotedInBase: quoted,
+      inUseInBase: inUse,
+      maintInBase: maint,
+      outOfStockInBase: outOfStock,
+    };
   }, [baseFiltered, computeStatus]);
 
   const filtered = useMemo(() => {
     if (availabilityFilter === 'ALL') return baseFiltered;
     return baseFiltered.filter((item) => {
-      const { isMaint, isAgotado } = computeStatus(item);
-      const isAvail = !isMaint && !isAgotado;
-      return availabilityFilter === 'AVAILABLE' ? isAvail : !isAvail;
+      const s = computeStatus(item);
+      switch (availabilityFilter) {
+        case 'AVAILABLE':
+          return !s.isMaint && !s.isAgotado;
+        case 'QUOTED':
+          return s.yaEnCotizacion || s.hasOtherQuotes;
+        case 'IN_USE':
+          return s.hasUsage;
+        case 'MAINTENANCE':
+          return s.isMaint || s.unidadesEnMantenimiento > 0 || s.enMantenimientoProgramado;
+        case 'OUT_OF_STOCK':
+          return s.isMaint || s.isAgotado;
+        default:
+          return true;
+      }
     });
   }, [baseFiltered, availabilityFilter, computeStatus]);
 
@@ -392,7 +474,9 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
           ) : (
             <div className="flex items-center gap-2 bg-[#EEF2F8] border border-[#DCE2EC] rounded-xl px-3.5 py-2 text-xs text-[#1D2B4E] font-medium">
               <Package className="w-4 h-4 text-[#1D2B4E] shrink-0" />
-              <span>Mostrando catálogo y disponibilidad de inventario en tiempo real.</span>
+              <span>
+                Sin fechas de renta seleccionadas: mostrando disponibilidad en tiempo real de los próximos 30 días (cotizaciones activas, equipos en uso y mantenimiento).
+              </span>
             </div>
           )}
         </div>
@@ -425,69 +509,41 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
             </div>
 
             {/* Filtro rápido segmentado de disponibilidad */}
-            <div className="inline-flex items-center p-1 rounded-xl bg-white border border-[#DCE2EC] shrink-0">
-              <button
-                type="button"
-                onClick={() => setAvailabilityFilter('ALL')}
-                className={`flex-1 md:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  availabilityFilter === 'ALL'
-                    ? 'bg-[#1D2B4E] text-white'
-                    : 'text-[#686B76] hover:text-[#1D2B4E]'
-                }`}
-              >
-                <span>Todos</span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${
-                    availabilityFilter === 'ALL'
-                      ? 'bg-white/15 text-[#FDC62B]'
-                      : 'bg-[#EEF2F8] text-[#1D2B4E]'
-                  }`}
-                >
-                  {baseFiltered.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAvailabilityFilter('AVAILABLE')}
-                className={`flex-1 md:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  availabilityFilter === 'AVAILABLE'
-                    ? 'bg-[#1D2B4E] text-white'
-                    : 'text-[#686B76] hover:text-[#1D2B4E]'
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                <span>Disponibles</span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${
-                    availabilityFilter === 'AVAILABLE'
-                      ? 'bg-white/15 text-[#FDC62B]'
-                      : 'bg-emerald-50 text-emerald-700'
-                  }`}
-                >
-                  {availableInBase}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAvailabilityFilter('OUT_OF_STOCK')}
-                className={`flex-1 md:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  availabilityFilter === 'OUT_OF_STOCK'
-                    ? 'bg-[#1D2B4E] text-white'
-                    : 'text-[#686B76] hover:text-[#1D2B4E]'
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-                <span>Sin stock</span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${
-                    availabilityFilter === 'OUT_OF_STOCK'
-                      ? 'bg-white/15 text-[#FDC62B]'
-                      : 'bg-red-50 text-red-700'
-                  }`}
-                >
-                  {outOfStockInBase}
-                </span>
-              </button>
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white border border-[#DCE2EC] shrink-0">
+              {(
+                [
+                  { id: 'ALL', label: 'Todos', count: baseFiltered.length, dot: null, pillCls: 'bg-[#EEF2F8] text-[#1D2B4E]' },
+                  { id: 'AVAILABLE', label: 'Disponibles', count: availableInBase, dot: 'bg-emerald-500', pillCls: 'bg-emerald-50 text-emerald-700' },
+                  { id: 'QUOTED', label: 'En cotización', count: quotedInBase, dot: 'bg-amber-500', pillCls: 'bg-amber-50 text-amber-700' },
+                  { id: 'IN_USE', label: 'En uso', count: inUseInBase, dot: 'bg-rose-500', pillCls: 'bg-rose-50 text-rose-700' },
+                  { id: 'MAINTENANCE', label: 'Mantenimiento', count: maintInBase, dot: 'bg-orange-500', pillCls: 'bg-orange-50 text-orange-700' },
+                  { id: 'OUT_OF_STOCK', label: 'Sin stock', count: outOfStockInBase, dot: 'bg-red-500', pillCls: 'bg-red-50 text-red-700' },
+                ] as const
+              ).map((opt) => {
+                const active = availabilityFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAvailabilityFilter(opt.id)}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#1D2B4E] text-white'
+                        : 'text-[#686B76] hover:text-[#1D2B4E]'
+                    }`}
+                  >
+                    {opt.dot && <span className={`w-1.5 h-1.5 rounded-full ${opt.dot} shrink-0`} />}
+                    <span>{opt.label}</span>
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${
+                        active ? 'bg-white/15 text-[#FDC62B]' : opt.pillCls
+                      }`}
+                    >
+                      {opt.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -607,7 +663,18 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                   isSerial,
                   yaEnCotizacion,
                   isAgotado,
+                  unidadesEnUso,
+                  unidadesEnOtrasCotizaciones,
+                  unidadesEnMantenimiento,
+                  enMantenimientoProgramado,
+                  hasUsage,
+                  hasOtherQuotes,
+                  hasPartialCommitments,
                 } = computeStatus(e);
+
+                const detalleUso = e.detalleUso || [];
+                const detalleCotizaciones = e.detalleCotizaciones || [];
+                const detalleMantenimiento = e.detalleMantenimiento || [];
 
                 const pDia = Number(e.precioRentaDia) || 0;
                 const pHora =
@@ -664,28 +731,70 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                         </span>
 
                         {isMaint ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#EEF2F8] text-[#4A5568] border border-[#DCE2EC] shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#686B76]" />
-                            {estadoStr === 'EN_MANTENIMIENTO' || estadoStr === 'MANTENIMIENTO'
-                              ? 'Mantenimiento'
-                              : estadoStr === 'BAJA'
-                                ? 'Dado de baja'
-                                : 'Fuera de servicio'}
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-50 text-orange-800 border border-orange-200 shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-orange-500" />
+                            {estadoStr === 'BAJA'
+                              ? 'Dado de baja'
+                              : estadoStr === 'FUERA_DE_SERVICIO'
+                                ? 'Fuera de servicio'
+                                : 'Mantenimiento'}
                           </span>
                         ) : isAgotado ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200 shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
-                            Agotado
+                          yaEnCotizacion && stockPeriodo > 0 && cantEnCotizacion >= stockPeriodo ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              En esta cotización
+                            </span>
+                          ) : hasOtherQuotes && !hasUsage ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
+                              En otra cotización
+                            </span>
+                          ) : hasUsage ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
+                              En uso / Rentado
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
+                              Sin stock
+                            </span>
+                          )
+                        ) : hasPartialCommitments ? (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 shrink-0 tabular-nums">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                            Parcial ({quedan} disp.)
                           </span>
                         ) : yaEnCotizacion ? (
                           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 shrink-0 tabular-nums">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                            En cotización ({quedan} disp.)
+                            En esta cotización ({quedan} disp.)
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                             Disponible
+                          </span>
+                        )}
+
+                        {!isMaint && hasUsage && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 shrink-0 tabular-nums">
+                            En uso: {unidadesEnUso || 1}
+                          </span>
+                        )}
+
+                        {hasOtherQuotes && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0 tabular-nums">
+                            Otras cotiz.: {unidadesEnOtrasCotizaciones}
+                          </span>
+                        )}
+
+                        {!isMaint && (unidadesEnMantenimiento > 0 || enMantenimientoProgramado) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-50 text-orange-700 border border-orange-200 shrink-0 tabular-nums">
+                            {unidadesEnMantenimiento > 0
+                              ? `En taller: ${unidadesEnMantenimiento}`
+                              : 'Mant. programado'}
                           </span>
                         )}
                       </div>
@@ -747,19 +856,21 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                         )}
                       </div>
 
-                      {/* Fila inferior: Stock y fecha estimada de liberación */}
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#686B76] tabular-nums">
+                      {/* Fila inferior: Stock, compromisos activos y fecha estimada de liberación */}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#686B76] tabular-nums">
                         <span>
-                          Stock período:{' '}
+                          Total:{' '}
+                          <span className="font-semibold text-[#1D2B4E]">{e.cantidadTotal ?? stockPeriodo}</span>
+                          {' · '}Stock período:{' '}
                           <span className="font-semibold text-[#1D2B4E]">{stockPeriodo}</span>
-                          {' · '}En cotización:{' '}
+                          {' · '}En esta cotiz.:{' '}
                           <span className="font-semibold text-[#1D2B4E]">{cantEnCotizacion}</span>
                           {' · '}Quedan:{' '}
                           <span
                             className={`font-semibold ${
                               isAgotado
                                 ? 'text-red-700'
-                                : yaEnCotizacion
+                                : yaEnCotizacion || hasPartialCommitments
                                   ? 'text-amber-700'
                                   : 'text-emerald-700'
                             }`}
@@ -768,7 +879,32 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                           </span>
                         </span>
 
-                        {isAgotado && e.fechaEstimadaLiberacion && (
+                        {detalleUso.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-medium">
+                            En uso: {detalleUso.slice(0, 2).join(', ')}
+                            {detalleUso.length > 2 ? ` (+${detalleUso.length - 2} más)` : ''}
+                          </span>
+                        )}
+
+                        {detalleCotizaciones.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-medium">
+                            En cotización: {detalleCotizaciones.slice(0, 2).join(', ')}
+                            {detalleCotizaciones.length > 2
+                              ? ` (+${detalleCotizaciones.length - 2} más)`
+                              : ''}
+                          </span>
+                        )}
+
+                        {detalleMantenimiento.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-50 border border-orange-200 text-orange-800 text-[11px] font-medium">
+                            Mantenimiento: {detalleMantenimiento.slice(0, 2).join(', ')}
+                            {detalleMantenimiento.length > 2
+                              ? ` (+${detalleMantenimiento.length - 2} más)`
+                              : ''}
+                          </span>
+                        )}
+
+                        {(isAgotado || hasUsage || hasOtherQuotes) && e.fechaEstimadaLiberacion && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-[11px] font-medium">
                             <Calendar className="w-3 h-3 text-red-600 shrink-0" />
                             <span>
@@ -783,11 +919,15 @@ export const EquipmentSearchModal: React.FC<EquipmentSearchModalProps> = ({
                           </span>
                         )}
 
-                        {isAgotado && e.motivoOcupacion && (
-                          <span className="text-[11px] text-[#686B76] italic">
-                            ({e.motivoOcupacion})
-                          </span>
-                        )}
+                        {isAgotado &&
+                          detalleUso.length === 0 &&
+                          detalleCotizaciones.length === 0 &&
+                          detalleMantenimiento.length === 0 &&
+                          e.motivoOcupacion && (
+                            <span className="text-[11px] text-[#686B76] italic">
+                              ({e.motivoOcupacion})
+                            </span>
+                          )}
                       </div>
                     </div>
 

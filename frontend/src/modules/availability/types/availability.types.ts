@@ -20,7 +20,7 @@ export interface Reserva {
 
 export interface EquipmentPeriodStatus {
   id: string;
-  estadoEquipo?: 'MANTENIMIENTO' | 'EN_MANTENIMIENTO' | 'FUERA_DE_SERVICIO' | 'BAJA';
+  estadoEquipo?: Equipment['estado'];
   codigo?: string | null;
   descripcion: string;
   modelo: string;
@@ -39,6 +39,13 @@ export interface EquipmentPeriodStatus {
   statusPeriodo: 'DISPONIBLE' | 'OCUPADO' | 'PARCIAL' | 'MANTENIMIENTO';
   fechaEstimadaLiberacion: string | null;
   motivoOcupacion: string | null;
+  unidadesEnUso?: number;
+  unidadesEnCotizacion?: number;
+  unidadesEnMantenimiento?: number;
+  enMantenimientoProgramado?: boolean;
+  detalleUso?: string[];
+  detalleCotizaciones?: string[];
+  detalleMantenimiento?: string[];
   precioRentaDia: number;
   precioRentaHora: number;
   precioDiaB?: number;

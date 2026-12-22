@@ -117,4 +117,92 @@ describe('RetornoForm', () => {
     expect(html).toContain('(Opcional)');
     expect(html).not.toContain('Horómetro Final (Retorno) *');
   });
+
+  it('muestra selector de combustible al retornar con referencia de salida para equipos con motor (incluyendo sin horómetro) y no para sin motor', () => {
+    const contractWithFuel: any = {
+      ...mockContract,
+      despachos: [
+        {
+          items: [
+            {
+              equipoId: 'eq-retro',
+              inspeccionesSalida: [{ combustible: '75% (3/4)' }],
+            },
+            {
+              equipoId: 'eq-mezcladora',
+              inspeccionesSalida: [{ combustible: '10 PULGADAS' }],
+            },
+          ],
+        },
+      ],
+      items: [
+        mockContract.items[0],
+        {
+          id: 'item-mezcladora',
+          equipoId: 'eq-mezcladora',
+          tipoControl: 'SERIALIZADO',
+          cantidad: 1,
+          equipo: {
+            id: 'eq-mezcladora',
+            modelo: 'Mezcladora 2 Sacos CIPSA',
+            numeroSerie: 'MEZ-001',
+            tieneHorometro: false,
+            tipoControl: 'SERIALIZADO',
+            tipoMedicionCombustible: 'PULGADAS',
+          },
+        },
+        {
+          id: 'item-fallback',
+          equipoId: 'eq-fallback',
+          tipoControl: 'SERIALIZADO',
+          cantidad: 1,
+          equipo: {
+            id: 'eq-fallback',
+            modelo: 'Generador 200K',
+            numeroSerie: 'GEN-001',
+            tieneHorometro: true,
+            tipoControl: 'SERIALIZADO',
+            tipoMedicionCombustible: null,
+          },
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <RetornoForm contract={contractWithFuel} onBack={vi.fn()} onSuccess={vi.fn()} />,
+    );
+
+    expect(html).toContain('Combustible al retornar (PORCENTAJE)');
+    expect(html).toContain('Salida: 75% (3/4)');
+    expect(html).toContain('-- Seleccionar lectura de retorno --');
+    expect(html).toContain('Otra lectura (escribir manual)...');
+
+    const htmlMezcladora = renderToStaticMarkup(
+      <RetornoForm
+        contract={{ ...contractWithFuel, items: [contractWithFuel.items[1]] }}
+        onBack={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    expect(htmlMezcladora).toContain('Combustible al retornar (PULGADAS)');
+    expect(htmlMezcladora).toContain('Salida: 10 PULGADAS');
+
+    const htmlFallback = renderToStaticMarkup(
+      <RetornoForm
+        contract={{ ...contractWithFuel, items: [contractWithFuel.items[2]] }}
+        onBack={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    expect(htmlFallback).toContain('Combustible al retornar (PORCENTAJE)');
+
+    const htmlNoMotor = renderToStaticMarkup(
+      <RetornoForm
+        contract={{ ...mockContract, items: [mockContract.items[1]] }}
+        onBack={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    expect(htmlNoMotor).not.toContain('Combustible al retornar');
+  });
 });

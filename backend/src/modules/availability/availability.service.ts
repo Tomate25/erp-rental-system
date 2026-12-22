@@ -4,8 +4,10 @@ import {
   Injectable,
 } from '@nestjs/common';
 import {
-  EstadoContrato, EstadoCotizacion,
+  EstadoContrato,
+  EstadoCotizacion,
   EstadoEquipo,
+  EstadoMantenimiento,
   EstadoReserva,
   Prisma,
   TipoControlEquipo,
@@ -45,6 +47,13 @@ export interface EquipmentPeriodStatus {
   statusPeriodo: 'DISPONIBLE' | 'OCUPADO' | 'PARCIAL' | 'MANTENIMIENTO';
   fechaEstimadaLiberacion: string | null;
   motivoOcupacion: string | null;
+  unidadesEnUso: number;
+  unidadesEnCotizacion: number;
+  unidadesEnMantenimiento: number;
+  enMantenimientoProgramado: boolean;
+  detalleUso: string[];
+  detalleCotizaciones: string[];
+  detalleMantenimiento: string[];
   precioRentaDia: number;
   precioRentaHora: number;
   precioDiaB?: number;
@@ -331,6 +340,34 @@ export class AvailabilityService {
         cantidad: number;
       }>
     >();
+    const usageByEquipment = new Map<
+      string,
+      Array<{
+        codigoContrato: string;
+        clienteNombre?: string;
+        cantidad: number;
+        fechaFin: Date;
+      }>
+    >();
+    const quotesByEquipment = new Map<
+      string,
+      Array<{
+        numeroCotizacion: string;
+        clienteNombre?: string;
+        cantidad: number;
+        fechaFin: Date;
+      }>
+    >();
+    const maintenanceByEquipment = new Map<
+      string,
+      Array<{
+        codigo: string | null;
+        estado: EstadoMantenimiento;
+        tipo: string;
+        fechaProgramacion: Date;
+        descripcion: string;
+      }>
+    >();
     const fullyReturned = new Set<string>();
 
     const now = new Date();
@@ -382,6 +419,14 @@ export class AvailabilityService {
             cantidad: netOut,
           });
           occupancyByEquipment.set(equipoId, list);
+          const uList = usageByEquipment.get(equipoId) || [];
+          uList.push({
+            codigoContrato: `${c.codigo} (Vencido sin retorno)`,
+            clienteNombre: c.cliente?.nombre,
+            cantidad: netOut,
+            fechaFin: c.fechaFin,
+          });
+          usageByEquipment.set(equipoId, uList);
         } else if (overlapsPeriod) {
           // Contrato en curso o programado que coincide con el período consultado
           const effectiveCant = Math.max(cantContratada - received, netOut);
@@ -395,12 +440,20 @@ export class AvailabilityService {
               cantidad: effectiveCant,
             });
             occupancyByEquipment.set(equipoId, list);
+            const uList = usageByEquipment.get(equipoId) || [];
+            uList.push({
+              codigoContrato: c.codigo,
+              clienteNombre: c.cliente?.nombre,
+              cantidad: effectiveCant,
+              fechaFin: c.fechaFin,
+            });
+            usageByEquipment.set(equipoId, uList);
           }
         }
       }
     }
 
-    // Mapear reservas huérfanas
+    // Mapear reservas huérfanas y cotizaciones activas
     const quoteCommittedByEquipment = new Map<string, number>();
     if ((this.prisma as any).cotizacion?.findMany) {
       const cotizacionesActivas = await (this.prisma as any).cotizacion.findMany({
@@ -443,6 +496,7 @@ export class AvailabilityService {
             ? cotStart <= end && cotEnd >= start
             : true;
         if (!overlaps) continue;
+        const effectiveFin = cotEnd || (cot.fechaVence ? new Date(cot.fechaVence) : end);
         for (const item of cot.items || []) {
           if (!item.equipoId || item.requiereRentaExterna) continue;
           const cant = Math.max(1, Number(item.cantidad) || 1);
@@ -455,13 +509,46 @@ export class AvailabilityService {
             contratoId: cot.id,
             codigoContrato: cot.numeroCotizacion || 'Cotización',
             clienteNombre: cot.cliente?.nombre,
-            fechaFin: cotEnd || (cot.fechaVence ? new Date(cot.fechaVence) : end),
+            fechaFin: effectiveFin,
             cantidad: cant,
           });
           occupancyByEquipment.set(item.equipoId, list);
+          const qList = quotesByEquipment.get(item.equipoId) || [];
+          qList.push({
+            numeroCotizacion: cot.numeroCotizacion || 'Cotización',
+            clienteNombre: cot.cliente?.nombre,
+            cantidad: cant,
+            fechaFin: effectiveFin,
+          });
+          quotesByEquipment.set(item.equipoId, qList);
         }
       }
     }
+
+    if ((this.prisma as any).mantenimiento?.findMany) {
+      const mantenimientosActivos = await (this.prisma as any).mantenimiento.findMany({
+        where: {
+          equipo: { empresaId },
+          estado: { in: [EstadoMantenimiento.PROGRAMADO, EstadoMantenimiento.EN_PROCESO] },
+        },
+        select: {
+          codigo: true,
+          equipoId: true,
+          estado: true,
+          tipo: true,
+          fechaProgramacion: true,
+          descripcion: true,
+        },
+        orderBy: { fechaProgramacion: 'asc' },
+      });
+      for (const m of mantenimientosActivos || []) {
+        if (!m.equipoId) continue;
+        const mList = maintenanceByEquipment.get(m.equipoId) || [];
+        mList.push(m);
+        maintenanceByEquipment.set(m.equipoId, mList);
+      }
+    }
+
     for (const res of reservas) {
       if (fullyReturned.has(`${res.contratoId}:${res.equipoId}`)) continue;
       const list = occupancyByEquipment.get(res.equipoId) || [];
@@ -477,6 +564,14 @@ export class AvailabilityService {
           cantidad: 1,
         });
         occupancyByEquipment.set(res.equipoId, list);
+        const uList = usageByEquipment.get(res.equipoId) || [];
+        uList.push({
+          codigoContrato: res.contrato?.codigo || 'Reserva',
+          clienteNombre: res.contrato?.cliente?.nombre,
+          cantidad: 1,
+          fechaFin: res.fechaFin,
+        });
+        usageByEquipment.set(res.equipoId, uList);
       }
     }
 
@@ -486,8 +581,54 @@ export class AvailabilityService {
         Number(eq.precioRentaHora) ||
         (pDia > 0 ? Math.round((pDia / 8) * 100) / 100 : 0);
 
+      const quoteCommitted = quoteCommittedByEquipment.get(eq.id) || 0;
+      const quoteList = quotesByEquipment.get(eq.id) || [];
+      const usageList = usageByEquipment.get(eq.id) || [];
+      const maintList = maintenanceByEquipment.get(eq.id) || [];
+
+      const enProcesoOrders = maintList.filter(
+        (m) => m.estado === EstadoMantenimiento.EN_PROCESO,
+      );
+      const programadoOrders = maintList.filter(
+        (m) => m.estado === EstadoMantenimiento.PROGRAMADO,
+      );
+      const hasEnProceso = enProcesoOrders.length > 0;
+      const enMantenimientoProgramado = programadoOrders.length > 0;
+
+      const detalleMantenimiento: string[] = [];
+      for (const m of enProcesoOrders) {
+        detalleMantenimiento.push(`${m.codigo || 'OT'} (En proceso)`);
+      }
+      for (const m of programadoOrders) {
+        const fechaProg =
+          m.fechaProgramacion instanceof Date
+            ? m.fechaProgramacion.toISOString().slice(0, 10)
+            : String(m.fechaProgramacion).slice(0, 10);
+        detalleMantenimiento.push(`${m.codigo || 'OT'} (Programado ${fechaProg})`);
+      }
+      if (isEnTaller(eq.estado) && enProcesoOrders.length === 0) {
+        detalleMantenimiento.push('En mantenimiento / Taller');
+      }
+      if (eq.estado === EstadoEquipo.FUERA_DE_SERVICIO) {
+        detalleMantenimiento.push('Fuera de servicio');
+      }
+      if (eq.estado === EstadoEquipo.BAJA) {
+        detalleMantenimiento.push('Dado de baja');
+      }
+
+      const detalleCotizaciones = quoteList.map(
+        (q) =>
+          `${q.numeroCotizacion}${q.clienteNombre ? ` (${q.clienteNombre})` : ''}${
+            eq.tipoControl === TipoControlEquipo.POR_CANTIDAD ? ` · ${q.cantidad} u.` : ''
+          }`,
+      );
+
       // Verificación de estado de mantenimiento / fuera de servicio
-      const isMantenimiento = isEnTaller(eq.estado) || eq.estado === EstadoEquipo.FUERA_DE_SERVICIO || eq.estado === EstadoEquipo.BAJA;
+      const isMantenimiento =
+        isEnTaller(eq.estado) ||
+        eq.estado === EstadoEquipo.FUERA_DE_SERVICIO ||
+        eq.estado === EstadoEquipo.BAJA ||
+        (eq.tipoControl === TipoControlEquipo.SERIALIZADO && hasEnProceso);
 
       if (isMantenimiento) {
         return {
@@ -505,12 +646,24 @@ export class AvailabilityService {
           marcaNombre: eq.marca?.nombre,
           tipoControl: eq.tipoControl,
           cantidadTotal: eq.cantidadTotal,
-          cantidadDisponibleActual: Math.max(0, (eq.cantidadDisponible ?? 0) - (quoteCommittedByEquipment.get(eq.id) || 0)),
+          cantidadDisponibleActual: Math.max(0, (eq.cantidadDisponible ?? 0) - quoteCommitted),
           cantidadDisponiblePeriodo: 0,
           isAvailable: false,
           statusPeriodo: 'MANTENIMIENTO' as const,
           fechaEstimadaLiberacion: null,
           motivoOcupacion: 'Equipo en mantenimiento o fuera de servicio',
+          unidadesEnUso: 0,
+          unidadesEnCotizacion:
+            eq.tipoControl === TipoControlEquipo.SERIALIZADO
+              ? quoteCommitted > 0
+                ? 1
+                : 0
+              : Math.min(eq.cantidadTotal || 1, quoteCommitted),
+          unidadesEnMantenimiento: eq.cantidadTotal || 1,
+          enMantenimientoProgramado,
+          detalleUso: [],
+          detalleCotizaciones,
+          detalleMantenimiento,
           precioRentaDia: pDia,
           precioRentaHora: pHora,
           precioDiaB: Number(eq.precioDiaB) || 0,
@@ -546,6 +699,14 @@ export class AvailabilityService {
         }`;
       }
 
+      const detalleUso = usageList.map(
+        (u) =>
+          `${u.codigoContrato}${u.clienteNombre ? ` (${u.clienteNombre})` : ''}${
+            eq.tipoControl === TipoControlEquipo.POR_CANTIDAD ? ` · ${u.cantidad} u.` : ''
+          }`,
+      );
+      const usageCommitted = usageList.reduce((sum, u) => sum + u.cantidad, 0);
+
       if (eq.tipoControl === TipoControlEquipo.SERIALIZADO) {
         const isCurrentPeriod = start <= now;
         const isPhysicallyUnavailable =
@@ -565,13 +726,24 @@ export class AvailabilityService {
               ),
           );
 
-        const isOccupied =
-          totalCommitted > 0 ||
+        const isUsed =
+          usageCommitted > 0 ||
           (isCurrentPeriod && isPhysicallyUnavailable) ||
           hasUnscheduledRent;
 
+        if (isUsed && detalleUso.length === 0 && isPhysicallyUnavailable) {
+          detalleUso.push(
+            eq.estado === EstadoEquipo.RESERVADO
+              ? 'Reservado en inventario'
+              : 'Despachado / en uso',
+          );
+        }
+
+        const isOccupied = totalCommitted > 0 || isUsed;
+
         return {
           id: eq.id,
+          estadoEquipo: eq.estado,
           codigo: eq.codigo,
           descripcion: eq.descripcion || eq.modelo,
           modelo: eq.modelo,
@@ -584,7 +756,7 @@ export class AvailabilityService {
           marcaNombre: eq.marca?.nombre,
           tipoControl: eq.tipoControl,
           cantidadTotal: 1,
-          cantidadDisponibleActual: Math.max(0, (eq.cantidadDisponible ?? 0) - (quoteCommittedByEquipment.get(eq.id) || 0)),
+          cantidadDisponibleActual: Math.max(0, (eq.cantidadDisponible ?? 0) - quoteCommitted),
           cantidadDisponiblePeriodo: isOccupied ? 0 : 1,
           isAvailable: !isOccupied,
           statusPeriodo: isOccupied
@@ -595,6 +767,13 @@ export class AvailabilityService {
           motivoOcupacion: isOccupied
             ? primaryMotivo || 'Rentado / en despacho'
             : null,
+          unidadesEnUso: isUsed ? 1 : 0,
+          unidadesEnCotizacion: quoteCommitted > 0 ? 1 : 0,
+          unidadesEnMantenimiento: 0,
+          enMantenimientoProgramado,
+          detalleUso,
+          detalleCotizaciones,
+          detalleMantenimiento,
           precioRentaDia: pDia,
           precioRentaHora: pHora,
           precioDiaB: Number(eq.precioDiaB) || 0,
@@ -614,12 +793,19 @@ export class AvailabilityService {
         const physicalUnavailable = isCurrentPeriod
           ? Math.max(0, totalCap - Math.min(eq.cantidadDisponible, totalCap))
           : 0;
+        if (physicalUnavailable > 0 && detalleUso.length === 0) {
+          detalleUso.push(
+            eq.estado === EstadoEquipo.RESERVADO
+              ? `Reservado en inventario · ${physicalUnavailable} u.`
+              : `Despachado / en uso · ${physicalUnavailable} u.`,
+          );
+        }
         // La disponibilidad física ya refleja unidades despachadas. Restar además
         // todos los compromisos duplicaba la ocupación. Para el período se toma
         // el mayor bloqueo conocido: físico actual o contractual.
         const blockedUnits = Math.min(
           totalCap,
-          Math.max(physicalUnavailable, Math.max(0, totalCommitted - (quoteCommittedByEquipment.get(eq.id) || 0))) + (quoteCommittedByEquipment.get(eq.id) || 0),
+          Math.max(physicalUnavailable, Math.max(0, totalCommitted - quoteCommitted)) + quoteCommitted,
         );
         const dispPeriodo = Math.max(0, totalCap - blockedUnits);
         const isAvailable = dispPeriodo > 0;
@@ -632,6 +818,7 @@ export class AvailabilityService {
 
         return {
           id: eq.id,
+          estadoEquipo: eq.estado,
           codigo: eq.codigo,
           descripcion: eq.descripcion || eq.modelo,
           modelo: eq.modelo,
@@ -644,7 +831,7 @@ export class AvailabilityService {
           marcaNombre: eq.marca?.nombre,
           tipoControl: eq.tipoControl,
           cantidadTotal: totalCap,
-          cantidadDisponibleActual: Math.max(0, (eq.cantidadDisponible ?? 0) - (quoteCommittedByEquipment.get(eq.id) || 0)),
+          cantidadDisponibleActual: Math.max(0, (eq.cantidadDisponible ?? 0) - quoteCommitted),
           cantidadDisponiblePeriodo: dispPeriodo,
           isAvailable,
           statusPeriodo,
@@ -656,6 +843,13 @@ export class AvailabilityService {
                   primaryMotivo || 'Contratos activos'
                 })`
               : null,
+          unidadesEnUso: Math.min(totalCap, Math.max(physicalUnavailable, usageCommitted)),
+          unidadesEnCotizacion: Math.min(totalCap, quoteCommitted),
+          unidadesEnMantenimiento: hasEnProceso ? Math.min(totalCap, enProcesoOrders.length) : 0,
+          enMantenimientoProgramado,
+          detalleUso,
+          detalleCotizaciones,
+          detalleMantenimiento,
           precioRentaDia: pDia,
           precioRentaHora: pHora,
           precioDiaB: Number(eq.precioDiaB) || 0,

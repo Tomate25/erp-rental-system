@@ -3,6 +3,7 @@ import type { Contract } from '../services/operations.api';
 import { createDespacho } from '../services/operations.api';
 import { X, Truck, Check, AlertCircle, ShieldCheck, Gauge } from 'lucide-react';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
+import { FUEL_PRESETS, FUEL_UNIT_META, resolveFuelConfig } from '../utils/fuelMeasurement';
 
 interface DespachoModalProps {
   contract: Contract;
@@ -19,24 +20,28 @@ export const DespachoModal: React.FC<DespachoModalProps> = ({ contract, onClose,
 
   // Estado de ítems a despachar
   const [itemForms, setItemForms] = useState(
-    contract.items.map((item) => ({
-      equipoId: item.equipoId,
-      nombreEquipo: formatEquipmentFullName(item.equipo, { includeCode: true }),
-      tipoControl: item.tipoControl || item.equipo?.tipoControl || 'SERIALIZADO',
-      numeroSerie: item.equipo?.numeroSerie || '',
-      cantidad: item.cantidad || 1,
-      horometroInicial: item.equipo?.horometro || item.horometroInicial || 0,
-      tipoMedicionCombustible: item.equipo?.tipoMedicionCombustible || 'PORCENTAJE',
-      estadoSalida: 'BUENO',
-      checklistOk: true,
-      combustible: '100%',
-      aceiteOk: true,
-      llantasOk: true,
-      hidraulicoOk: true,
-      motorOk: true,
-      fugasDetectadas: false,
-      observaciones: ''
-    }))
+    contract.items.map((item) => {
+      const fuelCfg = resolveFuelConfig(item.equipo as any);
+      return {
+        equipoId: item.equipoId,
+        nombreEquipo: formatEquipmentFullName(item.equipo, { includeCode: true }),
+        tipoControl: item.tipoControl || item.equipo?.tipoControl || 'SERIALIZADO',
+        numeroSerie: item.equipo?.numeroSerie || '',
+        cantidad: item.cantidad || 1,
+        horometroInicial: item.equipo?.horometro || item.horometroInicial || 0,
+        requiereCombustible: fuelCfg.requiereCombustible,
+        tipoMedicionCombustible: fuelCfg.unidad,
+        estadoSalida: 'BUENO',
+        checklistOk: true,
+        combustible: fuelCfg.requiereCombustible ? '' : 'N/A',
+        aceiteOk: true,
+        llantasOk: true,
+        hidraulicoOk: true,
+        motorOk: true,
+        fugasDetectadas: false,
+        observaciones: ''
+      };
+    })
   );
 
   const handleItemChange = (index: number, field: string, value: any) => {
@@ -67,7 +72,7 @@ export const DespachoModal: React.FC<DespachoModalProps> = ({ contract, onClose,
           estadoSalida: item.estadoSalida,
           checklistOk: item.checklistOk,
           observaciones: item.observaciones,
-          inspeccionSalida: item.tipoControl === 'SERIALIZADO' ? {
+          inspeccionSalida: (item.tipoControl === 'SERIALIZADO' || item.requiereCombustible) ? {
             combustible: item.combustible,
             aceiteOk: item.aceiteOk,
             llantasOk: item.llantasOk,
@@ -278,16 +283,28 @@ export const DespachoModal: React.FC<DespachoModalProps> = ({ contract, onClose,
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F4F6F9] p-3 rounded-xl border border-[#E5E8EE]">
                       <div>
                         <label className="text-[10px] font-extrabold text-[#747780] uppercase block mb-1">
-                          Nivel de Combustible ({item.tipoMedicionCombustible === 'BARRAS' ? 'Barras de Panel' : item.tipoMedicionCombustible === 'PULGADAS' ? 'Pulgadas (Regla)' : 'Porcentaje %'})
+                          Nivel de Combustible ({item.requiereCombustible && item.tipoMedicionCombustible ? FUEL_UNIT_META[item.tipoMedicionCombustible].label : 'N/A'})
                         </label>
-                        <input
-                          type="text"
-                          value={item.combustible}
-                          onChange={(e) => handleItemChange(idx, 'combustible', e.target.value)}
-                          placeholder={item.tipoMedicionCombustible === 'BARRAS' ? 'Ej. 10 barras (Lleno)' : item.tipoMedicionCombustible === 'PULGADAS' ? 'Ej. 14 pulgadas' : 'Ej. 100%'}
-                          className="precision-input text-xs font-bold"
-                          required
-                        />
+                        {item.requiereCombustible && item.tipoMedicionCombustible ? (
+                          <select
+                            value={item.combustible}
+                            onChange={(e) => handleItemChange(idx, 'combustible', e.target.value)}
+                            className="precision-input text-xs font-bold bg-white"
+                            required
+                          >
+                            <option value="">-- Seleccionar lectura --</option>
+                            {FUEL_PRESETS[item.tipoMedicionCombustible].map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            readOnly
+                            value="N/A (Sin motor)"
+                            className="precision-input text-xs font-bold bg-slate-100 text-slate-500 cursor-not-allowed"
+                          />
+                        )}
                       </div>
 
                       <div>

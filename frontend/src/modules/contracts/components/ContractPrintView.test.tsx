@@ -22,6 +22,22 @@ describe('ContractPrintView: duracion de la linea', () => {
     expect(salida).toContain('C$ 2,300.00'); // + 15 % de IVA
   });
 
+  it('marca la fila TOTAL GENERAL para que sea legible en impresión (fondo claro y texto negro)', () => {
+    const salida = html(2);
+    expect(salida).toContain('print-total-row');
+    expect(salida).toContain('print:text-black');
+    expect(salida).toContain('print-badge-dark');
+  });
+
+  it('incluye el logo oficial en la parte superior izquierda y como marca de agua centrada', () => {
+    const salida = html(2);
+    const logoOccurrences = (salida.match(/src="\/bm-logo\.png"/g) || []).length;
+    expect(logoOccurrences).toBeGreaterThanOrEqual(2);
+    expect(salida).toContain('contract-watermark');
+    expect(salida).toContain('aria-hidden="true"');
+    expect(salida).toContain('contract-print-content');
+  });
+
   it.each([[0], [Number.NaN], ['abc'], [null], [undefined]])(
     'con dias = %j muestra un aviso visible y NO calcula el total con 1',
     (dias) => {

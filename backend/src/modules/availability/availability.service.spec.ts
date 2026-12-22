@@ -9,6 +9,8 @@ describe('AvailabilityService', () => {
     reserva: { findMany: jest.Mock };
     contrato: { findMany: jest.Mock };
     despacho: { findMany: jest.Mock };
+    cotizacion: { findMany: jest.Mock };
+    mantenimiento: { findMany: jest.Mock };
   };
 
   beforeAll(() => {
@@ -26,6 +28,8 @@ describe('AvailabilityService', () => {
       reserva: { findMany: jest.fn() },
       contrato: { findMany: jest.fn() },
       despacho: { findMany: jest.fn() },
+      cotizacion: { findMany: jest.fn().mockResolvedValue([]) },
+      mantenimiento: { findMany: jest.fn().mockResolvedValue([]) },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -574,6 +578,197 @@ describe('AvailabilityService', () => {
       expect(result[0].isAvailable).toBe(false);
       expect(result[0].cantidadDisponiblePeriodo).toBe(0);
       expect(result[0].motivoOcupacion).toContain('CTR-NO-DESPACHADO');
+    });
+
+    it('reporta unidadesEnCotizacion y detalleCotizaciones y reenvía excludeCotizacionId', async () => {
+      prismaMock.equipo.findMany.mockResolvedValue([
+        {
+          id: 'eq-quoted',
+          codigo: '01-10',
+          descripcion: 'Compactadora MBW',
+          modelo: 'EH122D',
+          numeroSerie: 'SN-Q-1',
+          categoriaId: 'cat-1',
+          categoria: { id: 'cat-1', nombre: 'Compactación' },
+          marca: { id: 'm-1', nombre: 'MBW' },
+          tipoControl: 'SERIALIZADO',
+          cantidadTotal: 1,
+          cantidadDisponible: 1,
+          estado: 'DISPONIBLE',
+          precioRentaDia: '600.00',
+          precioRentaHora: null,
+        },
+      ]);
+      prismaMock.reserva.findMany.mockResolvedValue([]);
+      prismaMock.contrato.findMany.mockResolvedValue([]);
+      prismaMock.cotizacion.findMany.mockResolvedValue([
+        {
+          id: 'cot-other',
+          numeroCotizacion: 'COT-2026-0055',
+          fechaInicioRenta: new Date('2026-10-02T00:00:00.000Z'),
+          fechaFinRenta: new Date('2026-10-10T00:00:00.000Z'),
+          fechaVence: new Date('2026-10-20T00:00:00.000Z'),
+          cliente: { nombre: 'Cliente Beta' },
+          items: [{ equipoId: 'eq-quoted', cantidad: 1, requiereRentaExterna: false }],
+        },
+      ]);
+
+      const result = await service.getEquipmentPeriodAvailability(
+        start,
+        end,
+        empresaId,
+        undefined,
+        'cot-current',
+      );
+
+      expect(prismaMock.cotizacion.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            empresaId,
+            id: { not: 'cot-current' },
+          }),
+        }),
+      );
+      expect(result[0].estadoEquipo).toBe('DISPONIBLE');
+      expect(result[0].unidadesEnCotizacion).toBe(1);
+      expect(result[0].unidadesEnUso).toBe(0);
+      expect(result[0].detalleCotizaciones).toEqual(['COT-2026-0055 (Cliente Beta)']);
+      expect(result[0].statusPeriodo).toBe('OCUPADO');
+      expect(result[0].isAvailable).toBe(false);
+    });
+
+    it('reporta desglose parcial (unidadesEnUso, unidadesEnCotizacion, detalleUso) para equipos POR_CANTIDAD', async () => {
+      prismaMock.equipo.findMany.mockResolvedValue([
+        {
+          id: 'eq-andamio-parcial',
+          codigo: '06-03',
+          descripcion: 'Andamio Estándar',
+          modelo: '1.5x1.7',
+          numeroSerie: null,
+          categoriaId: 'cat-2',
+          categoria: { id: 'cat-2', nombre: 'Andamios' },
+          marca: null,
+          tipoControl: 'POR_CANTIDAD',
+          cantidadTotal: 20,
+          cantidadDisponible: 14,
+          estado: 'DISPONIBLE',
+          precioRentaDia: '10.00',
+          precioRentaHora: null,
+        },
+      ]);
+      prismaMock.reserva.findMany.mockResolvedValue([]);
+      prismaMock.contrato.findMany.mockResolvedValue([
+        {
+          id: 'ctr-1',
+          codigo: 'CTR-2026-0010',
+          fechaInicio: new Date('2026-09-10T00:00:00.000Z'),
+          fechaFin: new Date('2026-10-12T00:00:00.000Z'),
+          cliente: { nombre: 'Obras Norte' },
+          items: [{ equipoId: 'eq-andamio-parcial', cantidad: 6 }],
+          despachos: [{ id: 'd-1', items: [{ equipoId: 'eq-andamio-parcial', cantidad: 6 }] }],
+          devoluciones: [],
+        },
+      ]);
+      prismaMock.cotizacion.findMany.mockResolvedValue([
+        {
+          id: 'cot-2',
+          numeroCotizacion: 'COT-2026-0077',
+          fechaInicioRenta: new Date('2026-10-01T00:00:00.000Z'),
+          fechaFinRenta: new Date('2026-10-08T00:00:00.000Z'),
+          fechaVence: new Date('2026-10-15T00:00:00.000Z'),
+          cliente: { nombre: 'Proyecto Sur' },
+          items: [{ equipoId: 'eq-andamio-parcial', cantidad: 4, requiereRentaExterna: false }],
+        },
+      ]);
+
+      const result = await service.getEquipmentPeriodAvailability(
+        '2026-09-15T00:00:00.000Z',
+        end,
+        empresaId,
+      );
+
+      expect(result[0].estadoEquipo).toBe('DISPONIBLE');
+      expect(result[0].statusPeriodo).toBe('PARCIAL');
+      expect(result[0].unidadesEnUso).toBe(6);
+      expect(result[0].unidadesEnCotizacion).toBe(4);
+      expect(result[0].cantidadDisponiblePeriodo).toBe(10);
+      expect(result[0].detalleUso).toEqual(['CTR-2026-0010 (Obras Norte) · 6 u.']);
+      expect(result[0].detalleCotizaciones).toEqual(['COT-2026-0077 (Proyecto Sur) · 4 u.']);
+    });
+
+    it('detecta órdenes de mantenimiento EN_PROCESO (bloquea serializado) y PROGRAMADO', async () => {
+      prismaMock.equipo.findMany.mockResolvedValue([
+        {
+          id: 'eq-ot-proceso',
+          codigo: '08-01',
+          descripcion: 'Bobcat 236D3',
+          modelo: '236D3',
+          numeroSerie: 'BC-1',
+          categoriaId: 'cat-3',
+          categoria: { id: 'cat-3', nombre: 'Maquinaria Pesada', isLineaAmarilla: true },
+          marca: null,
+          tipoControl: 'SERIALIZADO',
+          cantidadTotal: 1,
+          cantidadDisponible: 1,
+          estado: 'DISPONIBLE',
+          precioRentaDia: '3000.00',
+          precioRentaHora: '400.00',
+        },
+        {
+          id: 'eq-ot-prog',
+          codigo: '08-02',
+          descripcion: 'Backhoe Muller',
+          modelo: 'MR406',
+          numeroSerie: 'MR-1',
+          categoriaId: 'cat-3',
+          categoria: { id: 'cat-3', nombre: 'Maquinaria Pesada', isLineaAmarilla: true },
+          marca: null,
+          tipoControl: 'SERIALIZADO',
+          cantidadTotal: 1,
+          cantidadDisponible: 1,
+          estado: 'DISPONIBLE',
+          precioRentaDia: '3500.00',
+          precioRentaHora: '450.00',
+        },
+      ]);
+      prismaMock.reserva.findMany.mockResolvedValue([]);
+      prismaMock.contrato.findMany.mockResolvedValue([]);
+      prismaMock.mantenimiento.findMany.mockResolvedValue([
+        {
+          codigo: 'OT-2026-0001',
+          equipoId: 'eq-ot-proceso',
+          estado: 'EN_PROCESO',
+          tipo: 'CORRECTIVO',
+          fechaProgramacion: new Date('2026-09-14T00:00:00.000Z'),
+          descripcion: 'Fuga hidráulica',
+        },
+        {
+          codigo: 'OT-2026-0002',
+          equipoId: 'eq-ot-prog',
+          estado: 'PROGRAMADO',
+          tipo: 'PREVENTIVO',
+          fechaProgramacion: new Date('2026-10-05T00:00:00.000Z'),
+          descripcion: 'Cambio de filtros',
+        },
+      ]);
+
+      const result = await service.getEquipmentPeriodAvailability(
+        start,
+        end,
+        empresaId,
+      );
+
+      const enProceso = result.find((r) => r.id === 'eq-ot-proceso')!;
+      expect(enProceso.statusPeriodo).toBe('MANTENIMIENTO');
+      expect(enProceso.isAvailable).toBe(false);
+      expect(enProceso.unidadesEnMantenimiento).toBe(1);
+      expect(enProceso.detalleMantenimiento).toEqual(['OT-2026-0001 (En proceso)']);
+
+      const programado = result.find((r) => r.id === 'eq-ot-prog')!;
+      expect(programado.statusPeriodo).toBe('DISPONIBLE');
+      expect(programado.isAvailable).toBe(true);
+      expect(programado.enMantenimientoProgramado).toBe(true);
+      expect(programado.detalleMantenimiento).toEqual(['OT-2026-0002 (Programado 2026-10-05)']);
     });
   });
 });

@@ -309,9 +309,20 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
   }
 
   const missingDetails = items.length === 0;
+  const computedTotal =
+    factura.total !== undefined && factura.total !== null && Number.isFinite(Number(factura.total))
+      ? Number(factura.total)
+      : Math.max(
+          0,
+          Number(factura.subtotal || 0) -
+            Number(factura.descuentoGlobal || 0) +
+            Number(factura.iva || 0) -
+            Number(factura.retencionIva || 0),
+        );
 
   return (
     <div className="billing-print-preview">
+      <style>{`@media print { @page { size: 8.5in 5.5in; margin: 0; } }`}</style>
       <div className="billing-print-controls">
         <button onClick={onBack}>
           <ArrowLeft size={16} /> Volver a Facturación
@@ -436,9 +447,9 @@ export const InvoicePrintView: React.FC<InvoicePrintViewProps> = ({ factura, onB
                   <td>−{money(factura.retencionIva)}</td>
                 </tr>
               )}
-              <tr>
+              <tr className="billing-total-grand">
                 <th>TOTAL</th>
-                <td>{money(factura.total)}</td>
+                <td>{money(computedTotal)}</td>
               </tr>
             </tbody>
           </table>

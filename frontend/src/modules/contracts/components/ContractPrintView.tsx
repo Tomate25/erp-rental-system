@@ -18,6 +18,7 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
     companyProfile,
     ((contract as any)?.sucursal?.empresa || (contract as any)?.empresa) as any,
   );
+  const logoSrc = (docCompany as any)?.logoUrl || '/bm-logo.png';
   const handlePrint = () => {
     window.print();
   };
@@ -51,7 +52,7 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
             size: letter portrait;
             margin: 8mm;
           }
-          html, body, #root, #root > div, main, div {
+          html, body, #root, #root > div, main {
             background: white !important;
             background-color: white !important;
             box-shadow: none !important;
@@ -85,12 +86,62 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
             display: none !important;
           }
           .print-container {
+            position: relative !important;
             border: none !important;
             box-shadow: none !important;
             padding: 0 !important;
             margin: 0 !important;
             width: 100% !important;
             max-width: 100% !important;
+            background: white !important;
+            background-color: white !important;
+          }
+          .contract-watermark {
+            position: fixed !important;
+            inset: 0 !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            pointer-events: none !important;
+            z-index: 0 !important;
+            background: transparent !important;
+          }
+          .contract-watermark img {
+            width: 115mm !important;
+            max-width: 65% !important;
+            opacity: 0.08 !important;
+            object-fit: contain !important;
+          }
+          .contract-print-content {
+            position: relative !important;
+            z-index: 1 !important;
+            background: transparent !important;
+          }
+          .contract-print-content > div,
+          .contract-print-content table,
+          .contract-print-content tr,
+          .contract-print-content td {
+            background-color: transparent !important;
+          }
+          .print-section-bar,
+          .contract-print-content thead tr {
+            background: #f1f5f9 !important;
+            background-color: #f1f5f9 !important;
+          }
+          .print-total-row {
+            background: #e2e8f0 !important;
+            background-color: #e2e8f0 !important;
+            color: #000000 !important;
+            border-top: 2px solid #000000 !important;
+          }
+          .print-total-row span {
+            color: #000000 !important;
+          }
+          .print-badge-dark {
+            background: #ffffff !important;
+            background-color: #ffffff !important;
+            color: #000000 !important;
+            border: 1px solid #000000 !important;
           }
         }
       `}</style>
@@ -113,28 +164,48 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
       </div>
 
       {/* HOJA DE PAPEL FÍSICA PROPORCIONADA (ESTILO VISOR PDF / CARTA) */}
-      <div className="max-w-[215mm] mx-auto bg-white border border-slate-300 shadow-sm p-6 print-container print:border-none print:shadow-none print:p-0 print:m-0 print:max-w-full space-y-3.5 rounded-sm">
+      <div className="max-w-[215mm] mx-auto bg-white border border-slate-300 shadow-sm p-6 print-container print:border-none print:shadow-none print:p-0 print:m-0 print:max-w-full rounded-sm relative overflow-hidden print:overflow-visible">
+        {/* Marca de agua centrada */}
+        <div
+          className="contract-watermark pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0"
+          aria-hidden="true"
+        >
+          <img
+            src={logoSrc}
+            alt=""
+            className="w-[340px] max-w-[65%] opacity-[0.07] object-contain"
+          />
+        </div>
+
+        <div className="contract-print-content relative z-10 space-y-3.5">
         
-        {/* Encabezado Principal Texto Puro */}
-        <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
-          <div className="space-y-0.5">
-            <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase">{docCompany.nombre}</h1>
-            {docCompany.direccion && (
-              <p className="text-[9.5px] text-slate-600 font-medium leading-snug">{docCompany.direccion}</p>
-            )}
-            <p className="text-[9px] text-slate-500 font-medium">
-              {[
-                docCompany.telefono ? `Tel.: ${docCompany.telefono}` : '',
-                docCompany.rfc ? `RUC: ${docCompany.rfc}` : '',
-                docCompany.email ? `Correo: ${docCompany.email}` : '',
-              ]
-                .filter(Boolean)
-                .join(' | ')}
-            </p>
+        {/* Encabezado Principal con Logo Oficial */}
+        <div className="flex justify-between items-start gap-4 border-b-2 border-[#1D2B4E] print:border-slate-900 pb-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <img
+              src={logoSrc}
+              alt={docCompany.nombre}
+              className="h-12 sm:h-14 print:h-[14mm] w-auto object-contain shrink-0 select-none"
+            />
+            <div className="space-y-0.5 min-w-0">
+              <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase leading-tight">{docCompany.nombre}</h1>
+              {docCompany.direccion && (
+                <p className="text-[9.5px] text-slate-600 font-medium leading-snug">{docCompany.direccion}</p>
+              )}
+              <p className="text-[9px] text-slate-500 font-medium">
+                {[
+                  docCompany.telefono ? `Tel.: ${docCompany.telefono}` : '',
+                  docCompany.rfc ? `RUC: ${docCompany.rfc}` : '',
+                  docCompany.email ? `Correo: ${docCompany.email}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' | ')}
+              </p>
+            </div>
           </div>
 
           <div className="text-right">
-            <span className="inline-block px-2 py-0.5 bg-slate-900 text-white text-[9px] font-black uppercase tracking-wider rounded-sm mb-0.5">
+            <span className="print-badge-dark inline-block px-2 py-0.5 bg-slate-900 text-white text-[9px] font-black uppercase tracking-wider rounded-sm mb-0.5 print:bg-white print:text-black print:border print:border-slate-900">
               CONTRATO DE ARRENDAMIENTO
             </span>
             <div className="text-sm font-mono font-black text-slate-900">
@@ -207,7 +278,7 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
               </p>
             </div>
           )}
-          <div className="text-center font-black text-[9.5px] uppercase tracking-wider py-1 bg-slate-100 border border-slate-300 text-slate-900">
+          <div className="print-section-bar text-center font-black text-[9.5px] uppercase tracking-wider py-1 bg-slate-100 border border-slate-300 text-slate-900">
             DESCRIPCIÓN DE ENTREGA — EQUIPOS Y ACCESORIOS REGISTRADOS
           </div>
 
@@ -290,7 +361,7 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
               <span className="font-bold text-slate-600">IVA (15%):</span>
               <span className="font-bold text-slate-900">{importe(iva)}</span>
             </div>
-            <div className="p-1.5 flex justify-between bg-slate-900 text-white text-[10px] font-black">
+            <div className="print-total-row p-1.5 flex justify-between bg-slate-900 text-white text-[10px] font-black print:bg-slate-200 print:text-black print:border-t-2 print:border-slate-900">
               <span>TOTAL GENERAL:</span>
               <span>{importe(totalGeneral)}</span>
             </div>
@@ -314,6 +385,8 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
             <span className="font-black block uppercase text-[9.5px] text-slate-900">RECIBIDO CONFORME (ARRENDATARIO)</span>
             <span className="text-[8px] text-slate-500 block">NOMBRE, FIRMA Y SELLO DE RECIBIDO</span>
           </div>
+        </div>
+
         </div>
 
       </div>

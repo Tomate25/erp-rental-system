@@ -639,7 +639,7 @@ function App() {
         <div className="flex-1 flex flex-col min-w-0 z-10 bg-[#F4F6F9] animate-fadeIn">
           
           {/* Header del Módulo Precision - Identidad BM Construcciones */}
-          <header className="h-16 border-b border-[#E5E8EE] border-t-[3px] border-t-[#FDC62B] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 shadow-sm z-20">
+          <header className="h-16 border-b border-[#E5E8EE] border-t-[3px] border-t-[#FDC62B] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 sticky top-0 shadow-sm z-20 print:hidden">
             <div className="flex items-center gap-3 sm:gap-4">
               <button
                 type="button"
@@ -696,7 +696,7 @@ function App() {
           </header>
 
           {/* Contenedor Principal del Módulo con Validación de Acceso */}
-          <main id="contenido-principal" tabIndex={-1} className="flex-1 p-4 sm:p-8 focus:outline-none">
+          <main id="contenido-principal" tabIndex={-1} className="flex-1 p-4 sm:p-8 print:p-0 focus:outline-none">
             {!isAuthorizedForCurrentModule ? (
               <div className="bg-white border border-[#E5E8EE] rounded-3xl p-10 text-center max-w-xl mx-auto mt-16 shadow-xs space-y-4 animate-fadeIn">
                 <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
@@ -812,7 +812,7 @@ function App() {
         <div className="flex-1 flex flex-col min-w-0 z-10 animate-fadeIn">
           
           {/* Header del Launcher con Logo Oficial BM Construcciones */}
-          <header className="h-16 border-b border-[#DCE2EC] border-t-[3px] border-t-[#FDC62B] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 shadow-xs">
+          <header className="h-16 border-b border-[#DCE2EC] border-t-[3px] border-t-[#FDC62B] bg-white px-4 sm:px-8 flex items-center justify-between shrink-0 shadow-xs print:hidden">
             <div className="flex items-center gap-3.5">
               <img
                 src="/bm-logo.png"
@@ -869,7 +869,7 @@ function App() {
       {permissionNotice && (
         <div
           role="alert"
-          className="fixed bottom-5 right-5 z-50 max-w-md bg-white border border-amber-300 shadow-xl rounded-2xl p-4 flex items-start gap-3 animate-fadeIn"
+          className="fixed bottom-5 right-5 z-50 max-w-md bg-white border border-amber-300 shadow-xl rounded-2xl p-4 flex items-start gap-3 animate-fadeIn print:hidden"
         >
           <div className="p-2 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 shrink-0">
             <AlertTriangle className="w-4 h-4" />

@@ -246,4 +246,68 @@ describe('ClientsService', () => {
       }),
     });
   });
+
+  it('usa vendedores.nombreMostrar en listAdvisors y al crear/actualizar clientes', async () => {
+    const yesselUser = {
+      id: 'usr-yessel',
+      nombre: 'Yessel Anahy De Fátima',
+      apellido: 'Cerpas Artola',
+      email: 'yessel.cerpas@rental.com.ni',
+    };
+    prisma.usuario.findMany = jest.fn().mockResolvedValue([yesselUser]);
+    prisma.usuario.findFirst.mockResolvedValue({
+      id: 'usr-yessel',
+      nombre: 'Yessel Anahy De Fátima',
+      apellido: 'Cerpas Artola',
+    });
+    (prisma as any).vendedor = {
+      findMany: jest.fn().mockResolvedValue([
+        { usuarioId: 'usr-yessel', nombreMostrar: 'Yessel Cerpas' },
+      ]),
+      findFirst: jest
+        .fn()
+        .mockResolvedValue({ nombreMostrar: 'Yessel Cerpas' }),
+    };
+
+    const advisors = await service.listAdvisors('empresa-a');
+    expect(advisors[0].nombreCompleto).toBe('Yessel Cerpas');
+
+    prisma.cliente.create.mockResolvedValue({
+      id: 'cli-yessel',
+      vendedorId: 'usr-yessel',
+      vendedor: 'Yessel Cerpas',
+    });
+    await service.create(
+      { nombre: 'CLIENTE PRUEBA', vendedorId: 'usr-yessel' },
+      'empresa-a',
+    );
+    expect(prisma.cliente.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        vendedorId: 'usr-yessel',
+        vendedor: 'Yessel Cerpas',
+      }),
+    });
+
+    prisma.cliente.findFirst.mockResolvedValue({
+      id: 'cli-yessel',
+      empresaId: 'empresa-a',
+    });
+    prisma.cliente.update.mockResolvedValue({
+      id: 'cli-yessel',
+      vendedorId: 'usr-yessel',
+      vendedor: 'Yessel Cerpas',
+    });
+    await service.update(
+      'cli-yessel',
+      { vendedorId: 'usr-yessel' },
+      'empresa-a',
+    );
+    expect(prisma.cliente.update).toHaveBeenCalledWith({
+      where: { id: 'cli-yessel' },
+      data: expect.objectContaining({
+        vendedorId: 'usr-yessel',
+        vendedor: 'Yessel Cerpas',
+      }),
+    });
+  });
 });

@@ -58,6 +58,26 @@ export class ClientsService {
     return matches.length === 1 ? matches[0] : null;
   }
 
+  private async resolveAdvisorDisplayName(
+    usuario: { id: string; nombre?: string | null; apellido?: string | null },
+    empresaId: string,
+    displayMap?: Map<string, string>,
+  ): Promise<string> {
+    const mapped = displayMap?.get(usuario.id)?.trim();
+    if (mapped) return mapped;
+
+    if (!displayMap && this.prisma.vendedor?.findFirst) {
+      const vend = await this.prisma.vendedor.findFirst({
+        where: { empresaId, usuarioId: usuario.id, activo: true },
+        select: { nombreMostrar: true },
+      });
+      const display = vend?.nombreMostrar?.trim();
+      if (display) return display;
+    }
+
+    return `${usuario.nombre || ''} ${usuario.apellido || ''}`.trim();
+  }
+
   async listAdvisors(empresaId: string) {
     const usuarios = await this.prisma.usuario.findMany({
       where: {
@@ -81,9 +101,32 @@ export class ClientsService {
       },
       orderBy: [{ nombre: 'asc' }, { apellido: 'asc' }],
     });
+
+    const displayMap = new Map<string, string>();
+    if (usuarios.length > 0 && this.prisma.vendedor?.findMany) {
+      const vendedores = await this.prisma.vendedor.findMany({
+        where: {
+          empresaId,
+          activo: true,
+          usuarioId: { in: usuarios.map((u) => u.id) },
+        },
+        select: {
+          usuarioId: true,
+          nombreMostrar: true,
+        },
+      });
+      for (const v of vendedores) {
+        const display = v.nombreMostrar?.trim();
+        if (v.usuarioId && display && !displayMap.has(v.usuarioId)) {
+          displayMap.set(v.usuarioId, display);
+        }
+      }
+    }
+
     return usuarios.map((u) => ({
       ...u,
-      nombreCompleto: `${u.nombre || ''} ${u.apellido || ''}`.trim(),
+      nombreCompleto:
+        displayMap.get(u.id) || `${u.nombre || ''} ${u.apellido || ''}`.trim(),
     }));
   }
 
@@ -127,12 +170,15 @@ export class ClientsService {
 
     if (vendedorId) {
       const vendedorAsignado = await this.findVendedor(vendedorId, empresaId);
-      vendedor = `${vendedorAsignado.nombre} ${vendedorAsignado.apellido}`.trim();
+      vendedor = await this.resolveAdvisorDisplayName(
+        vendedorAsignado,
+        empresaId,
+      );
     } else if (vendedor) {
       const matched = await this.resolveVendedorByText(vendedor, empresaId);
       if (matched) {
         vendedorId = matched.id;
-        vendedor = `${matched.nombre} ${matched.apellido}`.trim();
+        vendedor = await this.resolveAdvisorDisplayName(matched, empresaId);
       } else if (usuarioId) {
         // Si el usuario escribió un texto libre que no coincide con otro asesor,
         // vinculamos al creador logueado para que aparezca en "Mis clientes".
@@ -142,7 +188,7 @@ export class ClientsService {
         });
         if (creador) {
           vendedorId = creador.id;
-          vendedor = `${creador.nombre} ${creador.apellido}`.trim();
+          vendedor = await this.resolveAdvisorDisplayName(creador, empresaId);
         }
       }
     } else if (usuarioId) {
@@ -152,7 +198,7 @@ export class ClientsService {
       });
       if (creador) {
         vendedorId = creador.id;
-        vendedor = `${creador.nombre} ${creador.apellido}`.trim();
+        vendedor = await this.resolveAdvisorDisplayName(creador, empresaId);
       }
     }
 
@@ -270,13 +316,15 @@ export class ClientsService {
     let vendedorId = updateClientDto.vendedorId;
     if (vendedorId) {
       const vendedorAsignado = await this.findVendedor(vendedorId, empresaId);
-      vendedor =
-        `${vendedorAsignado.nombre} ${vendedorAsignado.apellido}`.trim();
+      vendedor = await this.resolveAdvisorDisplayName(
+        vendedorAsignado,
+        empresaId,
+      );
     } else if (vendedor && vendedor.trim()) {
       const matched = await this.resolveVendedorByText(vendedor, empresaId);
       if (matched) {
         vendedorId = matched.id;
-        vendedor = `${matched.nombre} ${matched.apellido}`.trim();
+        vendedor = await this.resolveAdvisorDisplayName(matched, empresaId);
       }
     }
 

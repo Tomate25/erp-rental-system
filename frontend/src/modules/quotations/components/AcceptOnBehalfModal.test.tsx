@@ -79,5 +79,7 @@ describe('AcceptOnBehalfModal', () => {
     expect(html).toContain('Términos y Condiciones de la Cotización');
     expect(html).toContain('El cliente aprobó mediante los términos y condiciones mostrados en la cotización.');
     expect(html).toContain('Aceptar y Generar Contrato');
+    expect(html).toContain('max-h-[92dvh]');
+    expect(html).toContain('overflow-y-auto');
   });
 });

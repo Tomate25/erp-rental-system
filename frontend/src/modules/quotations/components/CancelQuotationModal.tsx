@@ -70,15 +70,15 @@ export const CancelQuotationModal: React.FC<CancelQuotationModalProps> = ({
       isOpen={isOpen}
       onClose={handleClose}
       labelledBy={titleId}
-      overlayClassName="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4 font-sans"
-      className="bg-white w-full max-w-lg rounded-xl border border-slate-200 shadow-xl overflow-hidden"
+      overlayClassName="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 font-sans"
+      className="bg-white w-full sm:max-w-lg max-h-[92dvh] sm:max-h-[90dvh] rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-xl overflow-hidden flex flex-col"
     >
-      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-        <div>
+      <div className="shrink-0 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h3 id={titleId} className="text-sm font-bold text-slate-900">
             Cancelar Cotización
           </h3>
-          <p className="text-[11px] text-slate-500 mt-0.5">
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {quotation.numeroCotizacion} (v{quotation.version}) · {quotation.cliente?.nombre || 'Sin cliente'}
           </p>
         </div>
@@ -86,13 +86,14 @@ export const CancelQuotationModal: React.FC<CancelQuotationModalProps> = ({
           type="button"
           aria-label="Cerrar"
           onClick={handleClose}
-          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+      <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
         {error && (
           <div role="alert" className="p-3 bg-red-50 text-red-800 text-xs font-medium rounded-lg border border-red-200">
             {error}
@@ -158,19 +159,21 @@ export const CancelQuotationModal: React.FC<CancelQuotationModalProps> = ({
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+        </div>
+
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
           <button
             type="button"
             onClick={handleClose}
             disabled={isLoading}
-            className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 cursor-pointer"
+            className="w-full sm:w-auto px-3.5 py-2.5 sm:py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 cursor-pointer"
           >
             Volver
           </button>
           <button
             type="submit"
             disabled={isLoading || motivo.trim().length < 5}
-            className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
+            className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
           >
             {isLoading ? 'Cancelando...' : 'Confirmar Cancelación'}
           </button>

@@ -21,6 +21,17 @@ if (typeof window !== 'undefined') {
   );
 }
 
+// Registrar Service Worker mínimo solo en producción para habilitar instalación PWA
+if (
+  import.meta.env.PROD &&
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

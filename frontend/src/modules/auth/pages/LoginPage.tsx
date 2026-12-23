@@ -7,6 +7,7 @@ import type { LoginFormValues } from '../validators/login.validator';
 import { loginUser } from '../services/auth.api';
 import { loginErrorMessage } from '../utils/login-error';
 import { setAuthSession } from '../../../shared/utils/auth-storage';
+import { PwaInstallButton } from '../../../shared/components/PwaInstallButton';
 import {
   Mail,
   Lock,
@@ -360,6 +361,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, sessionMes
               </button>
             </form>
           </div>
+
+          <PwaInstallButton variant="login" />
 
           {/* Pie de página */}
           <p className="text-center text-[11px] text-[#6E6E6E] font-medium mt-6">

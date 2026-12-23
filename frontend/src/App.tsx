@@ -25,6 +25,7 @@ import { ModuleAccessProvider } from './shared/context/ModuleAccessContext';
 import { ReadOnlyModuleGuard } from './shared/components/ReadOnlyModuleGuard';
 import { clearCachedCompanyProfile } from './shared/services/company.api';
 import { ModuleLauncher, type LauncherFolderId } from './shared/components/ModuleLauncher';
+import { PwaInstallButton } from './shared/components/PwaInstallButton';
 
 // Code Splitting por módulos con carga diferida (lazy loading con auto-recuperación ante despliegues)
 const ClientsPage = lazyWithRetry(() => import('./modules/clients/pages/ClientsPage').then((m) => ({ default: m.ClientsPage })));
@@ -829,7 +830,8 @@ function App() {
             </div>
 
             {/* Perfil del usuario / Cerrar sesión */}
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3 sm:gap-4">
+              <PwaInstallButton variant="header" />
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-[#1D2B4E] text-[#FDC62B] flex items-center justify-center font-bold shrink-0">
                   <User className="w-4 h-4" />

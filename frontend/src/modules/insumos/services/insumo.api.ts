@@ -6,6 +6,8 @@ import type {
   AjustarStockPayload,
   CategoriaInsumo,
   RegistrarMovimientoPayload,
+  RegistrarSalidaMasivaPayload,
+  RegistrarSalidaMasivaResponse,
   InsumoMovimiento,
   TipoMovimientoInsumo,
   MovimientosListResponse,
@@ -72,6 +74,13 @@ export const registrarMovimientoInsumo = async (
 ): Promise<{ movimiento: InsumoMovimiento; insumo: Insumo }> => {
   const response = await api.post('/insumos/movimientos', data);
   return extractObject<{ movimiento: InsumoMovimiento; insumo: Insumo }>(response.data);
+};
+
+export const registrarSalidaMasivaInsumos = async (
+  data: RegistrarSalidaMasivaPayload,
+): Promise<RegistrarSalidaMasivaResponse> => {
+  const response = await api.post('/insumos/movimientos/salida-masiva', data);
+  return extractObject<RegistrarSalidaMasivaResponse>(response.data);
 };
 
 export const getMovimientosInsumos = async (params?: {

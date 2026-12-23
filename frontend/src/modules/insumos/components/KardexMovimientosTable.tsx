@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowUpRight,
   ArrowDownLeft,
@@ -13,24 +13,36 @@ import {
   SlidersHorizontal,
   AlertTriangle,
   Printer,
+  ChevronDown,
+  ChevronUp,
+  Layers,
 } from 'lucide-react';
 import type { InsumoMovimiento, TipoMovimientoInsumo, Insumo } from '../types/insumo.types';
 import { getAllMovimientosInsumos, getMovimientosInsumos } from '../services/insumo.api';
-import { formatCurrency } from '../../../shared/utils/formatters';
+import { formatCurrency, formatUnitCost } from '../../../shared/utils/formatters';
 import type { InventarioPrintDocument } from '../../purchases/components/CompraTransaccionPrintView';
-import { kardexMovimientoToPrint, kardexRangoToPrint } from '../utils/kardex-print';
+import {
+  kardexMovimientoToPrint,
+  kardexRangoToPrint,
+  salidaMasivaToPrint,
+  groupSalidasByVale,
+} from '../utils/kardex-print';
 
 interface KardexMovimientosTableProps {
   insumos: Insumo[];
   refreshTrigger?: number;
+  initialViewMode?: 'detalle' | 'agrupado';
   onPrint?: (documento: InventarioPrintDocument) => void;
 }
 
 export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
   insumos,
   refreshTrigger = 0,
+  initialViewMode = 'detalle',
   onPrint,
 }) => {
+  const [viewMode, setViewMode] = useState<'detalle' | 'agrupado'>(initialViewMode);
+  const [expandedVales, setExpandedVales] = useState<Set<string>>(new Set());
   const [movimientos, setMovimientos] = useState<InsumoMovimiento[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -43,17 +55,21 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
   const [fechaDesde, setFechaDesde] = useState('');
   const [fechaHasta, setFechaHasta] = useState('');
 
+  useEffect(() => {
+    setViewMode(initialViewMode);
+  }, [initialViewMode]);
+
   const filtroMovimientos = useCallback(() => {
     const desde = fechaDesde || undefined;
     const hasta = fechaHasta || undefined;
     return {
-      tipo: tipoFilter !== 'ALL' ? tipoFilter : undefined,
+      tipo: viewMode === 'agrupado' ? 'SALIDA' : tipoFilter !== 'ALL' ? tipoFilter : undefined,
       insumoId: insumoFilter !== 'ALL' ? insumoFilter : undefined,
       search: searchTerm.trim() || undefined,
       fechaDesde: desde && hasta && desde > hasta ? hasta : desde,
       fechaHasta: desde && hasta && desde > hasta ? desde : hasta,
     };
-  }, [tipoFilter, insumoFilter, searchTerm, fechaDesde, fechaHasta]);
+  }, [viewMode, tipoFilter, insumoFilter, searchTerm, fechaDesde, fechaHasta]);
 
   const loadMovimientos = useCallback(async () => {
     setLoading(true);
@@ -61,7 +77,7 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
     try {
       const res = await getMovimientosInsumos({
         ...filtroMovimientos(),
-        limit: 100,
+        limit: viewMode === 'agrupado' ? 500 : 100,
       });
       setMovimientos(res.items || []);
       setTotal(res.total || 0);
@@ -70,9 +86,48 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [filtroMovimientos]);
+  }, [filtroMovimientos, viewMode]);
 
-  const printMovimiento = (mov: InsumoMovimiento) => {
+  const valesAgrupados = useMemo(
+    () => (viewMode === 'agrupado' ? groupSalidasByVale(movimientos) : []),
+    [viewMode, movimientos],
+  );
+
+  const toggleVale = (key: string) => {
+    setExpandedVales((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const printMovimiento = async (mov: InsumoMovimiento) => {
+    if (mov.tipo === 'SALIDA' && mov.referencia?.trim()) {
+      const refExacta = mov.referencia.trim();
+      const loadedBatch = movimientos.filter(
+        (m) => m.tipo === 'SALIDA' && (m.referencia || '').trim() === refExacta,
+      );
+      if (loadedBatch.length > 1) {
+        onPrint?.(salidaMasivaToPrint(loadedBatch, { referencia: refExacta }));
+        return;
+      }
+      try {
+        const fetched = await getAllMovimientosInsumos({
+          tipo: 'SALIDA',
+          search: refExacta,
+        });
+        const exactBatch = fetched.filter(
+          (m) => m.tipo === 'SALIDA' && (m.referencia || '').trim() === refExacta,
+        );
+        if (exactBatch.length > 1) {
+          onPrint?.(salidaMasivaToPrint(exactBatch, { referencia: refExacta }));
+          return;
+        }
+      } catch {
+        // Fallback al movimiento individual si falla la consulta de lote
+      }
+    }
     onPrint?.(kardexMovimientoToPrint(mov));
   };
 
@@ -183,20 +238,22 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
             />
           </div>
 
-          <div className="relative flex items-center">
-            <Filter className="w-3.5 h-3.5 text-[#686B76] absolute left-3 pointer-events-none" />
-            <select
-              value={tipoFilter}
-              onChange={(e) => setTipoFilter(e.target.value as TipoMovimientoInsumo | 'ALL')}
-              aria-label="Filtrar por tipo de movimiento"
-              className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-[#DCE2EC] rounded-lg focus:ring-2 focus:ring-[#FDC62B]/40 focus:border-[#FDC62B] focus:outline-hidden font-medium text-[#1D2B4E] cursor-pointer"
-            >
-              <option value="ALL">Todos los Movimientos</option>
-              <option value="SALIDA">Salidas / Despachos</option>
-              <option value="ENTRADA">Entradas / Compras</option>
-              <option value="AJUSTE">Ajustes de Conteo</option>
-            </select>
-          </div>
+          {viewMode === 'detalle' && (
+            <div className="relative flex items-center">
+              <Filter className="w-3.5 h-3.5 text-[#686B76] absolute left-3 pointer-events-none" />
+              <select
+                value={tipoFilter}
+                onChange={(e) => setTipoFilter(e.target.value as TipoMovimientoInsumo | 'ALL')}
+                aria-label="Filtrar por tipo de movimiento"
+                className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-[#DCE2EC] rounded-lg focus:ring-2 focus:ring-[#FDC62B]/40 focus:border-[#FDC62B] focus:outline-hidden font-medium text-[#1D2B4E] cursor-pointer"
+              >
+                <option value="ALL">Todos los Movimientos</option>
+                <option value="SALIDA">Salidas / Despachos</option>
+                <option value="ENTRADA">Entradas / Compras</option>
+                <option value="AJUSTE">Ajustes de Conteo</option>
+              </select>
+            </div>
+          )}
 
           <div className="flex items-center gap-2">
             <select
@@ -256,20 +313,185 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
 
       {/* Contenedor del Kardex */}
       <div className="bg-white border border-[#DCE2EC] rounded-xl shadow-2xs overflow-hidden">
-        <div className="px-4 sm:px-5 py-3 border-b border-[#E5E8EE] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+        <div className="px-4 sm:px-5 py-3 border-b border-[#E5E8EE] bg-[#F8FAFC] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#1D2B4E]">
               Kardex de Movimientos de Bodega
             </h3>
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] tabular-nums">
-              {total} registros
+              {viewMode === 'agrupado'
+                ? `${valesAgrupados.length} vale${valesAgrupados.length === 1 ? '' : 's'} (${movimientos.length} líneas)`
+                : `${total} registros`}
             </span>
           </div>
-          <span className="text-[11px] text-[#686B76]">
-            Entradas por compras, ajustes de conteo y salidas manuales o de taller
-          </span>
+
+          <div className="inline-flex bg-white border border-[#DCE2EC] rounded-lg p-0.5 self-start lg:self-auto">
+            <button
+              type="button"
+              onClick={() => setViewMode('detalle')}
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'detalle'
+                  ? 'bg-[#1D2B4E] text-white'
+                  : 'text-[#686B76] hover:text-[#1D2B4E]'
+              }`}
+            >
+              Detalle por Línea (Kardex)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('agrupado')}
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                viewMode === 'agrupado'
+                  ? 'bg-[#1D2B4E] text-white'
+                  : 'text-[#686B76] hover:text-[#1D2B4E]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Salidas Agrupadas (Vales)</span>
+            </button>
+          </div>
         </div>
 
+        {viewMode === 'agrupado' ? (
+          <div className="divide-y divide-[#E5E8EE]">
+            {loading ? (
+              <div className="py-12 text-center text-xs text-[#686B76]">
+                <RefreshCw className="w-5 h-5 mx-auto mb-2 animate-spin text-[#1D2B4E]" />
+                Agrupando salidas de bodega...
+              </div>
+            ) : valesAgrupados.length === 0 ? (
+              <div className="py-12 text-center text-[#686B76]">
+                <Package className="w-8 h-8 mx-auto mb-2 text-[#DCE2EC]" />
+                <p className="font-semibold text-sm text-[#1D2B4E]">
+                  No hay salidas registradas para los filtros seleccionados
+                </p>
+                <p className="text-xs text-[#686B76] mt-1">
+                  Las salidas registradas desde Bodega aparecerán agrupadas por folio / referencia listas para imprimir.
+                </p>
+              </div>
+            ) : (
+              valesAgrupados.map((vale) => {
+                const isExpanded = expandedVales.has(vale.key);
+                return (
+                  <div key={vale.key} className="p-4 space-y-3 hover:bg-[#F8FAFC]/60 transition-colors">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#EEF2F8] border border-[#DCE2EC] font-mono text-xs font-bold text-[#1D2B4E]">
+                            <FileText className="w-3.5 h-3.5 text-[#1D2B4E]" />
+                            {vale.codigo}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[#686B76] tabular-nums">
+                            <Calendar className="w-3.5 h-3.5" />
+                            {formatDate(vale.fecha)}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                            {vale.totalItems} {vale.totalItems === 1 ? 'insumo' : 'insumos'} · {vale.totalUnidades} u.
+                          </span>
+                        </div>
+                        <div className="text-xs font-semibold text-[#1D2B4E]">
+                          {vale.motivo}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#686B76]">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            {vale.destino}
+                          </span>
+                          {vale.usuarioNombre && (
+                            <span className="inline-flex items-center gap-1">
+                              <User className="w-3 h-3 shrink-0" />
+                              {vale.usuarioNombre}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <div className="text-right mr-2">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#686B76] block">
+                            Total salida
+                          </span>
+                          <span className="text-sm font-bold text-[#1D2B4E] tabular-nums">
+                            {formatCurrency(vale.totalCosto)}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleVale(vale.key)}
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-[#1D2B4E] bg-white border border-[#DCE2EC] hover:bg-[#EEF2F8] rounded-lg transition-colors cursor-pointer"
+                        >
+                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          <span>{isExpanded ? 'Ocultar' : `Ver insumos (${vale.totalItems})`}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPrint?.(
+                              salidaMasivaToPrint(vale.movimientos, {
+                                referencia: vale.referencia || vale.codigo,
+                              }),
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#1D2B4E] bg-[#FDC62B] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Imprimir Comprobante</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="rounded-lg border border-[#DCE2EC] overflow-hidden bg-white">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead className="bg-[#F8FAFC] border-b border-[#E5E8EE] text-[10px] font-semibold uppercase tracking-wider text-[#686B76]">
+                              <tr>
+                                <th className="py-2 px-3">Código</th>
+                                <th className="py-2 px-3">Insumo</th>
+                                <th className="py-2 px-3 text-right">Cantidad</th>
+                                <th className="py-2 px-3 text-center">Stock (Ant → Nvo)</th>
+                                <th className="py-2 px-3 text-right">Costo Unit.</th>
+                                <th className="py-2 px-3 text-right">Subtotal</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E5E8EE]">
+                              {vale.movimientos.map((m) => (
+                                <tr key={m.id}>
+                                  <td className="py-2 px-3 font-mono text-[11px] text-[#686B76]">
+                                    {m.insumo?.codigo || '—'}
+                                  </td>
+                                  <td className="py-2 px-3 font-semibold text-[#1D2B4E]">
+                                    {m.insumo?.nombre || 'Insumo'}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-semibold text-amber-700 tabular-nums">
+                                    -{Number(m.cantidad)} {m.insumo?.unidadMedida || 'und'}
+                                  </td>
+                                  <td className="py-2 px-3 text-center tabular-nums text-[11px] text-[#686B76]">
+                                    {Number(m.stockAnterior)} →{' '}
+                                    <strong className="text-[#1D2B4E]">{Number(m.stockNuevo)}</strong>
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums text-[#686B76]">
+                                    {formatUnitCost(Number(m.costoUnitario || 0))}
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums font-semibold text-[#1D2B4E]">
+                                    {formatCurrency(Number(m.costoTotal || 0))}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : (
+        <>
         {/* Vista Escritorio: Tabla */}
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -554,6 +776,8 @@ export const KardexMovimientosTable: React.FC<KardexMovimientosTableProps> = ({
             })
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

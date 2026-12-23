@@ -15,12 +15,16 @@ import {
   X,
   Info,
   PackageX,
+  Printer,
 } from 'lucide-react';
 import type { Insumo } from '../types/insumo.types';
 import { getInsumos, deleteInsumo, getCategoriasInsumos } from '../services/insumo.api';
 import { InsumoModal } from '../components/InsumoModal';
 import { AjustarStockModal } from '../components/AjustarStockModal';
-import { RegistrarMovimientoModal } from '../components/RegistrarMovimientoModal';
+import {
+  RegistrarMovimientoModal,
+  type MovimientoSuccessResult,
+} from '../components/RegistrarMovimientoModal';
 import { KardexMovimientosTable } from '../components/KardexMovimientosTable';
 import {
   CompraTransaccionPrintView,
@@ -40,7 +44,7 @@ export const InsumosPage: React.FC = () => {
   const [categoriaFilter, setCategoriaFilter] = useState<string>('ALL');
   const [soloBajoStock, setSoloBajoStock] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'catalogo' | 'kardex'>('catalogo');
+  const [activeTab, setActiveTab] = useState<'catalogo' | 'salidas' | 'kardex'>('catalogo');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedInsumo, setSelectedInsumo] = useState<Insumo | null>(null);
@@ -53,6 +57,8 @@ export const InsumosPage: React.FC = () => {
   const [insumoParaMovimiento, setInsumoParaMovimiento] = useState<Insumo | null>(null);
   const [kardexRefreshKey, setKardexRefreshKey] = useState(0);
   const [kardexPrint, setKardexPrint] = useState<InventarioPrintDocument | null>(null);
+  const [kardexPrintBackLabel, setKardexPrintBackLabel] = useState('Volver al Kardex');
+  const [lastSalidaPrintDoc, setLastSalidaPrintDoc] = useState<InventarioPrintDocument | null>(null);
 
   const [insumoParaEliminar, setInsumoParaEliminar] = useState<Insumo | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -145,9 +151,30 @@ export const InsumosPage: React.FC = () => {
     setIsMovimientoOpen(true);
   };
 
-  const handleMovimientoSuccess = () => {
+  const handleMovimientoSuccess = (result?: MovimientoSuccessResult) => {
     void loadData();
     setKardexRefreshKey((prev) => prev + 1);
+    if (result?.printDoc) {
+      setLastSalidaPrintDoc(result.printDoc);
+      if (result.openPrintNow) {
+        setKardexPrintBackLabel(
+          activeTab === 'salidas'
+            ? 'Volver a Salidas Agrupadas'
+            : activeTab === 'kardex'
+              ? 'Volver al Kardex'
+              : 'Volver a Bodega de Insumos',
+        );
+        setKardexPrint(result.printDoc);
+        return;
+      }
+      const refText = result.referencia ? ` (Ref: ${result.referencia})` : '';
+      showFeedback(
+        `Salida de ${result.count || 1} insumo(s) registrada con éxito${refText}.`,
+        'success',
+      );
+      return;
+    }
+    setLastSalidaPrintDoc(null);
     showFeedback('Movimiento de bodega registrado con éxito.', 'success');
   };
 
@@ -222,7 +249,7 @@ export const InsumosPage: React.FC = () => {
       <CompraTransaccionPrintView
         documento={kardexPrint}
         onBack={() => setKardexPrint(null)}
-        backLabel="Volver al Kardex"
+        backLabel={kardexPrintBackLabel}
       />
     );
   }
@@ -285,6 +312,19 @@ export const InsumosPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setActiveTab('salidas')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'salidas'
+                ? 'bg-[#1D2B4E] text-white'
+                : 'bg-[#F8FAFC] text-[#686B76] border border-[#DCE2EC] hover:text-[#1D2B4E] hover:bg-[#EEF2F8]'
+            }`}
+          >
+            <ArrowUpRight className="w-4 h-4" />
+            <span>Salidas Agrupadas (Vales)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('kardex')}
             className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'kardex'
@@ -331,14 +371,34 @@ export const InsumosPage: React.FC = () => {
             )}
             <span className="font-medium">{feedbackMessage.text}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setFeedbackMessage(null)}
-            aria-label="Cerrar notificación"
-            className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {feedbackMessage.type === 'success' && lastSalidaPrintDoc && (
+              <button
+                type="button"
+                onClick={() => {
+                  setKardexPrintBackLabel(
+                    activeTab === 'kardex' ? 'Volver al Kardex' : 'Volver a Bodega de Insumos',
+                  );
+                  setKardexPrint(lastSalidaPrintDoc);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-[#1D2B4E] bg-[#FDC62B] hover:bg-[#EAB308] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Imprimir comprobante</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFeedbackMessage(null);
+                setLastSalidaPrintDoc(null);
+              }}
+              aria-label="Cerrar notificación"
+              className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -814,7 +874,13 @@ export const InsumosPage: React.FC = () => {
         <KardexMovimientosTable
           insumos={insumos}
           refreshTrigger={kardexRefreshKey}
-          onPrint={setKardexPrint}
+          initialViewMode={activeTab === 'salidas' ? 'agrupado' : 'detalle'}
+          onPrint={(doc) => {
+            setKardexPrintBackLabel(
+              activeTab === 'salidas' ? 'Volver a Salidas Agrupadas' : 'Volver al Kardex',
+            );
+            setKardexPrint(doc);
+          }}
         />
       )}
 

@@ -40,6 +40,7 @@ describe('Módulo de Insumos y Bodega - Frontend Tests', () => {
     expect(typeof insumoApi.ajustarStockInsumo).toBe('function');
     expect(typeof insumoApi.deleteInsumo).toBe('function');
     expect(typeof insumoApi.registrarMovimientoInsumo).toBe('function');
+    expect(typeof insumoApi.registrarSalidaMasivaInsumos).toBe('function');
     expect(typeof insumoApi.getMovimientosInsumos).toBe('function');
     expect(typeof insumoApi.createCategoriaInsumo).toBe('function');
     expect(typeof insumoApi.getCategoriasInsumos).toBe('function');
@@ -135,10 +136,38 @@ describe('Módulo de Insumos y Bodega - Frontend Tests', () => {
     );
     expect(html).toContain('Salida Manual de Bodega');
     expect(html).toContain('Despacho directo de insumos sin requerir orden de mantenimiento');
+    expect(html).toContain('Agregar Insumos al Despacho');
+    expect(html).toContain('Enter para agregar');
+    expect(html).toContain('Guardar e Imprimir');
     expect(html).toContain('Destino / Área Receptora');
     expect(html).toContain('Motivo o Justificación');
     expect(html).toContain('Confirmar Salida de Bodega');
     expect(html).not.toContain('Entrada / Compra');
+  });
+
+  it('registrarSalidaMasivaInsumos delega a api.post con múltiples insumos', async () => {
+    const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        data: {
+          referencia: 'SAL-20261223-TEST',
+          totalCosto: 900,
+          movimientos: [],
+          insumos: [mockInsumo],
+        },
+      },
+    });
+    const payload = {
+      items: [
+        { insumoId: 'ins-1', cantidad: 2 },
+        { insumoId: 'ins-2', cantidad: 3 },
+      ],
+      motivo: 'Despacho masivo de prueba',
+      destino: 'Taller Central',
+      equipo: 'ALLANADORA 02-116',
+    };
+    const res = await insumoApi.registrarSalidaMasivaInsumos(payload);
+    expect(res.referencia).toBe('SAL-20261223-TEST');
+    expect(postSpy).toHaveBeenCalledWith('/insumos/movimientos/salida-masiva', payload);
   });
 
   it('KardexMovimientosTable renderiza estructura de tabla y filtros', () => {
@@ -146,11 +175,18 @@ describe('Módulo de Insumos y Bodega - Frontend Tests', () => {
       <KardexMovimientosTable insumos={[mockInsumo]} />,
     );
     expect(html).toContain('Kardex de Movimientos de Bodega');
+    expect(html).toContain('Detalle por Línea (Kardex)');
+    expect(html).toContain('Salidas Agrupadas (Vales)');
     expect(html).toContain('Todos los Movimientos');
     expect(html).toContain('Imprimir');
     expect(html).toContain('Fecha desde');
     expect(html).toContain('Stock (Ant → Nvo)');
     expect(html).toContain('Motivo / Destino');
+
+    const htmlAgrupado = renderToStaticMarkup(
+      <KardexMovimientosTable insumos={[mockInsumo]} initialViewMode="agrupado" />,
+    );
+    expect(htmlAgrupado).toContain('Agrupando salidas de bodega...');
   });
 
   it('CrearCategoriaModal renderiza campos para creación instantánea AJAX', () => {

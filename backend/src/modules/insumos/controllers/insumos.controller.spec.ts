@@ -17,6 +17,7 @@ describe('InsumosController', () => {
       update: jest.fn(),
       ajustarStock: jest.fn(),
       registrarMovimiento: jest.fn(),
+      registrarSalidaMasiva: jest.fn(),
       findMovimientos: jest.fn(),
       createCategoria: jest.fn(),
       getCategorias: jest.fn(),
@@ -123,6 +124,33 @@ describe('InsumosController', () => {
     expect(res.success).toBe(true);
     expect(res.data).toEqual(movData);
     expect(service.registrarMovimiento).toHaveBeenCalled();
+  });
+
+  it('debe registrar una salida masiva de insumos', async () => {
+    const bulkResult = {
+      referencia: 'SAL-20261223-AB12',
+      equipo: 'ALLANADORA 02-116',
+      totalCosto: 400,
+      movimientos: [{ id: 'm1' }, { id: 'm2' }],
+      insumos: [],
+    };
+    (service.registrarSalidaMasiva as jest.Mock).mockResolvedValue(bulkResult);
+
+    const dto = {
+      items: [
+        { insumoId: 'ins-1', cantidad: 2 },
+        { insumoId: 'ins-2', cantidad: 1 },
+      ],
+      motivo: 'Mantenimiento preventivo',
+      destino: 'Taller Central',
+      equipo: 'ALLANADORA 02-116',
+    };
+
+    const res = await controller.registrarSalidaMasiva(dto, empresaId, usuarioId);
+
+    expect(res.success).toBe(true);
+    expect(res.data).toEqual(bulkResult);
+    expect(service.registrarSalidaMasiva).toHaveBeenCalledWith(dto, empresaId, usuarioId);
   });
 
   it('debe consultar el historial de movimientos de insumos', async () => {

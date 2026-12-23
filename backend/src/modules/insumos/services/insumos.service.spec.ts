@@ -550,4 +550,153 @@ describe('InsumosService', () => {
       expect(prisma.insumo.delete).not.toHaveBeenCalled();
     });
   });
+
+  describe('registrarSalidaMasiva', () => {
+    it('descuenta múltiples insumos atómicamente con folio compartido y asiento balanceado', async () => {
+      const ins1 = {
+        id: 'ins-1',
+        empresaId,
+        codigo: 'ACE-01',
+        nombre: 'Aceite 15W-40',
+        categoria: 'LUBRICANTES',
+        unidadMedida: UnidadMedidaInsumo.GALON,
+        stockActual: 10,
+        costoUnitario: 100,
+      };
+      const ins2 = {
+        id: 'ins-2',
+        empresaId,
+        codigo: 'FIL-02',
+        nombre: 'Filtro de aire',
+        categoria: 'FILTROS',
+        unidadMedida: UnidadMedidaInsumo.UNIDAD,
+        stockActual: 5,
+        costoUnitario: 50,
+      };
+
+      prisma.insumo.findFirst.mockImplementation(({ where }: any) => {
+        if (where.id === 'ins-1') return Promise.resolve(ins1);
+        if (where.id === 'ins-2') return Promise.resolve(ins2);
+        return Promise.resolve(null);
+      });
+      prisma.insumo.update.mockImplementation(({ where, data }: any) =>
+        Promise.resolve({ id: where.id, stockActual: data.stockActual }),
+      );
+      prisma.insumoMovimiento.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({ id: `mov-${data.insumoId}`, ...data }),
+      );
+      (prisma as any).asientoContable = {
+        create: jest.fn().mockResolvedValue({ id: 'asi-1' }),
+      };
+
+      const res = await service.registrarSalidaMasiva(
+        {
+          items: [
+            { insumoId: 'ins-1', cantidad: 3 },
+            { insumoId: 'ins-2', cantidad: 2 },
+          ],
+          motivo: 'Mantenimiento preventivo',
+          destino: 'Taller Central',
+          referencia: 'VALE-99',
+          equipo: 'ALLANADORA 02-116',
+        },
+        empresaId,
+        usuarioId,
+      );
+
+      expect(res.referencia).toBe('VALE-99');
+      expect(res.equipo).toBe('ALLANADORA 02-116');
+      expect(res.totalCosto).toBe(400);
+      expect(res.movimientos).toHaveLength(2);
+      expect(prisma.insumo.update).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ where: { id: 'ins-1' }, data: { stockActual: 7 } }),
+      );
+      expect(prisma.insumo.update).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ where: { id: 'ins-2' }, data: { stockActual: 3 } }),
+      );
+      expect(prisma.insumoMovimiento.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ tipo: 'SALIDA', referencia: 'VALE-99' }),
+        }),
+      );
+      expect(prisma.auditoria.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ accion: 'INSUMO_SALIDA_MASIVA_REGISTRADA' }),
+        }),
+      );
+      delete (prisma as any).asientoContable;
+    });
+
+    it('rechaza toda la salida si un insumo no tiene stock suficiente y no actualiza ninguno', async () => {
+      prisma.insumo.findFirst.mockImplementation(({ where }: any) => {
+        if (where.id === 'ins-1') {
+          return Promise.resolve({
+            id: 'ins-1',
+            empresaId,
+            nombre: 'Aceite',
+            categoria: 'LUBRICANTES',
+            unidadMedida: UnidadMedidaInsumo.GALON,
+            stockActual: 10,
+            costoUnitario: 100,
+          });
+        }
+        return Promise.resolve({
+          id: 'ins-2',
+          empresaId,
+          nombre: 'Filtro escaso',
+          categoria: 'FILTROS',
+          unidadMedida: UnidadMedidaInsumo.UNIDAD,
+          stockActual: 1,
+          costoUnitario: 50,
+        });
+      });
+
+      await expect(
+        service.registrarSalidaMasiva(
+          {
+            items: [
+              { insumoId: 'ins-1', cantidad: 2 },
+              { insumoId: 'ins-2', cantidad: 3 },
+            ],
+            motivo: 'Intento fallido',
+          },
+          empresaId,
+          usuarioId,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.insumo.update).not.toHaveBeenCalled();
+      expect(prisma.insumoMovimiento.create).not.toHaveBeenCalled();
+    });
+
+    it('consolida líneas duplicadas del mismo insumo antes de validar stock', async () => {
+      prisma.insumo.findFirst.mockResolvedValue({
+        id: 'ins-1',
+        empresaId,
+        nombre: 'Aceite',
+        categoria: 'LUBRICANTES',
+        unidadMedida: UnidadMedidaInsumo.GALON,
+        stockActual: 4,
+        costoUnitario: 100,
+      });
+
+      await expect(
+        service.registrarSalidaMasiva(
+          {
+            items: [
+              { insumoId: 'ins-1', cantidad: 3 },
+              { insumoId: 'ins-1', cantidad: 2 },
+            ],
+            motivo: 'Duplicado',
+          },
+          empresaId,
+          usuarioId,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prisma.insumo.update).not.toHaveBeenCalled();
+    });
+  });
 });

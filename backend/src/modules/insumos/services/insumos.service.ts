@@ -4,11 +4,13 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateInsumoDto } from '../dto/create-insumo.dto';
 import { UpdateInsumoDto } from '../dto/update-insumo.dto';
 import { AjustarStockDto } from '../dto/ajustar-stock.dto';
 import { RegistrarMovimientoDto } from '../dto/registrar-movimiento.dto';
+import { RegistrarSalidaMasivaDto } from '../dto/registrar-salida-masiva.dto';
 import { CreateCategoriaInsumoDto } from '../dto/create-categoria-insumo.dto';
 import { Prisma, TipoMovimientoInsumo } from '@prisma/client';
 import { recordAuditInTx } from '../../auditoria/utils/audit-tx.util';
@@ -118,6 +120,7 @@ export class InsumosService {
         { nombre: { contains: term, mode: 'insensitive' } },
         { codigo: { contains: term, mode: 'insensitive' } },
         { descripcion: { contains: term, mode: 'insensitive' } },
+        { categoria: { contains: term, mode: 'insensitive' } },
       ];
     }
 
@@ -513,6 +516,217 @@ export class InsumosService {
       return {
         movimiento,
         insumo: updatedInsumo,
+      };
+    });
+  }
+
+  /**
+   * Salida masiva atómica de múltiples insumos en una sola transacción:
+   * - Consolida líneas duplicadas del mismo insumo antes de validar stock.
+   * - Bloquea filas en orden determinista (FOR UPDATE) para evitar deadlocks.
+   * - Genera un folio compartido (referencia) para agrupar e imprimir todo el vale junto.
+   * - Emite un único asiento contable consolidado agrupado por cuenta de consumo.
+   */
+  async registrarSalidaMasiva(
+    dto: RegistrarSalidaMasivaDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+      throw new BadRequestException('Debe incluir al menos un insumo en la salida.');
+    }
+
+    const byId = new Map<string, number>();
+    for (const rawItem of dto.items) {
+      const insumoId = String(rawItem?.insumoId || '').trim();
+      const qty = Math.round(Number(rawItem?.cantidad) * 100) / 100;
+      if (!insumoId || !Number.isFinite(qty) || qty <= 0) {
+        throw new BadRequestException(
+          'Todos los insumos deben tener un identificador válido y cantidad mayor que cero.',
+        );
+      }
+      const next = Math.round(((byId.get(insumoId) || 0) + qty) * 100) / 100;
+      byId.set(insumoId, next);
+    }
+
+    const now = new Date();
+    const dateStamp = [
+      now.getUTCFullYear(),
+      String(now.getUTCMonth() + 1).padStart(2, '0'),
+      String(now.getUTCDate()).padStart(2, '0'),
+    ].join('');
+    const folioReferencia =
+      dto.referencia?.trim() ||
+      `SAL-${dateStamp}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    const motivoLimpio = dto.motivo.trim();
+    const destinoLimpio = dto.destino?.trim() || null;
+    const equipoLimpio = dto.equipo?.trim() || null;
+
+    const sortedIds = [...byId.keys()].sort();
+    const orderedIds = [...byId.keys()];
+
+    return this.prisma.$transaction(async (tx) => {
+      // Bloqueo pesimista en orden determinista para evitar deadlocks
+      if (typeof (tx as any).$executeRaw === 'function') {
+        for (const insumoId of sortedIds) {
+          await (tx as any).$executeRaw`SELECT id FROM "insumos" WHERE id = ${insumoId} FOR UPDATE`;
+        }
+      }
+
+      const foundInsumos = new Map<string, any>();
+      for (const insumoId of sortedIds) {
+        const ins = await tx.insumo.findFirst({
+          where: { id: insumoId, empresaId },
+        });
+        if (!ins) {
+          throw new NotFoundException(`No se encontró el insumo ${insumoId} en la empresa.`);
+        }
+        foundInsumos.set(insumoId, ins);
+      }
+
+      // Validar existencias de TODOS los insumos antes de descontar ninguno
+      for (const insumoId of orderedIds) {
+        const ins = foundInsumos.get(insumoId)!;
+        const stockActualNum = Number(ins.stockActual);
+        const solicitado = byId.get(insumoId)!;
+        if (stockActualNum < solicitado) {
+          throw new BadRequestException(
+            `Stock insuficiente para "${ins.nombre}". Stock actual en bodega: ${stockActualNum} ${ins.unidadMedida}, solicitado: ${solicitado} ${ins.unidadMedida}.`,
+          );
+        }
+      }
+
+      const movimientos: any[] = [];
+      const updatedInsumos: any[] = [];
+      const cuentasDebe = new Map<string, { codigo: string; nombre: string; monto: number }>();
+      let totalCosto = 0;
+
+      for (const insumoId of orderedIds) {
+        const ins = foundInsumos.get(insumoId)!;
+        const stockActualNum = Number(ins.stockActual);
+        const cantidadNum = byId.get(insumoId)!;
+        const nuevoStock = Math.round((stockActualNum - cantidadNum) * 100) / 100;
+        const costoUnit = roundUnitCost(Number(ins.costoUnitario));
+        const costoTotal = Math.round(cantidadNum * costoUnit * 100) / 100;
+
+        const updated = await tx.insumo.update({
+          where: { id: insumoId },
+          data: { stockActual: nuevoStock },
+          include: {
+            proveedor: { select: { id: true, nombre: true } },
+          },
+        });
+        updatedInsumos.push(updated);
+
+        const mov = await (tx as any).insumoMovimiento.create({
+          data: {
+            empresaId,
+            insumoId,
+            tipo: 'SALIDA' as TipoMovimientoInsumo,
+            cantidad: cantidadNum,
+            stockAnterior: stockActualNum,
+            stockNuevo: nuevoStock,
+            costoUnitario: costoUnit,
+            costoTotal,
+            motivo: motivoLimpio,
+            destino: destinoLimpio,
+            referencia: folioReferencia,
+            usuarioId: usuarioId || null,
+          },
+          include: {
+            insumo: {
+              select: {
+                id: true,
+                codigo: true,
+                nombre: true,
+                unidadMedida: true,
+                categoria: true,
+              },
+            },
+            usuario: {
+              select: { id: true, nombre: true, apellido: true },
+            },
+          },
+        });
+        movimientos.push(mov);
+
+        if (costoTotal > 0) {
+          totalCosto = Math.round((totalCosto + costoTotal) * 100) / 100;
+          const cuentaCosto = resolverCuentaConsumoInsumo(ins.categoria);
+          const prev = cuentasDebe.get(cuentaCosto.codigo);
+          if (prev) {
+            prev.monto = Math.round((prev.monto + costoTotal) * 100) / 100;
+          } else {
+            cuentasDebe.set(cuentaCosto.codigo, {
+              codigo: cuentaCosto.codigo,
+              nombre: cuentaCosto.nombre,
+              monto: costoTotal,
+            });
+          }
+        }
+      }
+
+      if (totalCosto > 0) {
+        const conceptoLote = `SALIDA masiva (${movimientos.length} insumo${movimientos.length === 1 ? '' : 's'}) ref. ${folioReferencia}: ${motivoLimpio}`;
+        const partidasDebe = [...cuentasDebe.values()].map((c) => ({
+          cuentaCodigo: c.codigo,
+          cuentaNombre: c.nombre,
+          debe: c.monto,
+          haber: 0,
+          conceptoLinea: conceptoLote,
+        }));
+        const sumaDebe = Math.round(partidasDebe.reduce((s, p) => s + p.debe, 0) * 100) / 100;
+
+        await registrarAsientoAutomaticoInTx(tx, {
+          empresaId,
+          tipoAsiento: 'DIARIO',
+          origenModulo: 'OPERACIONES',
+          documentoReferencia: folioReferencia,
+          concepto: conceptoLote,
+          creadoPorId: usuarioId,
+          prefijoNumero: 'INS',
+          partidas: [
+            ...partidasDebe,
+            {
+              cuentaCodigo: BM_CUENTAS.INVENTARIO_INSUMOS_TALLER.codigo,
+              cuentaNombre: BM_CUENTAS.INVENTARIO_INSUMOS_TALLER.nombre,
+              debe: 0,
+              haber: sumaDebe,
+              conceptoLinea: conceptoLote,
+            },
+          ],
+        });
+      }
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'INSUMO_SALIDA_MASIVA_REGISTRADA',
+        entidadTipo: 'INSUMO_MOVIMIENTO',
+        entidadId: movimientos[0]?.id ?? folioReferencia,
+        detalles: {
+          referencia: folioReferencia,
+          totalItems: movimientos.length,
+          totalCosto,
+          motivo: motivoLimpio,
+          destino: destinoLimpio,
+          equipo: equipoLimpio,
+          items: movimientos.map((m) => ({
+            insumoId: m.insumoId,
+            cantidad: Number(m.cantidad),
+            stockAnterior: Number(m.stockAnterior),
+            stockNuevo: Number(m.stockNuevo),
+            costoTotal: Number(m.costoTotal || 0),
+          })),
+        },
+      });
+
+      return {
+        referencia: folioReferencia,
+        equipo: equipoLimpio,
+        totalCosto,
+        movimientos,
+        insumos: updatedInsumos,
       };
     });
   }

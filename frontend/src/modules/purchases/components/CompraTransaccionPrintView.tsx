@@ -24,10 +24,13 @@ export interface InventarioPrintGroup {
 export interface InventarioPrintDocument {
   codigo: string;
   numeroDocumento: string;
+  numeroDocumentoLabel?: string;
   fechaIso?: string | null;
   /** Texto de fecha ya formateado (rango). Si viene, se muestra tal cual. */
   fechaTexto?: string | null;
   contraparte: string;
+  contraparteLabel?: string;
+  equipoInicial?: string;
   condicion: string;
   plazoDias?: number;
   notas: string;
@@ -117,7 +120,7 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
   const companyProfile = useCompanyProfile();
   const docCompany = resolveDocumentCompany(companyProfile);
   const doc = documento ?? (compra ? compraToInventarioPrint(compra) : null);
-  const [equipoRef, setEquipoRef] = useState('');
+  const [equipoRef, setEquipoRef] = useState(doc?.equipoInicial || '');
   const [bodegaNombre, setBodegaNombre] = useState(doc?.bodega || 'BODEGA CENTRAL');
 
   if (!doc) return null;
@@ -195,7 +198,7 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
             </span>
           </div>
           <div className="compra-meta-row">
-            <span className="compra-meta-label">Factura #</span>
+            <span className="compra-meta-label">{doc.numeroDocumentoLabel || 'Factura #'}</span>
             <span className="compra-meta-value" style={{ fontWeight: 700 }}>
               {doc.numeroDocumento || '—'}
             </span>
@@ -206,7 +209,7 @@ export const CompraTransaccionPrintView: React.FC<CompraTransaccionPrintViewProp
             <span className="compra-meta-value">{fecha}</span>
           </div>
           <div className="compra-meta-row">
-            <span className="compra-meta-label">PROVEEDOR</span>
+            <span className="compra-meta-label">{doc.contraparteLabel || 'PROVEEDOR'}</span>
             <span className="compra-meta-value">{doc.contraparte}</span>
           </div>
 

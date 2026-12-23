@@ -16,6 +16,7 @@ import { CreateInsumoDto } from '../dto/create-insumo.dto';
 import { UpdateInsumoDto } from '../dto/update-insumo.dto';
 import { AjustarStockDto } from '../dto/ajustar-stock.dto';
 import { RegistrarMovimientoDto } from '../dto/registrar-movimiento.dto';
+import { RegistrarSalidaMasivaDto } from '../dto/registrar-salida-masiva.dto';
 import { CreateCategoriaInsumoDto } from '../dto/create-categoria-insumo.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -84,6 +85,25 @@ export class InsumosController {
 
     return {
       success: true,
+      data,
+    };
+  }
+
+  @Post('movimientos/salida-masiva')
+  @Roles('ADMIN', 'GERENTE', 'INVENTARIO', 'MANTENIMIENTO')
+  async registrarSalidaMasiva(
+    @Body() dto: RegistrarSalidaMasivaDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.insumosService.registrarSalidaMasiva(
+      dto,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: `Salida masiva de ${data.movimientos.length} insumo(s) registrada con éxito (Ref: ${data.referencia})`,
       data,
     };
   }

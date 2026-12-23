@@ -119,6 +119,27 @@ export interface RegistrarMovimientoPayload {
   costoUnitario?: number;
 }
 
+export interface SalidaMasivaItemPayload {
+  insumoId: string;
+  cantidad: number;
+}
+
+export interface RegistrarSalidaMasivaPayload {
+  items: SalidaMasivaItemPayload[];
+  motivo: string;
+  destino?: string;
+  referencia?: string;
+  equipo?: string;
+}
+
+export interface RegistrarSalidaMasivaResponse {
+  referencia: string;
+  equipo?: string | null;
+  totalCosto: number;
+  movimientos: InsumoMovimiento[];
+  insumos: Insumo[];
+}
+
 export interface MovimientosListResponse {
   total: number;
   items: InsumoMovimiento[];

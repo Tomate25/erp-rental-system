@@ -274,6 +274,7 @@ export interface QuotationFormState {
   fechaFinRenta: string;
   descuento: number;
   subtotal: number;
+  aplicaIva?: boolean;
   iva: number;
   total: number;
   depositoGarantia?: number;
@@ -306,6 +307,7 @@ export function buildQuotationPayload(estado: QuotationFormState) {
     fechaFinRenta: `${estado.fechaFinRenta}T12:00:00.000Z`,
     descuento: redondear2(estado.descuento),
     subtotal: redondear2(estado.subtotal),
+    aplicaIva: estado.aplicaIva ?? true,
     iva: redondear2(estado.iva),
     total: redondear2(estado.total),
     depositoGarantia: estado.depositoGarantia !== undefined ? redondear2(estado.depositoGarantia) : undefined,

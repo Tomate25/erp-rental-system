@@ -178,6 +178,12 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
   const [descuentoGlobalValor, setDescuentoGlobalValor] = useState<string>(
     initialData?.descuento ? String(initialData.descuento) : ''
   );
+  const inferAplicaIva = (q?: Partial<Cotizacion> | null): boolean => {
+    if (q?.aplicaIva !== undefined) return Boolean(q.aplicaIva);
+    if (q && Number(q.subtotal || 0) > 0 && Number(q.iva || 0) === 0) return false;
+    return true;
+  };
+  const [aplicaIva, setAplicaIva] = useState<boolean>(() => inferAplicaIva(initialData));
   const [tierWarning, setTierWarning] = useState<string | null>(null);
   const [promocionId, setPromocionId] = useState<string | undefined>(
     initialData?.promocionId || undefined,
@@ -501,6 +507,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     lastValidDuration.current = rentalDaysBetween(selStart, selEnd);
     setTipoDescuentoGlobal('MONTO');
     setDescuentoGlobalValor(q.descuento ? String(q.descuento) : '');
+    setAplicaIva(inferAplicaIva(q));
     setItems((q.items || []).map(normalizeItem));
     setIsModificationMode(false);
     setVersionSuccessMsg(null);
@@ -530,7 +537,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     ? Math.max(0, Math.round(subtotalItemsConDescuento * 100) / 100)
     : Math.max(0, Math.round((subtotalBruto - descuentoGlobalMonto) * 100) / 100);
 
-  const iva = Math.round(subtotalNeto * 0.15 * 100) / 100;
+  const iva = aplicaIva ? Math.round(subtotalNeto * 0.15 * 100) / 100 : 0;
   const total = Math.round((subtotalNeto + iva) * 100) / 100;
   const subtotal = tieneDescuentoPorItem ? subtotalNeto : subtotalBruto;
 
@@ -1099,6 +1106,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       fechaFinRenta,
       descuento: descuentoGlobalMonto,
       subtotal,
+      aplicaIva,
       iva,
       total,
       promocionId: promocionId || undefined,
@@ -3424,8 +3432,54 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
               <span className="font-mono text-sm font-bold tabular-nums">{formatCurrency(subtotalNeto)}</span>
             </div>
 
+            {/* Aplicación de IVA: Con IVA (15%) vs Sin IVA (Exento) */}
+            <div className="bg-white border border-[#DCE2EC] rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4A5568]">
+                  Aplicación de IVA
+                </span>
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    aplicaIva
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  {aplicaIva ? '15%' : 'Exento'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!isFormEditable}
+                  aria-pressed={aplicaIva}
+                  onClick={() => setAplicaIva(true)}
+                  className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                    aplicaIva
+                      ? 'bg-[#1D2B4E] text-white border-[#1D2B4E] shadow-2xs'
+                      : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC] hover:bg-[#EEF2F8] hover:text-[#1D2B4E]'
+                  }`}
+                >
+                  Con IVA (15%)
+                </button>
+                <button
+                  type="button"
+                  disabled={!isFormEditable}
+                  aria-pressed={!aplicaIva}
+                  onClick={() => setAplicaIva(false)}
+                  className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                    !aplicaIva
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                      : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC] hover:bg-[#EEF2F8] hover:text-[#1D2B4E]'
+                  }`}
+                >
+                  Sin IVA (Exento)
+                </button>
+              </div>
+            </div>
+
             <div className="flex justify-between items-center text-xs text-[#686B76] px-1">
-              <span className="font-medium">IVA (15%)</span>
+              <span className="font-medium">{aplicaIva ? 'IVA (15%)' : 'IVA (Sin IVA / 0%)'}</span>
               <span className="font-mono font-semibold text-[#1D2B4E] tabular-nums">{formatCurrency(iva)}</span>
             </div>
 
@@ -3435,7 +3489,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-white/80 block">
                   Total General
                 </span>
-                <span className="text-[10px] text-white/60">Incluye IVA 15%</span>
+                <span className="text-[10px] text-white/60">
+                  {aplicaIva ? 'Incluye IVA 15%' : 'Sin IVA (Exento)'}
+                </span>
               </div>
               <span className="text-lg sm:text-xl font-bold text-[#FDC62B] font-mono tabular-nums">
                 {formatCurrency(total)}

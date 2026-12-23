@@ -1,6 +1,7 @@
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsEnum,
@@ -93,6 +94,10 @@ export class UpdateQuotationDto {
   @IsOptional()
   @Max(LIMITS.MONEY_MAX)
   descuento?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  aplicaIva?: boolean;
 
   @IsNumber()
   @Min(0)

@@ -333,7 +333,11 @@ export const QuotationPrintView: React.FC<QuotationPrintViewProps> = ({ quotatio
                 </div>
               )}
               <div className="flex justify-between text-slate-700 font-bold">
-                <span>IVA (15%):</span>
+                <span>
+                  {(quotation.aplicaIva ?? (Number(quotation.iva || 0) > 0 || Number(quotation.subtotal || 0) === 0))
+                    ? 'IVA (15%):'
+                    : 'IVA (Sin IVA):'}
+                </span>
                 <span>{formatCurrency(quotation.iva)}</span>
               </div>
               <div className="print-total-row flex justify-between text-xs text-white font-black bg-slate-900 p-1.5 rounded-sm mt-0.5 print:bg-slate-200 print:text-black print:border-t-2 print:border-slate-900">

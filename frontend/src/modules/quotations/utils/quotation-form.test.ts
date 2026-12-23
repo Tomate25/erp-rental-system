@@ -373,6 +373,21 @@ describe('prepareQuotationSubmit (lo que hace handleSubmit antes de llamar a la 
         expect(rGlobal.payload.descuento).toBe(0.3);
       }
     });
+
+    it('envía aplicaIva = true por defecto y respeta aplicaIva = false', () => {
+      const rDefault = prepareQuotationSubmit(estado({ subtotal: 1000, iva: 150, total: 1150 }));
+      expect(rDefault.ok).toBe(true);
+      if (rDefault.ok) {
+        expect(rDefault.payload.aplicaIva).toBe(true);
+      }
+
+      const rSinIva = prepareQuotationSubmit(estado({ aplicaIva: false, subtotal: 1000, iva: 0, total: 1000 }));
+      expect(rSinIva.ok).toBe(true);
+      if (rSinIva.ok) {
+        expect(rSinIva.payload.aplicaIva).toBe(false);
+        expect(rSinIva.payload.iva).toBe(0);
+      }
+    });
   });
 
   describe('descuentos', () => {

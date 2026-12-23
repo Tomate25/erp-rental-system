@@ -83,6 +83,7 @@ export interface Cotizacion {
   fechaFinRenta?: string | null;
   subtotal: number;
   descuento: number;
+  aplicaIva?: boolean;
   iva: number;
   total: number;
   depositoGarantia?: number;

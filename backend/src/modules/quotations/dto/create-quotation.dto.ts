@@ -171,6 +171,10 @@ export class CreateQuotationDto {
   @Max(LIMITS.MONEY_MAX)
   descuento?: number;
 
+  @IsBoolean()
+  @IsOptional()
+  aplicaIva?: boolean;
+
   @IsNumber()
   @Min(0)
   @IsOptional()

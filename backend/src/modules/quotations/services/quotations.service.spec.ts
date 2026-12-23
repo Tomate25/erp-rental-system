@@ -794,6 +794,41 @@ describe('QuotationsService', () => {
       );
     });
 
+    it('permite crear cotización sin IVA (aplicaIva: false) ignorando totales manipulados', async () => {
+      prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
+
+      const exentoDto = {
+        clienteId: 'cliente-1',
+        aplicaIva: false,
+        subtotal: 10,
+        iva: 999,
+        total: 10,
+        items: [
+          {
+            descripcion: 'Generador industrial',
+            cantidad: 2,
+            dias: 5,
+            precioUnitario: 100,
+            subtotal: 10,
+          },
+        ],
+      } as any;
+
+      await service.create(exentoDto, 'empresa-1');
+
+      expect(prisma.cotizacion.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subtotal: 1000,
+            descuento: 0,
+            aplicaIva: false,
+            iva: 0,
+            total: 1000,
+          }),
+        }),
+      );
+    });
+
     it('rechaza ítems con equipoId que no pertenece a la empresa autenticada', async () => {
       prisma.cliente.findFirst.mockResolvedValue({ id: 'cliente-1' });
       prisma.equipo.findFirst.mockResolvedValue(null);
@@ -1428,6 +1463,55 @@ describe('QuotationsService', () => {
             subtotal: 1000,
             iva: 150,
             total: 1150,
+          }),
+        }),
+      );
+    });
+
+    it('recalcula IVA a 0 y total igual al subtotal al cambiar aplicaIva a false sin reenviar ítems', async () => {
+      const existing = {
+        id: 'cot-1',
+        clienteId: 'cliente-1',
+        empresaId: 'empresa-1',
+      };
+      prisma.cotizacion.findFirst.mockResolvedValue(existing);
+      const tx = {
+        $executeRaw: jest.fn(),
+        cotizacion: {
+          findUnique: jest.fn().mockResolvedValue({
+            ...existing,
+            contratos: [],
+            items: [{ subtotal: 1000 }],
+            subtotal: 1000,
+            descuento: 0,
+            aplicaIva: true,
+            iva: 150,
+            total: 1150,
+            depositoGarantia: 0,
+          }),
+          update: jest
+            .fn()
+            .mockImplementation(({ data }: any) => ({ ...existing, ...data })),
+        },
+        cliente: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'cliente-1' }),
+          update: jest.fn(),
+        },
+        usuario: { findFirst: jest.fn(), findMany: jest.fn() },
+      };
+      prisma.$transaction.mockImplementation(async (callback: any) =>
+        callback({ ...tx, auditoria: prisma.auditoria }),
+      );
+
+      await service.update('cot-1', { aplicaIva: false }, 'empresa-1');
+
+      expect(tx.cotizacion.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            aplicaIva: false,
+            subtotal: 1000,
+            iva: 0,
+            total: 1000,
           }),
         }),
       );

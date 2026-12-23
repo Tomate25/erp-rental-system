@@ -55,4 +55,21 @@ describe('QuotationPrintView', () => {
     expect(html).toContain('print:text-black');
     expect(html).toContain('C$ 1,150.00');
   });
+
+  it('muestra IVA (Sin IVA) y C$ 0.00 cuando aplicaIva es false', () => {
+    const sinIva = {
+      ...quotation,
+      aplicaIva: false,
+      iva: 0,
+      total: 1000,
+    } as unknown as Cotizacion;
+
+    const html = renderToStaticMarkup(
+      <QuotationPrintView quotation={sinIva} onBack={() => undefined} />,
+    );
+
+    expect(html).toContain('IVA (Sin IVA):');
+    expect(html).toContain('C$ 0.00');
+    expect(html).not.toContain('IVA (15%):');
+  });
 });

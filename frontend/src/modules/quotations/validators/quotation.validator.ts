@@ -89,6 +89,7 @@ export const quotationSchema = z
       .max(L.validezDias.max, { message: `La validez (días) no puede superar ${L.validezDias.max} días` }),
     descuento: importeCalculado('El descuento', L.descuento.max),
     subtotal: importeCalculado('El subtotal', L.subtotal.max),
+    aplicaIva: z.boolean().optional(),
     iva: importeCalculado('El IVA', L.iva.max),
     total: importeCalculado('El total', L.total.max),
     items: z

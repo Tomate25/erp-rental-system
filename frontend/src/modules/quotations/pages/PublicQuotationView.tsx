@@ -442,7 +442,11 @@ export const PublicQuotationView: React.FC<PublicQuotationViewProps> = ({ token:
                   </tr>
                 )}
                 <tr>
-                  <td className="py-1 text-slate-600 font-bold uppercase">I.V.A. (15%):</td>
+                  <td className="py-1 text-slate-600 font-bold uppercase">
+                    {(quotation.aplicaIva ?? (Number(quotation.iva || 0) > 0 || Number(quotation.subtotal || 0) === 0))
+                      ? 'I.V.A. (15%):'
+                      : 'I.V.A. (Sin IVA):'}
+                  </td>
                   <td className="py-1 text-right font-mono font-bold text-slate-900">{formatCurrency(quotation.iva)}</td>
                 </tr>
                 <tr className="border-t-2 border-slate-900">

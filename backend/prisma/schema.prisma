@@ -588,6 +588,7 @@ model Cotizacion {
   fechaFinRenta        DateTime?        @map("fecha_fin_renta")
   subtotal             Decimal          @db.Decimal(12, 2)
   descuento            Decimal          @default(0.0) @db.Decimal(12, 2)
+  aplicaIva            Boolean          @default(true) @map("aplica_iva")
   iva                  Decimal          @db.Decimal(12, 2)
   total                Decimal          @db.Decimal(12, 2)
   depositoGarantia     Decimal          @default(0.0) @map("deposito_garantia") @db.Decimal(12, 2)

@@ -626,6 +626,7 @@ export class QuotationsService {
       productoId?: string | null;
       precioUnitario?: number | Prisma.Decimal | null;
     }>,
+    aplicaIva: boolean = true,
   ): Promise<{
     processedItems: Array<{
       productoId?: string;
@@ -962,10 +963,11 @@ export class QuotationsService {
       );
     }
 
+    const ivaRate = isPublic ? DEFAULT_IVA_RATE : aplicaIva ? DEFAULT_IVA_RATE : 0;
     const totals = calculateTotals(
       processedItems,
       effectiveGlobalDiscount,
-      DEFAULT_IVA_RATE,
+      ivaRate,
     );
     return { processedItems, totals };
   }
@@ -1005,6 +1007,7 @@ export class QuotationsService {
       );
     }
 
+    const aplicaIva = createDto.aplicaIva ?? true;
     let processedItems: any[] = [];
     let subtotal = 0;
     let descuento = createDto.descuento
@@ -1028,6 +1031,8 @@ export class QuotationsService {
         descuento,
         false,
         usuarioId,
+        undefined,
+        aplicaIva,
       );
       processedItems = calculation.processedItems;
       subtotal = calculation.totals.subtotal;
@@ -1092,6 +1097,7 @@ export class QuotationsService {
           notasRevision: createDto.notasRevision,
           subtotal,
           descuento,
+          aplicaIva,
           iva,
           total,
           depositoGarantia: createDto.depositoGarantia
@@ -1125,6 +1131,7 @@ export class QuotationsService {
           detalles: {
             numeroCotizacion: cotizacion.numeroCotizacion,
             estado: cotizacion.estado,
+            aplicaIva,
             total: cotizacion.total,
             clienteId: cotizacion.clienteId,
           },
@@ -1340,6 +1347,7 @@ export class QuotationsService {
         condiciones: cotizacion.condiciones,
         subtotal: cotizacion.subtotal,
         descuento: cotizacion.descuento,
+        aplicaIva: cotizacion.aplicaIva ?? true,
         iva: cotizacion.iva,
         total: cotizacion.total,
         empresa: cotizacion.empresa
@@ -1734,6 +1742,7 @@ export class QuotationsService {
       depositoGarantia: cotizacion.depositoGarantia,
       subtotal: cotizacion.subtotal,
       descuento: cotizacion.descuento,
+      aplicaIva: cotizacion.aplicaIva ?? true,
       iva: cotizacion.iva,
       total: cotizacion.total,
       empresa: cotizacion.empresa
@@ -2804,6 +2813,7 @@ export class QuotationsService {
           fechaFinRenta: cotizacion.fechaFinRenta,
           subtotal: cotizacion.subtotal,
           descuento: cotizacion.descuento,
+          aplicaIva: cotizacion.aplicaIva ?? true,
           iva: cotizacion.iva,
           total: cotizacion.total,
           depositoGarantia: cotizacion.depositoGarantia,
@@ -3373,6 +3383,10 @@ export class QuotationsService {
         updateDto.descuento !== undefined
           ? assertNonNegative(updateDto.descuento, 'descuento')
           : Number(current.descuento || 0);
+      const aplicaIva: boolean =
+        updateDto.aplicaIva !== undefined
+          ? updateDto.aplicaIva
+          : (current.aplicaIva ?? true);
       let iva: number = Number(current.iva);
       let total: number = Number(current.total);
 
@@ -3407,6 +3421,7 @@ export class QuotationsService {
           false,
           usuarioId,
           current.items,
+          aplicaIva,
         );
         subtotal = calculation.totals.subtotal;
         descuento = calculation.totals.descuento;
@@ -3462,7 +3477,10 @@ export class QuotationsService {
             };
           }),
         };
-      } else if (updateDto.descuento !== undefined) {
+      } else if (
+        updateDto.descuento !== undefined ||
+        updateDto.aplicaIva !== undefined
+      ) {
         const hasItemDiscount = (current.items || []).some(
           (it) => Number(it.descuento || 0) > 0,
         );
@@ -3477,7 +3495,7 @@ export class QuotationsService {
             subtotal: Number(it.subtotal),
           })),
           descuento,
-          DEFAULT_IVA_RATE,
+          aplicaIva ? DEFAULT_IVA_RATE : 0,
         );
         subtotal = calcTotals.subtotal;
         descuento = calcTotals.descuento;
@@ -3562,6 +3580,7 @@ export class QuotationsService {
           notasRevision: updateDto.notasRevision,
           subtotal,
           descuento,
+          aplicaIva,
           iva,
           total,
           depositoGarantia:
@@ -3919,6 +3938,7 @@ export class QuotationsService {
           notasRevision: null,
           subtotal: existing.subtotal,
           descuento: existing.descuento,
+          aplicaIva: existing.aplicaIva ?? true,
           iva: existing.iva,
           total: existing.total,
           depositoGarantia: existing.depositoGarantia,

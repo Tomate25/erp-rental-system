@@ -759,8 +759,12 @@ export class BillingService {
         }
       }
       const corteMonto = (actualMonto !== null && actualMonto > 0) ? actualMonto : Number(currentCorte.monto);
-      const subtotal = roundMoney(corteMonto / (1 + DEFAULT_IVA_RATE));
-      const iva = roundMoney(corteMonto - subtotal);
+      const contratoAplicaIva =
+        (currentCorte.contrato as any)?.cotizacion?.aplicaIva !== false;
+      const subtotal = contratoAplicaIva
+        ? roundMoney(corteMonto / (1 + DEFAULT_IVA_RATE))
+        : roundMoney(corteMonto);
+      const iva = contratoAplicaIva ? roundMoney(corteMonto - subtotal) : 0;
       assertRetencionNoSuperaIva(retencionIva, iva);
       if (actualMonto !== null && actualMonto > 0 && roundMoney(Number(currentCorte.monto)) !== corteMonto) {
         await tx.corteFacturacion.update({ where: { id: corteId }, data: { monto: corteMonto } });

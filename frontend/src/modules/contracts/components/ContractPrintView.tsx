@@ -48,7 +48,8 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
   const subtotal = isHistoricalWithoutItems
     ? 0
     : contract.items?.reduce((sum, item) => sum + (item.precioRenta * item.cantidad * duracionDeLinea(item)), 0) || 0;
-  const iva = isHistoricalWithoutItems ? 0 : subtotal * 0.15;
+  const aplicaIvaContrato = (contract.cotizacion as any)?.aplicaIva !== false;
+  const iva = isHistoricalWithoutItems || !aplicaIvaContrato ? 0 : subtotal * 0.15;
   const totalGeneral = isHistoricalWithoutItems
     ? (historicalMeta?.total ?? 0)
     : subtotal + iva;
@@ -393,7 +394,7 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
               <span>{isHistoricalWithoutItems ? '—' : 'C$ 0.00'}</span>
             </div>
             <div className="p-2 flex justify-between">
-              <span className="font-bold text-slate-600">IVA (15%):</span>
+              <span className="font-bold text-slate-600">{aplicaIvaContrato ? 'IVA (15%):' : 'IVA (Sin IVA):'}</span>
               <span className="font-bold text-slate-900">{isHistoricalWithoutItems ? '—' : importe(iva)}</span>
             </div>
             <div className="print-total-row p-2 flex justify-between bg-slate-900 text-white text-sm font-black print:bg-slate-200 print:text-black print:border-t-2 print:border-slate-900">

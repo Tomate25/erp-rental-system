@@ -83,4 +83,18 @@ describe('ContractPrintView: duracion de la linea', () => {
     expect(salida).not.toContain('[HISTORIAL_EXCEL_2024]');
     expect(salida).not.toContain('role="alert"');
   });
+
+  it('no cobra IVA cuando la cotización asociada tiene aplicaIva = false', () => {
+    const sinIvaContract = {
+      ...contrato(2),
+      cotizacion: { aplicaIva: false },
+    } as unknown as Contract;
+
+    const salida = renderToStaticMarkup(
+      <ContractPrintView contract={sinIvaContract} onBack={() => undefined} />,
+    );
+    expect(salida).toContain('IVA (Sin IVA):');
+    expect(salida).not.toContain('C$ 2,300.00');
+    expect(salida).toContain('C$ 2,000.00');
+  });
 });

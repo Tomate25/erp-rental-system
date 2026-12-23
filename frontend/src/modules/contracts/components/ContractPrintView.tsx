@@ -60,14 +60,14 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
         @media print {
           @page {
             size: letter portrait;
-            margin: 8mm;
+            margin: 9mm;
           }
           html, body, #root, #root > div, main {
             background: white !important;
             background-color: white !important;
             box-shadow: none !important;
             text-shadow: none !important;
-            font-size: 9.5px !important;
+            font-size: 12.5px !important;
           }
           body {
             margin: 0 !important;
@@ -198,11 +198,11 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
               className="h-12 sm:h-14 print:h-[14mm] w-auto object-contain shrink-0 select-none"
             />
             <div className="space-y-0.5 min-w-0">
-              <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase leading-tight">{docCompany.nombre}</h1>
+              <h1 className="text-xl font-black tracking-tight text-slate-900 uppercase leading-tight">{docCompany.nombre}</h1>
               {docCompany.direccion && (
-                <p className="text-[9.5px] text-slate-600 font-medium leading-snug">{docCompany.direccion}</p>
+                <p className="text-xs text-slate-600 font-medium leading-snug">{docCompany.direccion}</p>
               )}
-              <p className="text-[9px] text-slate-500 font-medium">
+              <p className="text-[11px] text-slate-500 font-medium">
                 {[
                   docCompany.telefono ? `Tel.: ${docCompany.telefono}` : '',
                   docCompany.rfc ? `RUC: ${docCompany.rfc}` : '',
@@ -215,56 +215,56 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
           </div>
 
           <div className="text-right">
-            <span className="print-badge-dark inline-block px-2 py-0.5 bg-slate-900 text-white text-[9px] font-black uppercase tracking-wider rounded-sm mb-0.5 print:bg-white print:text-black print:border print:border-slate-900">
+            <span className="print-badge-dark inline-block px-2.5 py-1 bg-slate-900 text-white text-[11px] font-black uppercase tracking-wider rounded-sm mb-0.5 print:bg-white print:text-black print:border print:border-slate-900">
               CONTRATO DE ARRENDAMIENTO
             </span>
-            <div className="text-sm font-mono font-black text-slate-900">
+            <div className="text-base font-mono font-black text-slate-900">
               No. <span className="text-red-600">{contract.codigo || 'CTR-2026-0001'}</span>
             </div>
-            <div className="text-[9.5px] text-slate-600 font-bold mt-0.5">
+            <div className="text-xs text-slate-600 font-bold mt-0.5">
               Emisión: <span className="font-mono">{formatDate(contract.fechaInicio)}</span>
             </div>
           </div>
         </div>
 
         {/* Ficha del Arrendatario */}
-        <div className="border border-slate-300 rounded-sm text-[9.5px] divide-y divide-slate-300">
+        <div className="border border-slate-300 rounded-sm text-xs divide-y divide-slate-300">
           <div className="grid grid-cols-3 divide-x divide-slate-300 bg-slate-50/50">
             <div className="p-2 col-span-2 space-y-0.5">
-              <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block">ARRENDATARIO / RAZÓN SOCIAL</span>
-              <span className="font-black text-xs text-slate-900 block uppercase tracking-tight">{contract.cliente?.nombre || contract.cliente?.razonSocial || 'Consumidor Final'}</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">ARRENDATARIO / RAZÓN SOCIAL</span>
+              <span className="font-black text-sm text-slate-900 block uppercase tracking-tight">{contract.cliente?.nombre || contract.cliente?.razonSocial || 'Consumidor Final'}</span>
             </div>
             <div className="p-2 col-span-1 space-y-0.5">
-              <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block">RUC / CÉDULA DE IDENTIDAD</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">RUC / CÉDULA DE IDENTIDAD</span>
               <span className="font-mono font-black text-slate-900 block">{(contract.cliente as any)?.rfc || (contract.cliente as any)?.ruc || '201-310789-0001B'}</span>
             </div>
           </div>
 
           <div className="grid grid-cols-3 divide-x divide-slate-300">
             <div className="p-2 col-span-2 space-y-0.5">
-              <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block">DIRECCIÓN / UBICACIÓN DEL PROYECTO</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">DIRECCIÓN / UBICACIÓN DEL PROYECTO</span>
               <span className="font-medium text-slate-800 block leading-tight">
                 {historicalMeta?.ubicacion || (contract.cliente as any)?.direccion || 'MANAGUA, NICARAGUA'}
               </span>
             </div>
             <div className="p-2 col-span-1 space-y-0.5 bg-slate-50/30">
-              <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-500 block">CONTACTO DIRECTO</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">CONTACTO DIRECTO</span>
               <span className="font-bold text-slate-900 block">{(contract.cliente as any)?.personaContacto || contract.cliente?.nombre}</span>
-              <span className="font-mono text-slate-600 block text-[9.5px]">{contract.cliente?.telefono || 'No Registrado'}</span>
+              <span className="font-mono text-slate-600 block text-xs">{contract.cliente?.telefono || 'No Registrado'}</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-3 divide-x divide-slate-300 bg-slate-50/50 text-[9.5px]">
-            <div className="p-1.5">
-              <span className="text-[8px] font-black uppercase text-slate-500 block">FECHA DE SALIDA</span>
+          <div className="grid grid-cols-3 divide-x divide-slate-300 bg-slate-50/50 text-xs">
+            <div className="p-2">
+              <span className="text-[10px] font-black uppercase text-slate-500 block">FECHA DE SALIDA</span>
               <span className="font-mono font-bold text-slate-900">{formatDate(contract.fechaInicio)}</span>
             </div>
-            <div className="p-1.5">
-              <span className="text-[8px] font-black uppercase text-slate-500 block">FECHA VENCIMIENTO ESTIMADA</span>
+            <div className="p-2">
+              <span className="text-[10px] font-black uppercase text-slate-500 block">FECHA VENCIMIENTO ESTIMADA</span>
               <span className="font-mono font-bold text-slate-900">{formatDate(contract.fechaFin)}</span>
             </div>
-            <div className="p-1.5">
-              <span className="text-[8px] font-black uppercase text-slate-500 block">ASESOR COMERCIAL</span>
+            <div className="p-2">
+              <span className="text-[10px] font-black uppercase text-slate-500 block">ASESOR COMERCIAL</span>
               <span className="font-bold text-slate-900">
                 {historicalMeta?.vendedor ||
                   ((contract.cotizacion as any)?.asesor
@@ -276,7 +276,7 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
         </div>
 
         {/* Declaración Legal Breve */}
-        <div className="border border-slate-300 p-2 text-[9px] leading-snug text-slate-700 text-justify bg-slate-50/40 rounded-sm space-y-0.5">
+        <div className="border border-slate-300 p-2.5 text-[11.5px] leading-relaxed text-slate-700 text-justify bg-slate-50/40 rounded-sm space-y-0.5">
           <p>
             El Arrendatario declara recibir a satisfacción los equipos detallados a continuación y acepta los términos de uso y devolución. Ninguna promesa verbal no incluida en este documento posee validez legal.
           </p>
@@ -295,20 +295,20 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
               </p>
             </div>
           )}
-          <div className="print-section-bar text-center font-black text-[9.5px] uppercase tracking-wider py-1 bg-slate-100 border border-slate-300 text-slate-900">
+          <div className="print-section-bar text-center font-black text-xs uppercase tracking-wider py-1.5 bg-slate-100 border border-slate-300 text-slate-900">
             DESCRIPCIÓN DE ENTREGA — EQUIPOS Y ACCESORIOS REGISTRADOS
           </div>
 
-          <table className="w-full border-collapse border border-slate-300 text-[9.5px]">
+          <table className="w-full border-collapse border border-slate-300 text-xs">
             <thead>
-              <tr className="bg-slate-100 border-b border-slate-300 text-[8.5px] font-black uppercase text-slate-700">
-                <th className="border-r border-slate-300 p-1.5 text-center w-14">ARTÍCULO</th>
-                <th className="border-r border-slate-300 p-1.5 text-left">DESCRIPCIÓN DE MAQUINARIA / EQUIPO</th>
-                <th className="border-r border-slate-300 p-1.5 text-left w-28">SERIE</th>
-                <th className="border-r border-slate-300 p-1.5 text-center w-24">DURACIÓN</th>
-                <th className="border-r border-slate-300 p-1.5 text-right w-16">CANT.</th>
-                <th className="border-r border-slate-300 p-1.5 text-right w-24">TARIFA (C$)</th>
-                <th className="p-1.5 text-right w-24 font-black text-slate-900">TOTAL (C$)</th>
+              <tr className="bg-slate-100 border-b border-slate-300 text-[10.5px] font-black uppercase text-slate-700">
+                <th className="border-r border-slate-300 p-2 text-center w-16">ARTÍCULO</th>
+                <th className="border-r border-slate-300 p-2 text-left">DESCRIPCIÓN DE MAQUINARIA / EQUIPO</th>
+                <th className="border-r border-slate-300 p-2 text-left w-28">SERIE</th>
+                <th className="border-r border-slate-300 p-2 text-center w-24">DURACIÓN</th>
+                <th className="border-r border-slate-300 p-2 text-right w-16">CANT.</th>
+                <th className="border-r border-slate-300 p-2 text-right w-28">TARIFA (C$)</th>
+                <th className="p-2 text-right w-28 font-black text-slate-900">TOTAL (C$)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-slate-800 font-medium">
@@ -320,44 +320,44 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
                   const esPorHora = (item as any).tipoTarifa === 'HORA' || (item as any).tipoCobro === 'POR_HORA' || (item.equipo?.modelo || '').toUpperCase().includes('[POR HORA]');
 
                   return (
-                    <tr key={item.id || idx} className="h-6">
-                      <td className="border-r border-slate-300 p-1.5 text-center font-mono font-bold">{item.equipo?.codigo || `06-0${idx + 3}`}</td>
-                      <td className="border-r border-slate-300 p-1.5 font-bold uppercase leading-snug">
+                    <tr key={item.id || idx} className="h-7">
+                      <td className="border-r border-slate-300 p-2 text-center font-mono font-bold">{item.equipo?.codigo || `06-0${idx + 3}`}</td>
+                      <td className="border-r border-slate-300 p-2 font-bold uppercase leading-snug">
                         {formatEquipmentFullName(item.equipo, {
                           fallback: (item as any).descripcion || 'EQUIPO DE CONSTRUCCIÓN Y ARRENDAMIENTO',
                         })}
                       </td>
-                      <td className="border-r border-slate-300 p-1.5 font-mono text-[9px]">{item.equipo?.numeroSerie || 'ESTÁNDAR'}</td>
-                      <td className="border-r border-slate-300 p-1.5 text-center font-mono font-bold text-[9.5px]">
+                      <td className="border-r border-slate-300 p-2 font-mono text-[11px]">{item.equipo?.numeroSerie || 'ESTÁNDAR'}</td>
+                      <td className="border-r border-slate-300 p-2 text-center font-mono font-bold text-xs">
                         {duracionValida
                           ? `${formatDuracion(duracionVal)} ${esPorHora ? (duracionVal === 1 ? 'Hora' : 'Horas') : (duracionVal === 1 ? 'Día' : 'Días')}`
                           : <span className="text-red-700 font-black">Sin duración válida</span>}
                       </td>
-                      <td className="border-r border-slate-300 p-1.5 text-right font-mono font-bold">{item.cantidad.toFixed(2)}</td>
-                      <td className="border-r border-slate-300 p-1.5 text-right font-mono">
+                      <td className="border-r border-slate-300 p-2 text-right font-mono font-bold">{item.cantidad.toFixed(2)}</td>
+                      <td className="border-r border-slate-300 p-2 text-right font-mono">
                         {formatCurrency(item.precioRenta)} / {esPorHora ? 'hr' : 'día'}
                       </td>
-                      <td className="p-1.5 text-right font-mono font-black text-slate-900">{duracionValida ? formatCurrency(lineTotal) : '—'}</td>
+                      <td className="p-2 text-right font-mono font-black text-slate-900">{duracionValida ? formatCurrency(lineTotal) : '—'}</td>
                     </tr>
                   );
                 })
               ) : isHistoricalWithoutItems && historicalMeta ? (
                 <tr className="h-8">
-                  <td className="border-r border-slate-300 p-1.5 text-center font-mono font-bold">
+                  <td className="border-r border-slate-300 p-2 text-center font-mono font-bold">
                     ACTA-{historicalMeta.acta}
                   </td>
-                  <td className="border-r border-slate-300 p-1.5 font-bold uppercase leading-snug" colSpan={2}>
+                  <td className="border-r border-slate-300 p-2 font-bold uppercase leading-snug" colSpan={2}>
                     REGISTRO HISTÓRICO DE ARRENDAMIENTO ({historicalMeta.tipo}) —{' '}
                     {historicalMeta.proyecto || 'Sin desglose individual de equipos en archivo histórico'}
                     {historicalMeta.ubicacion ? ` · Ubicación: ${historicalMeta.ubicacion}` : ''}
                     {historicalMeta.facturaProlongo ? ` · Prórroga: ${historicalMeta.facturaProlongo}` : ''}
                   </td>
-                  <td className="border-r border-slate-300 p-1.5 text-center font-bold">
+                  <td className="border-r border-slate-300 p-2 text-center font-bold">
                     {historicalMeta.condicionPago || '—'}
                   </td>
-                  <td className="border-r border-slate-300 p-1.5 text-right font-mono font-bold">—</td>
-                  <td className="border-r border-slate-300 p-1.5 text-right font-mono">—</td>
-                  <td className="p-1.5 text-right font-mono font-black text-slate-900">
+                  <td className="border-r border-slate-300 p-2 text-right font-mono font-bold">—</td>
+                  <td className="border-r border-slate-300 p-2 text-right font-mono">—</td>
+                  <td className="p-2 text-right font-mono font-black text-slate-900">
                     {formatCurrency(historicalMeta.total ?? 0)}
                   </td>
                 </tr>
@@ -374,29 +374,29 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
 
         {/* Observaciones y Resumen Financiero */}
         <div className="grid grid-cols-3 gap-3 pt-0.5">
-          <div className="col-span-2 border border-slate-300 p-2 text-[9px] space-y-1 rounded-sm">
-            <span className="font-black block uppercase text-[8.5px] text-slate-500 tracking-wider">OBSERVACIONES / CONDICIONES DE ENTREGA:</span>
-            <p className="text-[9px] text-slate-700 font-medium italic leading-relaxed">
+          <div className="col-span-2 border border-slate-300 p-2.5 text-[11.5px] space-y-1 rounded-sm">
+            <span className="font-black block uppercase text-[10px] text-slate-500 tracking-wider">OBSERVACIONES / CONDICIONES DE ENTREGA:</span>
+            <p className="text-[11.5px] text-slate-700 font-medium italic leading-relaxed">
               {historicalMeta
                 ? formatHistoricalSummaryText(historicalMeta)
                 : contract.condiciones || 'El equipo se entrega inspeccionado, limpio y en óptimo estado de operación. Se requiere devolución bajo las mismas condiciones.'}
             </p>
           </div>
 
-          <div className="col-span-1 border border-slate-300 rounded-sm text-[9.5px] divide-y divide-slate-200 font-mono">
-            <div className="p-1.5 flex justify-between">
+          <div className="col-span-1 border border-slate-300 rounded-sm text-xs divide-y divide-slate-200 font-mono">
+            <div className="p-2 flex justify-between">
               <span className="font-bold text-slate-600">SUB TOTAL:</span>
               <span className="font-black text-slate-900">{isHistoricalWithoutItems ? '—' : importe(subtotal)}</span>
             </div>
-            <div className="p-1.5 flex justify-between text-slate-500">
+            <div className="p-2 flex justify-between text-slate-500">
               <span>DESCUENTO:</span>
               <span>{isHistoricalWithoutItems ? '—' : 'C$ 0.00'}</span>
             </div>
-            <div className="p-1.5 flex justify-between">
+            <div className="p-2 flex justify-between">
               <span className="font-bold text-slate-600">IVA (15%):</span>
               <span className="font-bold text-slate-900">{isHistoricalWithoutItems ? '—' : importe(iva)}</span>
             </div>
-            <div className="print-total-row p-1.5 flex justify-between bg-slate-900 text-white text-[10px] font-black print:bg-slate-200 print:text-black print:border-t-2 print:border-slate-900">
+            <div className="print-total-row p-2 flex justify-between bg-slate-900 text-white text-sm font-black print:bg-slate-200 print:text-black print:border-t-2 print:border-slate-900">
               <span>TOTAL GENERAL:</span>
               <span>{importe(totalGeneral)}</span>
             </div>
@@ -404,21 +404,21 @@ export const ContractPrintView: React.FC<ContractPrintViewProps> = ({ contract, 
         </div>
 
         {/* Firmas de Conformidad */}
-        <div className="signature-section avoid-break grid grid-cols-2 gap-12 pt-6 text-center text-[9.5px] mt-4">
+        <div className="signature-section avoid-break grid grid-cols-2 gap-12 pt-10 text-center text-xs mt-6">
           <div className="space-y-0.5">
             <div className="border-b-2 border-slate-400 w-3/4 mx-auto pb-4 font-mono text-slate-400">
               
             </div>
-            <span className="font-black block uppercase text-[9.5px] text-slate-900">ENTREGADO POR</span>
-            <span className="text-[8px] text-slate-500 block">BM Construcciones</span>
+            <span className="font-black block uppercase text-xs text-slate-900">ENTREGADO POR</span>
+            <span className="text-[10.5px] text-slate-500 block">BM Construcciones</span>
           </div>
 
           <div className="space-y-0.5">
             <div className="border-b-2 border-slate-400 w-3/4 mx-auto pb-4 font-mono text-slate-400">
               
             </div>
-            <span className="font-black block uppercase text-[9.5px] text-slate-900">RECIBIDO CONFORME (ARRENDATARIO)</span>
-            <span className="text-[8px] text-slate-500 block">NOMBRE, FIRMA Y SELLO DE RECIBIDO</span>
+            <span className="font-black block uppercase text-xs text-slate-900">RECIBIDO CONFORME (ARRENDATARIO)</span>
+            <span className="text-[10.5px] text-slate-500 block">NOMBRE, FIRMA Y SELLO DE RECIBIDO</span>
           </div>
         </div>
 

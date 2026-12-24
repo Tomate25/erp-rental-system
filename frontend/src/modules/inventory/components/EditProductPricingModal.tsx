@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useId } from 'react';
-import type { GroupedProduct } from '../types/grouped-inventory.types';
+import type { GroupedProduct, ModalidadRentaType } from '../types/grouped-inventory.types';
+import type { Category } from '../types/inventory.types';
 import { updateInventoryPricing } from '../services/inventory.api';
 import { formatCurrency } from '../../../shared/utils/formatters';
 import {
@@ -12,12 +13,14 @@ import {
   CheckCircle2,
   Info,
   Calculator,
+  FolderTree,
 } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
 import { canWriteInventory } from '../utils/inventory-access';
 
 interface EditProductPricingModalProps {
   product: GroupedProduct | null;
+  categories?: Category[];
   isOpen: boolean;
   onClose: () => void;
   onUpdated: () => void;
@@ -39,11 +42,16 @@ const calcDiscountPct = (base: number, target: number | null): number | null => 
 
 export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = ({
   product,
+  categories = [],
   isOpen,
   onClose,
   onUpdated,
 }) => {
   const titleId = useId();
+  const [categoriaId, setCategoriaId] = useState<string>('');
+  const [modalidadRenta, setModalidadRenta] = useState<ModalidadRentaType>('SOLO_DIA');
+  const [minimoHoras, setMinimoHoras] = useState<number | string>('');
+
   const [precioDiaA, setPrecioDiaA] = useState<number>(0);
   const [precioDiaB, setPrecioDiaB] = useState<number | string>('');
   const [precioDiaC, setPrecioDiaC] = useState<number | string>('');
@@ -62,6 +70,22 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
 
   useEffect(() => {
     if (product) {
+      const matchedCat =
+        (product.categoriaId && categories.some((c) => c.id === product.categoriaId)
+          ? product.categoriaId
+          : categories.find(
+              (c) => c.nombre.trim().toUpperCase() === product.familia.trim().toUpperCase(),
+            )?.id) || '';
+      setCategoriaId(matchedCat);
+      setModalidadRenta(
+        product.modalidadRenta ?? (product.tarifa === 'HORA' ? 'SOLO_HORA' : 'SOLO_DIA'),
+      );
+      setMinimoHoras(
+        product.minimoHoras !== null && product.minimoHoras !== undefined
+          ? product.minimoHoras
+          : '',
+      );
+
       const diaA = product.precioDiaA ?? 0;
       setPrecioDiaA(diaA);
       setPrecioDiaB(
@@ -84,7 +108,7 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
       setError(null);
       setSuccessMsg(null);
     }
-  }, [product, isOpen]);
+  }, [product, isOpen, categories]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -97,7 +121,7 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
 
   if (!isOpen || !product) return null;
 
-  const isHourly = product.tarifa === 'HORA';
+  const isHourly = modalidadRenta === 'SOLO_HORA' || modalidadRenta === 'DIA_Y_HORA';
 
   const handleSuggestDiaB = () => {
     if (precioDiaA > 0) {
@@ -146,6 +170,7 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
       const numHoraA = parseOptionalNumber(precioHoraA);
       const numHoraB = parseOptionalNumber(precioHoraB);
       const numHoraC = parseOptionalNumber(precioHoraC);
+      const numMinHoras = parseOptionalNumber(minimoHoras);
 
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         product.productoId
@@ -159,6 +184,9 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
             : !isUuid
             ? [product.productoId]
             : undefined,
+        categoriaId: categoriaId || undefined,
+        modalidadRenta,
+        minimoHoras: numMinHoras !== null ? Math.max(0, Math.round(numMinHoras)) : null,
         precioRentaDia: Number(precioDiaA),
         precioDiaB: numDiaB,
         precioDiaC: numDiaC,
@@ -167,7 +195,7 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
         precioHoraC: numHoraC,
       });
 
-      setSuccessMsg('Precios A, B y C actualizados correctamente.');
+      setSuccessMsg('Tarifas (Día / Hora) y familia actualizadas correctamente.');
       setTimeout(() => {
         onUpdated();
         onClose();
@@ -235,10 +263,15 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
             </div>
             <div className="min-w-0">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[#FDC62B] block">
-                Tarifario Oficial · {isHourly ? 'Modalidad por Hora' : 'Modalidad por Día'}
+                Tarifas (Día / Hora) y Familia ·{' '}
+                {modalidadRenta === 'DIA_Y_HORA'
+                  ? 'Día y Hora'
+                  : modalidadRenta === 'SOLO_HORA'
+                  ? 'Por Hora'
+                  : 'Por Día'}
               </span>
               <h2 id={titleId} className="text-sm sm:text-base font-bold text-white truncate">
-                Precios de Renta (A, B y C)
+                Precios de Renta (A, B y C) y Familia
               </h2>
               <p className="text-[11px] text-white/75 truncate">
                 {product.nombre} · <span className="text-white/95 font-medium">{product.familia}</span>
@@ -314,6 +347,83 @@ export const EditProductPricingModal: React.FC<EditProductPricingModalProps> = (
                 </li>
               </ul>
             </div>
+
+            {/* SECCIÓN 0: FAMILIA Y MODALIDAD DE RENTA */}
+            <section className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-2">
+                <div className="flex items-center gap-2">
+                  <FolderTree className="w-4 h-4 text-[#1D2B4E]" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#1D2B4E]">
+                    Familia y Modalidad de Renta
+                  </h3>
+                </div>
+                <span className="text-[11px] text-[#686B76]">Aplica a todas las unidades del grupo</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {categories.length > 0 && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pricing-categoria"
+                      className="text-[11px] font-semibold text-[#1D2B4E] block"
+                    >
+                      Familia / Categoría
+                    </label>
+                    <select
+                      id="pricing-categoria"
+                      value={categoriaId}
+                      onChange={(e) => setCategoriaId(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-[#DCE2EC] rounded-lg text-sm sm:text-xs font-semibold text-[#1D2B4E] focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] transition-colors"
+                    >
+                      <option value="">Mantener actual ({product.familia})</option>
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="pricing-modalidad"
+                    className="text-[11px] font-semibold text-[#1D2B4E] block"
+                  >
+                    Modalidad de Renta
+                  </label>
+                  <select
+                    id="pricing-modalidad"
+                    value={modalidadRenta}
+                    onChange={(e) => setModalidadRenta(e.target.value as ModalidadRentaType)}
+                    className="w-full px-3 py-2 bg-white border border-[#DCE2EC] rounded-lg text-sm sm:text-xs font-semibold text-[#1D2B4E] focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] transition-colors"
+                  >
+                    <option value="SOLO_DIA">Por Día (SOLO_DIA)</option>
+                    <option value="SOLO_HORA">Por Hora (SOLO_HORA)</option>
+                    <option value="DIA_Y_HORA">Día y Hora (DIA_Y_HORA)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="pricing-min-horas"
+                    className="text-[11px] font-semibold text-[#1D2B4E] block"
+                  >
+                    Mínimo Horas / Jornada
+                  </label>
+                  <input
+                    id="pricing-min-horas"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={minimoHoras}
+                    onChange={(e) => setMinimoHoras(e.target.value)}
+                    placeholder="Ej. 4 u 8"
+                    className="w-full px-3 py-2 bg-white border border-[#DCE2EC] rounded-lg text-sm sm:text-xs font-mono font-semibold tabular-nums text-[#1D2B4E] placeholder:text-[#686B76] focus:outline-none focus:ring-2 focus:ring-[#FDC62B]/35 focus:border-[#1D2B4E] transition-colors"
+                  />
+                </div>
+              </div>
+            </section>
 
             {/* SECCIÓN 1: PRECIOS POR DÍA */}
             <section className="bg-white border border-[#DCE2EC] rounded-xl p-4 space-y-3 shadow-2xs">

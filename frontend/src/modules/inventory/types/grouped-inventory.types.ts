@@ -13,6 +13,9 @@ export type UnitState = z.infer<typeof UnitStateSchema>;
 export const TarifaTypeSchema = z.enum(['HORA', 'DIA']);
 export type TarifaType = z.infer<typeof TarifaTypeSchema>;
 
+export const ModalidadRentaSchema = z.enum(['SOLO_DIA', 'SOLO_HORA', 'DIA_Y_HORA']);
+export type ModalidadRentaType = z.infer<typeof ModalidadRentaSchema>;
+
 export const TipoControlSchema = z.enum(['SERIALIZADO', 'POR_CANTIDAD']);
 export type TipoControl = z.infer<typeof TipoControlSchema>;
 
@@ -40,8 +43,11 @@ export const GroupedProductSchema = z.object({
   productoId: z.string().min(1),
   nombre: z.string().min(1),
   familia: z.string().min(1),
+  categoriaId: z.string().optional(),
   marca: z.string().default('N/D'),
   tarifa: TarifaTypeSchema,
+  modalidadRenta: ModalidadRentaSchema.optional(),
+  minimoHoras: z.number().nullable().optional(),
   tipoControl: TipoControlSchema,
   total: z.number().nonnegative(),
   porEstado: StatusCountsSchema,
@@ -80,6 +86,17 @@ export const SerialUnitItemSchema = z.object({
   contratoNumero: z.string().nullable().optional(),
   fechaDevolucion: z.string().nullable().optional(),
   horometro: z.number().nullable().optional(),
+  categoriaId: z.string().optional(),
+  familia: z.string().optional(),
+  subcategoriaId: z.string().nullable().optional(),
+  modalidadRenta: ModalidadRentaSchema.optional(),
+  precioRentaDia: z.number().optional(),
+  precioDiaB: z.number().nullable().optional(),
+  precioDiaC: z.number().nullable().optional(),
+  precioRentaHora: z.number().nullable().optional(),
+  precioHoraB: z.number().nullable().optional(),
+  precioHoraC: z.number().nullable().optional(),
+  minimoHoras: z.number().nullable().optional(),
   origenEquipo: z.enum(['PROPIO', 'PROVEEDOR']).optional(),
   proveedorNombre: z.string().nullable().optional(),
   precioProveedor: z.number().nullable().optional(),
@@ -90,6 +107,17 @@ export type SerialUnitItem = z.infer<typeof SerialUnitItemSchema>;
 export const QuantityLotSchema = z.object({
   id: z.string().min(1),
   codigo: z.string(),
+  categoriaId: z.string().optional(),
+  familia: z.string().optional(),
+  subcategoriaId: z.string().nullable().optional(),
+  modalidadRenta: ModalidadRentaSchema.optional(),
+  precioRentaDia: z.number().optional(),
+  precioDiaB: z.number().nullable().optional(),
+  precioDiaC: z.number().nullable().optional(),
+  precioRentaHora: z.number().nullable().optional(),
+  precioHoraB: z.number().nullable().optional(),
+  precioHoraC: z.number().nullable().optional(),
+  minimoHoras: z.number().nullable().optional(),
   origenEquipo: z.enum(['PROPIO', 'PROVEEDOR']).optional(),
   proveedorNombre: z.string().nullable().optional(),
   precioProveedor: z.number().nullable().optional(),
@@ -163,6 +191,17 @@ export const UnitDetailSchema = z.object({
     .nullable()
     .optional(),
   historialMantenimiento: z.array(MaintenanceHistoryItemSchema).default([]),
+  categoriaId: z.string().optional(),
+  familia: z.string().optional(),
+  subcategoriaId: z.string().nullable().optional(),
+  modalidadRenta: ModalidadRentaSchema.optional(),
+  precioRentaDia: z.number().optional(),
+  precioDiaB: z.number().nullable().optional(),
+  precioDiaC: z.number().nullable().optional(),
+  precioRentaHora: z.number().nullable().optional(),
+  precioHoraB: z.number().nullable().optional(),
+  precioHoraC: z.number().nullable().optional(),
+  minimoHoras: z.number().nullable().optional(),
   origenEquipo: z.enum(['PROPIO', 'PROVEEDOR']).optional(),
   proveedorNombre: z.string().nullable().optional(),
   precioProveedor: z.number().nullable().optional(),

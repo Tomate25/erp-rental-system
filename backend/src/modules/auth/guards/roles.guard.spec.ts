@@ -501,4 +501,57 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
       ),
     ).toThrow(ForbiddenException);
   });
+
+  it('permite al perfil de Jairo (inventory: ESCRITURA) editar precios, unidades y crear categorías, pero deniega DELETE con @StrictRoles', () => {
+    const jairo = {
+      roles: ['COMERCIAL', 'OPERACIONES', 'MANTENIMIENTO'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: { inventory: 'ESCRITURA' },
+    };
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user: jairo,
+          method: 'PUT',
+          originalUrl: '/api/v1/inventory/pricing',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user: jairo,
+          method: 'PUT',
+          originalUrl: '/api/v1/inventory/equipo-123',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          user: jairo,
+          method: 'POST',
+          originalUrl: '/api/v1/inventory/categories',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN'],
+          strictRoles: true,
+          user: jairo,
+          method: 'DELETE',
+          originalUrl: '/api/v1/inventory/categories/cat-123',
+        }),
+      ),
+    ).toThrow(ForbiddenException);
+  });
 });

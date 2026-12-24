@@ -74,7 +74,12 @@ export const createEquipment = async (
   return response.data.data;
 };
 
-export const updateEquipment = async (id: string, data: Partial<EquipmentFormValues>): Promise<Equipment> => {
+export const updateEquipment = async (
+  id: string,
+  data: Partial<EquipmentFormValues> & {
+    modalidadRenta?: 'SOLO_DIA' | 'SOLO_HORA' | 'DIA_Y_HORA';
+  },
+): Promise<Equipment> => {
   const response = await api.put<ApiResponse<Equipment>>(`/inventory/${id}`, data);
   return response.data.data;
 };
@@ -133,6 +138,9 @@ export const deleteBrand = async (id: string): Promise<void> => {
 export interface UpdatePricingPayload {
   productoId?: string;
   equipoIds?: string[];
+  categoriaId?: string;
+  modalidadRenta?: 'SOLO_DIA' | 'SOLO_HORA' | 'DIA_Y_HORA';
+  minimoHoras?: number | null;
   precioRentaDia: number;
   precioDiaB?: number | null;
   precioDiaC?: number | null;

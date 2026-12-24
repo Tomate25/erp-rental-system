@@ -32,6 +32,7 @@ describe('InventoryService multi-tenant', () => {
         findFirst: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn(),
       },
       sucursal: { findFirst: jest.fn() },
       auditoria: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
@@ -437,5 +438,154 @@ describe('InventoryService - historial y cantidades', () => {
       service.update('eq-3', { cantidadTotal: 3 } as any, 'emp-1'),
     ).rejects.toThrow(/cantidad disponible/i);
     expect(prisma.equipo.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('InventoryService - precios día/hora, modalidad y familia', () => {
+  let prisma: any;
+  let service: InventoryService;
+
+  beforeEach(() => {
+    prisma = {
+      categoria: { findUnique: jest.fn() },
+      producto: {
+        findFirst: jest.fn(),
+        update: jest.fn(),
+      },
+      equipo: {
+        findFirst: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+      },
+      auditoria: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
+    };
+    prisma.$transaction = jest.fn(async (cb: (tx: any) => unknown) => cb(prisma));
+    service = new InventoryService(prisma);
+  });
+
+  it('updatePricingGroup actualiza precios día/hora A/B/C, familia, modalidad y mínimo de horas en producto y equipos', async () => {
+    prisma.categoria.findUnique.mockResolvedValue({ id: 'cat-nueva' });
+    prisma.producto.findFirst.mockResolvedValue({ id: 'prod-1', empresaId: 'emp-1' });
+
+    const res = await service.updatePricingGroup(
+      {
+        productoId: 'prod-1',
+        equipoIds: ['eq-1', 'eq-2'],
+        categoriaId: 'cat-nueva',
+        modalidadRenta: ModalidadRenta.DIA_Y_HORA,
+        minimoHoras: 6,
+        precioRentaDia: 1200,
+        precioDiaB: 1020,
+        precioDiaC: 900,
+        precioRentaHora: 150,
+        precioHoraB: 127.5,
+        precioHoraC: 112.5,
+      },
+      'emp-1',
+      'user-jairo',
+    );
+
+    expect(res.equiposAfectados).toBe(2);
+    expect(prisma.categoria.findUnique).toHaveBeenCalledWith({ where: { id: 'cat-nueva' } });
+    expect(prisma.producto.update).toHaveBeenCalledWith({
+      where: { id: 'prod-1' },
+      data: {
+        precioRentaDia: 1200,
+        precioDiaB: 1020,
+        precioDiaC: 900,
+        precioRentaHora: 150,
+        precioHoraB: 127.5,
+        precioHoraC: 112.5,
+        categoriaId: 'cat-nueva',
+        subcategoriaId: null,
+        modalidadRenta: ModalidadRenta.DIA_Y_HORA,
+        minimoHoras: 6,
+      },
+    });
+    expect(prisma.equipo.updateMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { productoId: 'prod-1', empresaId: 'emp-1' },
+          { id: { in: ['eq-1', 'eq-2'] }, empresaId: 'emp-1' },
+        ],
+      },
+      data: expect.objectContaining({
+        categoriaId: 'cat-nueva',
+        subcategoriaId: null,
+        modalidadRenta: ModalidadRenta.DIA_Y_HORA,
+        minimoHoras: 6,
+        precioRentaDia: 1200,
+        precioRentaHora: 150,
+      }),
+    });
+    expect(prisma.auditoria.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('updatePricingGroup rechaza una categoría inexistente', async () => {
+    prisma.categoria.findUnique.mockResolvedValue(null);
+
+    await expect(
+      service.updatePricingGroup(
+        {
+          equipoIds: ['eq-1'],
+          categoriaId: 'cat-inexistente',
+          precioRentaDia: 500,
+        },
+        'emp-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.equipo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('update desconecta la subcategoría previa al cambiar de familia y redondea minimoHoras', async () => {
+    prisma.equipo.findFirst.mockResolvedValue({
+      id: 'eq-1',
+      empresaId: 'emp-1',
+      estado: EstadoEquipo.DISPONIBLE,
+      categoriaId: 'cat-vieja',
+      subcategoriaId: 'sub-vieja',
+      sucursalId: 'suc-1',
+      cantidadTotal: 1,
+      cantidadDisponible: 1,
+    });
+    prisma.categoria.findUnique.mockResolvedValue({ id: 'cat-nueva' });
+    prisma.equipo.update.mockResolvedValue({
+      id: 'eq-1',
+      estado: EstadoEquipo.DISPONIBLE,
+      sucursalId: 'suc-1',
+    });
+
+    await service.update(
+      'eq-1',
+      {
+        categoriaId: 'cat-nueva',
+        modalidadRenta: ModalidadRenta.DIA_Y_HORA,
+        precioRentaDia: 800,
+        precioDiaB: 680,
+        precioDiaC: 600,
+        precioRentaHora: 100,
+        precioHoraB: 85,
+        precioHoraC: 75,
+        minimoHoras: 4.6,
+      },
+      'emp-1',
+    );
+
+    expect(prisma.equipo.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          categoria: { connect: { id: 'cat-nueva' } },
+          subcategoria: { disconnect: true },
+          modalidadRenta: ModalidadRenta.DIA_Y_HORA,
+          precioRentaDia: 800,
+          precioDiaB: 680,
+          precioDiaC: 600,
+          precioRentaHora: 100,
+          precioHoraB: 85,
+          precioHoraC: 75,
+          minimoHoras: 5,
+        }),
+      }),
+    );
   });
 });

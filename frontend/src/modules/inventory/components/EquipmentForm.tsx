@@ -93,6 +93,9 @@ export const EquipmentForm: React.FC<EquipmentFormProps> = ({
         initialData?.precioHoraC ||
         (initialData?.precioRentaHora ? Math.round(Number(initialData.precioRentaHora) * 0.75 * 100) / 100 : 0),
       minimoHoras: initialData?.minimoHoras || 0,
+      modalidadRenta:
+        initialData?.modalidadRenta ||
+        (initialData?.categoria?.isLineaAmarilla ? 'SOLO_HORA' : 'SOLO_DIA'),
       tipoMedicionCombustible: initialData?.tipoMedicionCombustible ?? null,
       cantidadTotal: initialData?.cantidadTotal ?? 1,
       cantidadDisponible: initialData?.cantidadDisponible ?? 1,
@@ -606,6 +609,24 @@ export const EquipmentForm: React.FC<EquipmentFormProps> = ({
                 />
                 {selectedCategory?.isLineaAmarilla ? 'Medición: Horas' : 'Medición: Días'}
               </span>
+            </div>
+
+            {/* Modalidad de Renta */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="equipment-modalidad-renta" className={labelCls}>
+                  Modalidad de Renta
+                </label>
+                <select
+                  id="equipment-modalidad-renta"
+                  {...register('modalidadRenta')}
+                  className={`${inputBaseCls} border-[#DCE2EC]`}
+                >
+                  <option value="SOLO_DIA">Por Día (SOLO_DIA)</option>
+                  <option value="SOLO_HORA">Por Hora (SOLO_HORA)</option>
+                  <option value="DIA_Y_HORA">Día y Hora (DIA_Y_HORA)</option>
+                </select>
+              </div>
             </div>
 
             {/* Tarifas por Día */}

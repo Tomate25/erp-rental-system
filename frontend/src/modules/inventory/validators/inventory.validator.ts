@@ -7,7 +7,6 @@ const L = LIMITS.equipo;
 
 /**
  * Esquema de escritura de equipos.
- * - `modalidadRenta` NO se envía al backend, por eso no forma parte de este esquema.
  * - `estado` solo acepta los estados que se eligen a mano; RESERVADO, DESPACHADO y EN_MANTENIMIENTO
  * los fijan los flujos del sistema. Es opcional: si el equipo está en un estado de sistema, en BAJA
  * (terminal) o en un estado heredado, el formulario no envía `estado`.
@@ -41,6 +40,7 @@ export const equipmentSchema = z.object({
   minimoHoras: money({ max: L.minimoHoras.max, decimals: L.minimoHoras.decimales, label: 'El mínimo de horas' })
     .optional()
     .nullable(),
+  modalidadRenta: z.enum(['SOLO_DIA', 'SOLO_HORA', 'DIA_Y_HORA']).optional(),
   tipoMedicionCombustible: z.enum(['BARRAS', 'PORCENTAJE', 'PULGADAS']).optional().nullable(),
   cantidadTotal: qty({ min: L.cantidadTotal.min, max: L.cantidadTotal.max, label: 'La cantidad total' }),
   cantidadDisponible: qty({ min: L.cantidadDisponible.min, max: L.cantidadDisponible.max, label: 'La cantidad disponible' }),

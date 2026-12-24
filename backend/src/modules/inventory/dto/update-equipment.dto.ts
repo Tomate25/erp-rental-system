@@ -54,7 +54,7 @@ export class UpdateEquipmentDto {
 
   @IsUUID('4', { message: 'El ID de la subcategoría debe ser un UUID válido' })
   @IsOptional()
-  subcategoriaId?: string;
+  subcategoriaId?: string | null;
 
   @IsUUID('4', { message: 'El ID de la marca debe ser un UUID válido' })
   @IsOptional()
@@ -70,37 +70,37 @@ export class UpdateEquipmentDto {
   @IsOptional()
   @Min(0)
   @Max(LIMITS.UNIT_PRICE_MAX)
-  precioDiaB?: number;
+  precioDiaB?: number | null;
 
   @IsNumber({ maxDecimalPlaces: 4 }, { message: 'El precio de renta por día C debe ser un número' })
   @IsOptional()
   @Min(0)
   @Max(LIMITS.UNIT_PRICE_MAX)
-  precioDiaC?: number;
+  precioDiaC?: number | null;
 
   @IsNumber({ maxDecimalPlaces: 4 }, { message: 'El precio de renta por hora debe ser un número' })
   @IsOptional()
   @Min(0)
   @Max(LIMITS.UNIT_PRICE_MAX)
-  precioRentaHora?: number;
+  precioRentaHora?: number | null;
 
   @IsNumber({ maxDecimalPlaces: 4 }, { message: 'El precio de renta por hora B debe ser un número' })
   @IsOptional()
   @Min(0)
   @Max(LIMITS.UNIT_PRICE_MAX)
-  precioHoraB?: number;
+  precioHoraB?: number | null;
 
   @IsNumber({ maxDecimalPlaces: 4 }, { message: 'El precio de renta por hora C debe ser un número' })
   @IsOptional()
   @Min(0)
   @Max(LIMITS.UNIT_PRICE_MAX)
-  precioHoraC?: number;
+  precioHoraC?: number | null;
 
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'El mínimo de horas debe ser un número' })
   @IsOptional()
   @Min(0)
   @Max(LIMITS.HOURS_MAX)
-  minimoHoras?: number;
+  minimoHoras?: number | null;
 
   @IsEnum(TipoControlEquipo, { message: 'El tipo de control no es válido' })
   @IsOptional()

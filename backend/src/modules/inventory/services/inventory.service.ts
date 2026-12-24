@@ -914,7 +914,9 @@ export class InventoryService {
               : undefined,
           minimoHoras:
             updateEquipmentDto.minimoHoras !== undefined
-              ? updateEquipmentDto.minimoHoras
+              ? updateEquipmentDto.minimoHoras === null
+                ? null
+                : Math.round(updateEquipmentDto.minimoHoras)
               : undefined,
           tipoControl:
             updateEquipmentDto.tipoControl !== undefined
@@ -959,7 +961,8 @@ export class InventoryService {
           categoria: categoriaId ? { connect: { id: categoriaId } } : undefined,
           subcategoria: subcategoriaId
             ? { connect: { id: subcategoriaId } }
-            : subcategoriaId === null
+            : subcategoriaId === null ||
+                (categoriaId && categoriaId !== existente.categoriaId)
               ? { disconnect: true }
               : undefined,
           marca: marcaId ? { connect: { id: marcaId } } : undefined,
@@ -1412,6 +1415,46 @@ export class InventoryService {
     usuarioId?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      if (dto.categoriaId) {
+        const categoriaExists = await tx.categoria.findUnique({
+          where: { id: dto.categoriaId },
+        });
+        if (!categoriaExists) {
+          throw new BadRequestException('La categoría seleccionada no existe');
+        }
+      }
+
+      const pricingAndFamilyData: {
+        precioRentaDia: number;
+        precioDiaB: number | null;
+        precioDiaC: number | null;
+        precioRentaHora: number | null;
+        precioHoraB: number | null;
+        precioHoraC: number | null;
+        categoriaId?: string;
+        subcategoriaId?: null;
+        modalidadRenta?: ModalidadRenta;
+        minimoHoras?: number | null;
+      } = {
+        precioRentaDia: dto.precioRentaDia,
+        precioDiaB: dto.precioDiaB ?? null,
+        precioDiaC: dto.precioDiaC ?? null,
+        precioRentaHora: dto.precioRentaHora ?? null,
+        precioHoraB: dto.precioHoraB ?? null,
+        precioHoraC: dto.precioHoraC ?? null,
+      };
+
+      if (dto.categoriaId !== undefined) {
+        pricingAndFamilyData.categoriaId = dto.categoriaId;
+        pricingAndFamilyData.subcategoriaId = null;
+      }
+      if (dto.modalidadRenta !== undefined) {
+        pricingAndFamilyData.modalidadRenta = dto.modalidadRenta;
+      }
+      if (dto.minimoHoras !== undefined) {
+        pricingAndFamilyData.minimoHoras = dto.minimoHoras;
+      }
+
       // 1. Si se especificó productoId, actualizar el producto en catálogo
       if (dto.productoId) {
         const prod = await tx.producto.findFirst({
@@ -1420,14 +1463,7 @@ export class InventoryService {
         if (prod) {
           await tx.producto.update({
             where: { id: dto.productoId },
-            data: {
-              precioRentaDia: dto.precioRentaDia,
-              precioDiaB: dto.precioDiaB ?? null,
-              precioDiaC: dto.precioDiaC ?? null,
-              precioRentaHora: dto.precioRentaHora ?? null,
-              precioHoraB: dto.precioHoraB ?? null,
-              precioHoraC: dto.precioHoraC ?? null,
-            },
+            data: pricingAndFamilyData,
           });
         }
       }
@@ -1447,14 +1483,7 @@ export class InventoryService {
           where: {
             OR: orConditions,
           },
-          data: {
-            precioRentaDia: dto.precioRentaDia,
-            precioDiaB: dto.precioDiaB ?? null,
-            precioDiaC: dto.precioDiaC ?? null,
-            precioRentaHora: dto.precioRentaHora ?? null,
-            precioHoraB: dto.precioHoraB ?? null,
-            precioHoraC: dto.precioHoraC ?? null,
-          },
+          data: pricingAndFamilyData,
         });
         updatedEquiposCount = res.count;
       }
@@ -1472,6 +1501,9 @@ export class InventoryService {
           precioRentaHora: dto.precioRentaHora,
           precioHoraB: dto.precioHoraB,
           precioHoraC: dto.precioHoraC,
+          categoriaId: dto.categoriaId,
+          modalidadRenta: dto.modalidadRenta,
+          minimoHoras: dto.minimoHoras,
           equiposAfectados: updatedEquiposCount,
         },
       });

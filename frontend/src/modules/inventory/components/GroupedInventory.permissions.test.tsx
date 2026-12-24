@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GroupedProduct, InventorySummary } from '../types/grouped-inventory.types';
 import { GroupedInventoryView } from './GroupedInventoryView';
 import { EditProductPricingModal } from './EditProductPricingModal';
+import { UnitDetailDrawer } from './UnitDetailDrawer';
+import type { UnitDetail } from '../types/grouped-inventory.types';
 
 const mocks = vi.hoisted(() => ({
   currentUser: {} as Record<string, unknown>,
@@ -131,5 +133,83 @@ describe('EditProductPricingModal — permiso de escritura', () => {
     );
     expect(readHtml).toContain('Sin permiso de escritura');
     expect(readHtml).toContain('Requiere permiso de escritura en Inventario para guardar cambios.');
+  });
+
+  it('muestra familia y modalidad de renta (Día/Hora) editables al perfil de Jairo (inventory: ESCRITURA)', () => {
+    mocks.currentUser = {
+      roles: ['COMERCIAL', 'OPERACIONES', 'MANTENIMIENTO'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: { inventory: 'ESCRITURA' },
+    };
+    const pricingHtml = renderToStaticMarkup(
+      <EditProductPricingModal
+        product={{
+          ...product,
+          categoriaId: 'cat-1',
+          modalidadRenta: 'DIA_Y_HORA',
+          precioHoraA: 20,
+        }}
+        categories={[{ id: 'cat-1', nombre: 'Compactación' }, { id: 'cat-2', nombre: 'Generadores' }]}
+        isOpen
+        onClose={() => undefined}
+        onUpdated={() => undefined}
+      />,
+    );
+    expect(pricingHtml).toContain('Familia y Modalidad de Renta');
+    expect(pricingHtml).toContain('Precios por Día');
+    expect(pricingHtml).toContain('Precios por Hora');
+    expect(pricingHtml).toContain('Guardar Precios A, B y C');
+    expect(pricingHtml).not.toContain('Sin permiso de escritura');
+  });
+});
+
+describe('UnitDetailDrawer — edición de familia y tarifas por unidad', () => {
+  const unitDetail: UnitDetail = {
+    id: 'eq-1',
+    codigo: '01-01',
+    productoNombre: 'Compactadora Masalta',
+    marca: 'Masalta',
+    modelo: 'MS-100',
+    serie: 'SN-1',
+    estado: 'DISPONIBLE',
+    tipoControl: 'SERIALIZADO',
+    categoriaId: 'cat-1',
+    familia: 'Compactación',
+    modalidadRenta: 'DIA_Y_HORA',
+    precioRentaDia: 500,
+    precioRentaHora: 70,
+    historialMantenimiento: [],
+  };
+
+  it('permite editar familia y tarifas día/hora cuando canEdit y onSaveUnitConfig están activos', () => {
+    const html = renderToStaticMarkup(
+      <UnitDetailDrawer
+        unit={unitDetail}
+        categories={[{ id: 'cat-1', nombre: 'Compactación' }, { id: 'cat-2', nombre: 'Generadores' }]}
+        isOpen
+        canEdit
+        onClose={() => undefined}
+        onSaveUnitConfig={async () => undefined}
+        onEditFullUnit={() => undefined}
+      />,
+    );
+    expect(html).toContain('Familia y Tarifas de esta Unidad (Día / Hora)');
+    expect(html).toContain('Guardar Familia y Tarifas');
+    expect(html).toContain('Editar ficha completa');
+  });
+
+  it('oculta los controles de edición cuando canEdit es false', () => {
+    const html = renderToStaticMarkup(
+      <UnitDetailDrawer
+        unit={unitDetail}
+        categories={[{ id: 'cat-1', nombre: 'Compactación' }]}
+        isOpen
+        canEdit={false}
+        onClose={() => undefined}
+        onSaveUnitConfig={async () => undefined}
+      />,
+    );
+    expect(html).not.toContain('Guardar Familia y Tarifas');
+    expect(html).not.toContain('Editar ficha completa');
   });
 });

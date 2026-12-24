@@ -17,7 +17,8 @@ import {
   type GroupedSortField,
   type GroupedSortDirection,
 } from './GroupedInventoryTable';
-import { UnitDetailDrawer } from './UnitDetailDrawer';
+import { UnitDetailDrawer, type UnitConfigWrite } from './UnitDetailDrawer';
+import { deduplicateCategoriesForSelect } from '../utils/category-options';
 import { AddSerialUnitModal, type AddSerialUnitPayload } from './AddSerialUnitModal';
 import { AdjustQuantityModal, type AdjustQuantityPayload } from './AdjustQuantityModal';
 import { NewProductModal, type NewProductSubmitPayload } from './NewProductModal';
@@ -56,8 +57,10 @@ interface GroupedInventoryViewProps {
     detailsMap?: Record<string, UnitDetail>;
   };
   categories?: Category[];
+  activeCategoryIds?: ReadonlySet<string>;
   brands?: Brand[];
   sucursales?: Array<{ id: string; nombre: string }>;
+  onEditEquipment?: (equipmentId: string) => void;
   onRefreshData?: () => void;
   className?: string;
 }
@@ -65,8 +68,10 @@ interface GroupedInventoryViewProps {
 export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
   mockData,
   categories = [],
+  activeCategoryIds,
   brands = [],
   sucursales = [],
+  onEditEquipment,
   onRefreshData,
   className = '',
 }) => {
@@ -365,28 +370,59 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
     setIsPricingModalOpen(true);
   };
 
+  const pricingCategories = useMemo(
+    () =>
+      deduplicateCategoriesForSelect(
+        categories,
+        activeCategoryIds,
+        selectedProductForPricing?.categoriaId,
+      ),
+    [categories, activeCategoryIds, selectedProductForPricing?.categoriaId],
+  );
+
+  const unitCategories = useMemo(
+    () =>
+      deduplicateCategoriesForSelect(
+        categories,
+        activeCategoryIds,
+        selectedUnitDetail?.categoriaId,
+      ),
+    [categories, activeCategoryIds, selectedUnitDetail?.categoriaId],
+  );
+
   // Selección de unidad para drawer
   const handleSelectUnit = async (
     unit: SerialUnitItem | { codigo: string; nombre: string; productoId: string }
   ) => {
     setIsDrawerOpen(true);
     setIsLoadingDrawer(true);
-    const origenDesdeLista =
+    const metaDesdeLista =
       'origenEquipo' in unit
         ? {
             origenEquipo: unit.origenEquipo,
             proveedorNombre: unit.proveedorNombre ?? null,
             precioProveedor: unit.precioProveedor ?? null,
             disponibleParaRenta: unit.disponibleParaRenta,
+            ...(unit.categoriaId !== undefined ? { categoriaId: unit.categoriaId } : {}),
+            ...(unit.familia !== undefined ? { familia: unit.familia } : {}),
+            ...(unit.subcategoriaId !== undefined ? { subcategoriaId: unit.subcategoriaId } : {}),
+            ...(unit.modalidadRenta !== undefined ? { modalidadRenta: unit.modalidadRenta } : {}),
+            ...(unit.precioRentaDia !== undefined ? { precioRentaDia: unit.precioRentaDia } : {}),
+            ...(unit.precioDiaB !== undefined ? { precioDiaB: unit.precioDiaB } : {}),
+            ...(unit.precioDiaC !== undefined ? { precioDiaC: unit.precioDiaC } : {}),
+            ...(unit.precioRentaHora !== undefined ? { precioRentaHora: unit.precioRentaHora } : {}),
+            ...(unit.precioHoraB !== undefined ? { precioHoraB: unit.precioHoraB } : {}),
+            ...(unit.precioHoraC !== undefined ? { precioHoraC: unit.precioHoraC } : {}),
+            ...(unit.minimoHoras !== undefined ? { minimoHoras: unit.minimoHoras } : {}),
           }
         : {};
     try {
       const unitId = 'id' in unit ? unit.id : unit.codigo;
       if (mockData?.detailsMap?.[unitId]) {
-        setSelectedUnitDetail({ ...mockData.detailsMap[unitId], ...origenDesdeLista });
+        setSelectedUnitDetail({ ...metaDesdeLista, ...mockData.detailsMap[unitId] });
       } else {
         const detail = await getUnitDetail(unitId);
-        setSelectedUnitDetail({ ...detail, ...origenDesdeLista });
+        setSelectedUnitDetail({ ...detail, ...metaDesdeLista });
       }
     } catch {
       // Fallback amigable con los datos básicos
@@ -413,10 +449,7 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
               }
             : null,
         historialMantenimiento: [],
-        origenEquipo: 'origenEquipo' in unit ? unit.origenEquipo : undefined,
-        proveedorNombre: 'proveedorNombre' in unit ? unit.proveedorNombre : null,
-        precioProveedor: 'precioProveedor' in unit ? unit.precioProveedor : null,
-        disponibleParaRenta: 'disponibleParaRenta' in unit ? unit.disponibleParaRenta : undefined,
+        ...metaDesdeLista,
       });
     } finally {
       setIsLoadingDrawer(false);
@@ -843,6 +876,49 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
     onRefreshData?.();
   };
 
+  const handleSaveUnitConfig = async (payload: UnitConfigWrite) => {
+    if (!selectedUnitDetail) return;
+    const unitId = selectedUnitDetail.id;
+    await updateEquipment(unitId, payload);
+    const nextFamilia =
+      (payload.categoriaId
+        ? categories.find((c) => c.id === payload.categoriaId)?.nombre
+        : undefined) ?? selectedUnitDetail.familia;
+    const patch = {
+      ...payload,
+      familia: nextFamilia,
+      ...(payload.categoriaId && payload.categoriaId !== selectedUnitDetail.categoriaId
+        ? { subcategoriaId: null }
+        : {}),
+    };
+    setSelectedUnitDetail((prev) => (prev && prev.id === unitId ? { ...prev, ...patch } : prev));
+    setExpandedUnitsMap((prev) => {
+      const next: Record<string, ProductUnitsResponse> = {};
+      for (const [productoId, data] of Object.entries(prev)) {
+        if (data.tipoControl === 'SERIALIZADO') {
+          next[productoId] = {
+            ...data,
+            unidades: data.unidades.map((unit) => (unit.id === unitId ? { ...unit, ...patch } : unit)),
+          };
+        } else {
+          next[productoId] = {
+            ...data,
+            desglose: {
+              ...data.desglose,
+              lotes: data.desglose.lotes?.map((lote) => (lote.id === unitId ? { ...lote, ...patch } : lote)),
+            },
+          };
+        }
+      }
+      return next;
+    });
+    setFeedbackBanner({
+      type: 'success',
+      message: `Familia y tarifas de la unidad "${selectedUnitDetail.codigo}" actualizadas correctamente.`,
+    });
+    onRefreshData?.();
+  };
+
   const handleSaveOrigen = async (payload: OrigenEquipoWrite) => {
     if (!selectedUnitDetail) return;
     const unitId = selectedUnitDetail.id;
@@ -1174,10 +1250,11 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
         />
       )}
 
-      {/* Modal: Configuración y modificación de tarifas A, B y C */}
+      {/* Modal: Configuración y modificación de tarifas A, B y C y familia */}
       {selectedProductForPricing && (
         <EditProductPricingModal
           product={selectedProductForPricing}
+          categories={pricingCategories}
           isOpen={isPricingModalOpen}
           onClose={() => {
             setIsPricingModalOpen(false);
@@ -1193,11 +1270,22 @@ export const GroupedInventoryView: React.FC<GroupedInventoryViewProps> = ({
       {/* Drawer Lateral de Detalle de Unidad */}
       <UnitDetailDrawer
         unit={selectedUnitDetail}
+        categories={unitCategories}
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
         isLoading={isLoadingDrawer}
         canEdit={canWrite}
         onSaveOrigen={handleSaveOrigen}
+        onSaveUnitConfig={handleSaveUnitConfig}
+        onEditFullUnit={
+          canWrite && onEditEquipment
+            ? (unitId) => {
+                setIsDrawerOpen(false);
+                setIsBreakdownModalOpen(false);
+                onEditEquipment(unitId);
+              }
+            : undefined
+        }
       />
 
       {/* Modal: Agregar unidad serializada a un grupo */}

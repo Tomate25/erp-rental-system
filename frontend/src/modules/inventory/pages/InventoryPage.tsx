@@ -55,6 +55,21 @@ export const InventoryPage: React.FC = () => {
 
   // Memoizar la transformación para evitar cálculos pesados y re-renders innecesarios
   const groupedData = useMemo(() => buildGroupedDataFromEquipments(equipments), [equipments]);
+  const activeCategoryIds = useMemo(
+    () => new Set(equipments.map((e) => e.categoriaId).filter((id): id is string => Boolean(id))),
+    [equipments],
+  );
+
+  const handleEditEquipmentById = useCallback(
+    (equipmentId: string) => {
+      const found = equipments.find((e) => e.id === equipmentId);
+      if (found) {
+        setEditingEquipment(found);
+        setIsFormOpen(true);
+      }
+    },
+    [equipments],
+  );
 
   // Estados para creación rápida de marcas y categorías en las pestañas independientes
   const [newCatName, setNewCatName] = useState('');
@@ -380,8 +395,10 @@ export const InventoryPage: React.FC = () => {
             <GroupedInventoryView
               mockData={groupedData}
               categories={categories}
+              activeCategoryIds={activeCategoryIds}
               brands={brands}
               sucursales={sucursales}
+              onEditEquipment={handleEditEquipmentById}
               onRefreshData={loadData}
             />
           )}

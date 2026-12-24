@@ -170,7 +170,6 @@ export class InventoryController {
 
   @Post('categories')
   @Roles('ADMIN')
-  @StrictRoles()
   async createCategory(
     @Body('nombre') nombre: string,
     @Body('descripcion') descripcion?: string,
@@ -206,7 +205,6 @@ export class InventoryController {
 
   @Post('subcategories')
   @Roles('ADMIN')
-  @StrictRoles()
   async createSubcategory(
     @Body('categoriaId') categoriaId: string,
     @Body('nombre') nombre: string,

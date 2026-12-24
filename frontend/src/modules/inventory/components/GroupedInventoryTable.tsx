@@ -112,17 +112,60 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
     }
   };
 
+  const renderModalityBadge = (p: GroupedProduct) => {
+    const mode = p.modalidadRenta ?? (p.tarifa === 'HORA' ? 'SOLO_HORA' : 'SOLO_DIA');
+    const isSpecial = mode === 'SOLO_HORA' || mode === 'DIA_Y_HORA';
+    const label =
+      mode === 'DIA_Y_HORA' ? 'Día y hora' : mode === 'SOLO_HORA' ? 'Por hora' : 'Por día';
+    return (
+      <span
+        className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
+          isSpecial
+            ? 'bg-[#FEF0C7] text-[#1D2B4E] border-[#FDC62B]/60'
+            : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC]'
+        }`}
+      >
+        {label}
+      </span>
+    );
+  };
+
   const renderTariffSummary = (p: GroupedProduct) => {
-    const priceA = p.tarifa === 'HORA' && p.precioHoraA ? p.precioHoraA : p.precioDiaA || 0;
-    const priceB = p.tarifa === 'HORA' ? p.precioHoraB : p.precioDiaB;
-    const priceC = p.tarifa === 'HORA' ? p.precioHoraC : p.precioDiaC;
+    const hasDay = Number(p.precioDiaA || 0) > 0 || p.precioDiaB != null || p.precioDiaC != null;
+    const hasHour = Number(p.precioHoraA || 0) > 0 || p.precioHoraB != null || p.precioHoraC != null;
+
+    const dayLine = (
+      <p key="day" className="text-[11px] font-mono text-[#4A5568] tabular-nums leading-snug">
+        {hasHour && <span className="font-sans font-semibold text-[#686B76] mr-1">Día:</span>}
+        <span>A {formatCordobas(Number(p.precioDiaA || 0))}</span>
+        {p.precioDiaB != null && <span> · B {formatCordobas(Number(p.precioDiaB))}</span>}
+        {p.precioDiaC != null && <span> · C {formatCordobas(Number(p.precioDiaC))}</span>}
+      </p>
+    );
+
+    const hourLine = (
+      <p key="hour" className="text-[11px] font-mono text-[#4A5568] tabular-nums leading-snug">
+        {hasDay && <span className="font-sans font-semibold text-[#686B76] mr-1">Hora:</span>}
+        <span>A {formatCordobas(Number(p.precioHoraA || 0))}</span>
+        {p.precioHoraB != null && <span> · B {formatCordobas(Number(p.precioHoraB))}</span>}
+        {p.precioHoraC != null && <span> · C {formatCordobas(Number(p.precioHoraC))}</span>}
+      </p>
+    );
+
+    if (p.tarifa === 'HORA') {
+      return (
+        <div className="space-y-0.5">
+          {hourLine}
+          {hasDay && dayLine}
+        </div>
+      );
+    }
 
     return (
-      <p className="text-[11px] font-mono text-[#4A5568] tabular-nums leading-snug">
-        <span>A {formatCordobas(Number(priceA))}</span>
-        {priceB != null && <span> · B {formatCordobas(Number(priceB))}</span>}
-        {priceC != null && <span> · C {formatCordobas(Number(priceC))}</span>}
-      </p>
+      <div className="space-y-0.5">
+        {dayLine}
+        {hasHour && hourLine}
+      </div>
     );
   };
 
@@ -318,15 +361,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
 
                       <td className="py-2.5 px-3">
                         <div className="flex flex-col gap-1 items-start">
-                          <span
-                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
-                              p.tarifa === 'HORA'
-                                ? 'bg-[#FEF0C7] text-[#1D2B4E] border-[#FDC62B]/60'
-                                : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC]'
-                            }`}
-                          >
-                            {p.tarifa === 'HORA' ? 'Por hora' : 'Por día'}
-                          </span>
+                          {renderModalityBadge(p)}
                           {renderTariffSummary(p)}
                           {onOpenPricingModal && (
                             <button
@@ -336,10 +371,10 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                 onOpenPricingModal(p);
                               }}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#EEF2F8] hover:bg-[#1D2B4E] text-[#1D2B4E] hover:text-white border border-[#DCE2EC] transition-colors cursor-pointer"
-                              title="Modificar Precios A, B y C"
+                              title="Modificar precios por día/hora (A, B, C) y familia"
                             >
                               <Tag className="w-2.5 h-2.5" aria-hidden="true" />
-                              <span>Precios A/B/C</span>
+                              <span>Precios A/B/C · Familia</span>
                             </button>
                           )}
                         </div>
@@ -565,6 +600,17 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                             modelo: p.nombre,
                                             serie: 'S/N',
                                             estado: 'DISPONIBLE',
+                                            categoriaId: lote.categoriaId ?? p.categoriaId,
+                                            familia: lote.familia ?? p.familia,
+                                            subcategoriaId: lote.subcategoriaId,
+                                            modalidadRenta: lote.modalidadRenta ?? p.modalidadRenta,
+                                            precioRentaDia: lote.precioRentaDia ?? p.precioDiaA,
+                                            precioDiaB: lote.precioDiaB ?? p.precioDiaB,
+                                            precioDiaC: lote.precioDiaC ?? p.precioDiaC,
+                                            precioRentaHora: lote.precioRentaHora ?? p.precioHoraA,
+                                            precioHoraB: lote.precioHoraB ?? p.precioHoraB,
+                                            precioHoraC: lote.precioHoraC ?? p.precioHoraC,
+                                            minimoHoras: lote.minimoHoras ?? p.minimoHoras,
                                             origenEquipo: lote.origenEquipo,
                                             proveedorNombre: lote.proveedorNombre,
                                             precioProveedor: lote.precioProveedor,
@@ -573,7 +619,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                         }
                                         className="text-[11px] font-semibold text-[#1D2B4E] hover:underline shrink-0 cursor-pointer"
                                       >
-                                        Editar origen
+                                        Editar unidad
                                       </button>
                                     </div>
                                   ))}
@@ -679,15 +725,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
                     <span className="text-xs text-[#686B76]">{p.familia}</span>
                     <span className="text-[#DCE2EC]" aria-hidden="true">·</span>
-                    <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border ${
-                        p.tarifa === 'HORA'
-                          ? 'bg-[#FEF0C7] text-[#1D2B4E] border-[#FDC62B]/60'
-                          : 'bg-[#F8FAFC] text-[#4A5568] border-[#DCE2EC]'
-                      }`}
-                    >
-                      {p.tarifa === 'HORA' ? 'Por hora' : 'Por día'}
-                    </span>
+                    {renderModalityBadge(p)}
                   </div>
                   {(p.incluyeProveedor || p.tieneNoPromovible) && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
@@ -725,7 +763,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#EEF2F8] hover:bg-[#1D2B4E] text-[#1D2B4E] hover:text-white border border-[#DCE2EC] transition-colors cursor-pointer"
                   >
                     <Tag className="w-3 h-3" aria-hidden="true" />
-                    <span>Precios A/B/C</span>
+                    <span>Precios A/B/C · Familia</span>
                   </button>
                 )}
               </div>
@@ -879,6 +917,17 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                                   modelo: p.nombre,
                                   serie: 'S/N',
                                   estado: 'DISPONIBLE',
+                                  categoriaId: lote.categoriaId ?? p.categoriaId,
+                                  familia: lote.familia ?? p.familia,
+                                  subcategoriaId: lote.subcategoriaId,
+                                  modalidadRenta: lote.modalidadRenta ?? p.modalidadRenta,
+                                  precioRentaDia: lote.precioRentaDia ?? p.precioDiaA,
+                                  precioDiaB: lote.precioDiaB ?? p.precioDiaB,
+                                  precioDiaC: lote.precioDiaC ?? p.precioDiaC,
+                                  precioRentaHora: lote.precioRentaHora ?? p.precioHoraA,
+                                  precioHoraB: lote.precioHoraB ?? p.precioHoraB,
+                                  precioHoraC: lote.precioHoraC ?? p.precioHoraC,
+                                  minimoHoras: lote.minimoHoras ?? p.minimoHoras,
                                   origenEquipo: lote.origenEquipo,
                                   proveedorNombre: lote.proveedorNombre,
                                   precioProveedor: lote.precioProveedor,
@@ -887,7 +936,7 @@ export const GroupedInventoryTable: React.FC<GroupedInventoryTableProps> = ({
                               }
                               className="text-[11px] font-semibold text-[#1D2B4E] hover:underline cursor-pointer"
                             >
-                              Editar origen
+                              Editar unidad
                             </button>
                           </div>
                         </div>

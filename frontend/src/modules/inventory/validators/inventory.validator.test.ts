@@ -117,11 +117,15 @@ describe('equipmentSchema: origen de proveedor', () => {
   });
 });
 
-describe('equipmentSchema: modalidadRenta fuera del payload', () => {
-  it('descarta modalidadRenta aunque llegue en los datos', () => {
-    const r = equipmentSchema.safeParse({ ...valido, modalidadRenta: 'SOLO_DIA' });
+describe('equipmentSchema: modalidadRenta', () => {
+  it.each(['SOLO_DIA', 'SOLO_HORA', 'DIA_Y_HORA'])('acepta modalidadRenta %s', (modalidadRenta) => {
+    const r = equipmentSchema.safeParse({ ...valido, modalidadRenta });
     expect(r.success).toBe(true);
-    if (r.success) expect('modalidadRenta' in r.data).toBe(false);
+    if (r.success) expect(r.data.modalidadRenta).toBe(modalidadRenta);
+  });
+
+  it('rechaza modalidades inválidas', () => {
+    expect(equipmentSchema.safeParse({ ...valido, modalidadRenta: 'POR_SEMANA' }).success).toBe(false);
   });
 });
 

@@ -101,9 +101,18 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
   const isSerialized = product.tipoControl === 'SERIALIZADO';
   const isHourly = product.tarifa === 'HORA';
 
-  const priceA = isHourly && product.precioHoraA ? product.precioHoraA : product.precioDiaA || 0;
-  const priceBRaw = isHourly ? product.precioHoraB : product.precioDiaB;
-  const priceCRaw = isHourly ? product.precioHoraC : product.precioDiaC;
+  const modalidad =
+    product.modalidadRenta ?? (isHourly ? 'SOLO_HORA' : 'SOLO_DIA');
+  const modalidadLabel =
+    modalidad === 'DIA_Y_HORA'
+      ? 'Tarifa Día y Hora'
+      : modalidad === 'SOLO_HORA'
+      ? 'Tarifa por Hora'
+      : 'Tarifa por Día';
+  const hasHourPrices =
+    Number(product.precioHoraA || 0) > 0 ||
+    product.precioHoraB != null ||
+    product.precioHoraC != null;
 
   const getUnitStatusMeta = (estado: string) => {
     switch (estado) {
@@ -174,7 +183,7 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
               )}
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white/10 text-[#FDC62B] border border-white/15">
                 {isHourly ? <Clock className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
-                <span>{isHourly ? 'Tarifa por Hora' : 'Tarifa por Día'}</span>
+                <span>{modalidadLabel}</span>
               </span>
             </div>
 
@@ -256,31 +265,62 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
             </div>
 
             {/* Tarifas Vigentes A, B y C */}
-            <div className="pt-3 border-t border-[#E5E8EE] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
-                <Tag className="w-3.5 h-3.5 text-[#1D2B4E] shrink-0" />
-                <span>Tarifas Activas ({isHourly ? 'C$/hr' : 'C$/día'})</span>
+            <div className="pt-3 border-t border-[#E5E8EE] space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
+                  <Tag className="w-3.5 h-3.5 text-[#1D2B4E] shrink-0" />
+                  <span>Tarifas por Día (C$/día)</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                  <span
+                    className="px-2.5 py-1 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] text-[11px] font-semibold font-mono tabular-nums text-center"
+                    title="Precio A por día (Regular)"
+                  >
+                    A: {formatCurrency(product.precioDiaA || 0)}
+                  </span>
+                  <span
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold font-mono tabular-nums text-center"
+                    title="Precio B por día (> 8 días)"
+                  >
+                    B: {product.precioDiaB != null ? formatCurrency(Number(product.precioDiaB)) : 'Sin definir'}
+                  </span>
+                  <span
+                    className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold font-mono tabular-nums text-center"
+                    title="Precio C por día (Especial)"
+                  >
+                    C: {product.precioDiaC != null ? formatCurrency(Number(product.precioDiaC)) : 'Sin definir'}
+                  </span>
+                </div>
               </div>
-              <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
-                <span
-                  className="px-2.5 py-1 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] text-[11px] font-semibold font-mono tabular-nums text-center"
-                  title="Precio A (Regular)"
-                >
-                  A: {formatCurrency(priceA)}
-                </span>
-                <span
-                  className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold font-mono tabular-nums text-center"
-                  title="Precio B (> 8 días)"
-                >
-                  B: {priceBRaw !== null && priceBRaw !== undefined ? formatCurrency(Number(priceBRaw)) : 'Sin definir'}
-                </span>
-                <span
-                  className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold font-mono tabular-nums text-center"
-                  title="Precio C (Especial)"
-                >
-                  C: {priceCRaw !== null && priceCRaw !== undefined ? formatCurrency(Number(priceCRaw)) : 'Sin definir'}
-                </span>
-              </div>
+
+              {(hasHourPrices || isHourly) && (
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#686B76]">
+                    <Clock className="w-3.5 h-3.5 text-[#1D2B4E] shrink-0" />
+                    <span>Tarifas por Hora (C$/hr)</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                    <span
+                      className="px-2.5 py-1 rounded-lg bg-[#EEF2F8] text-[#1D2B4E] border border-[#DCE2EC] text-[11px] font-semibold font-mono tabular-nums text-center"
+                      title="Precio A por hora (Regular)"
+                    >
+                      A: {product.precioHoraA != null ? formatCurrency(Number(product.precioHoraA)) : 'Sin definir'}
+                    </span>
+                    <span
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold font-mono tabular-nums text-center"
+                      title="Precio B por hora (> 8 días)"
+                    >
+                      B: {product.precioHoraB != null ? formatCurrency(Number(product.precioHoraB)) : 'Sin definir'}
+                    </span>
+                    <span
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold font-mono tabular-nums text-center"
+                      title="Precio C por hora (Especial)"
+                    >
+                      C: {product.precioHoraC != null ? formatCurrency(Number(product.precioHoraC)) : 'Sin definir'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Chips y barra de ocupación */}
@@ -621,6 +661,17 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                                 modelo: product.nombre,
                                 serie: 'S/N',
                                 estado: 'DISPONIBLE',
+                                categoriaId: lote.categoriaId ?? product.categoriaId,
+                                familia: lote.familia ?? product.familia,
+                                subcategoriaId: lote.subcategoriaId,
+                                modalidadRenta: lote.modalidadRenta ?? product.modalidadRenta,
+                                precioRentaDia: lote.precioRentaDia ?? product.precioDiaA,
+                                precioDiaB: lote.precioDiaB ?? product.precioDiaB,
+                                precioDiaC: lote.precioDiaC ?? product.precioDiaC,
+                                precioRentaHora: lote.precioRentaHora ?? product.precioHoraA,
+                                precioHoraB: lote.precioHoraB ?? product.precioHoraB,
+                                precioHoraC: lote.precioHoraC ?? product.precioHoraC,
+                                minimoHoras: lote.minimoHoras ?? product.minimoHoras,
                                 origenEquipo: lote.origenEquipo,
                                 proveedorNombre: lote.proveedorNombre,
                                 precioProveedor: lote.precioProveedor,
@@ -629,7 +680,7 @@ export const ProductBreakdownModal: React.FC<ProductBreakdownModalProps> = ({
                             }
                             className="inline-flex items-center justify-center px-3 py-1.5 text-[11px] font-semibold text-[#1D2B4E] bg-[#EEF2F8] hover:bg-[#DCE2EC]/70 rounded-lg border border-[#DCE2EC] transition-colors self-start sm:self-center"
                           >
-                            Editar origen
+                            Editar unidad (precios / familia / origen)
                           </button>
                         </div>
                       ))}

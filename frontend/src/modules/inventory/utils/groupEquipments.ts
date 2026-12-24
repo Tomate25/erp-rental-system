@@ -4,6 +4,7 @@ import {
   type InventorySummary,
   type ProductUnitsResponse,
   type StatusCounts,
+  type UnitDetail,
   type UnitState,
   calculateOccupancy,
 } from '../types/grouped-inventory.types';
@@ -39,6 +40,7 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
   summary: InventorySummary;
   products: GroupedProduct[];
   unitsMap: Record<string, ProductUnitsResponse>;
+  detailsMap: Record<string, UnitDetail>;
 } {
   const groupsMap = new Map<
     string,
@@ -106,6 +108,21 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
 
   const products: GroupedProduct[] = [];
   const unitsMap: Record<string, ProductUnitsResponse> = {};
+  const detailsMap: Record<string, UnitDetail> = {};
+
+  const extractUnitPricingAndFamily = (eq: Equipment, fallbackFamilia: string) => ({
+    categoriaId: eq.categoriaId,
+    familia: eq.categoria?.nombre || fallbackFamilia,
+    subcategoriaId: eq.subcategoriaId ?? null,
+    modalidadRenta: eq.modalidadRenta,
+    precioRentaDia: eq.precioRentaDia != null ? Number(eq.precioRentaDia) : 0,
+    precioDiaB: eq.precioDiaB != null ? Number(eq.precioDiaB) : null,
+    precioDiaC: eq.precioDiaC != null ? Number(eq.precioDiaC) : null,
+    precioRentaHora: eq.precioRentaHora != null ? Number(eq.precioRentaHora) : null,
+    precioHoraB: eq.precioHoraB != null ? Number(eq.precioHoraB) : null,
+    precioHoraC: eq.precioHoraC != null ? Number(eq.precioHoraC) : null,
+    minimoHoras: eq.minimoHoras != null ? Number(eq.minimoHoras) : null,
+  });
 
   for (const [id, grp] of groupsMap.entries()) {
     const groupCounts: StatusCounts = {
@@ -132,22 +149,57 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
           totalGroupUnits += unitWeight;
         }
 
+        const unitMeta = extractUnitPricingAndFamily(eq, grp.familia);
+        const unitCodigo = eq.codigo || 'S/C';
+        const unitMarca = eq.marca?.nombre || grp.marca;
+        const unitSerie = eq.numeroSerie || 'S/N';
+        const unitCliente =
+          state === 'ALQUILADO' ||
+          (eq.estado as string) === 'DESPACHADO' ||
+          (eq.estado as string) === 'RENTADO'
+            ? firstAssignment?.clienteNombre || 'Cliente Activo'
+            : firstAssignment?.clienteNombre || null;
+
+        detailsMap[eq.id] = {
+          id: eq.id,
+          codigo: unitCodigo,
+          productoNombre: grp.nombre,
+          marca: unitMarca,
+          modelo: eq.modelo,
+          serie: unitSerie,
+          estado: state,
+          tipoControl: 'SERIALIZADO',
+          horometro: eq.horometro,
+          clienteActual: unitCliente ? { id: eq.id, nombre: unitCliente } : null,
+          contratoActual: firstAssignment?.contratoNumero
+            ? {
+                id: eq.id,
+                numero: firstAssignment.contratoNumero,
+                fechaInicio: '',
+                fechaDevolucionPrevista: firstAssignment.fechaDevolucion || 'Indefinido',
+              }
+            : null,
+          historialMantenimiento: [],
+          ...unitMeta,
+          origenEquipo: eq.origenEquipo ?? 'PROPIO',
+          proveedorNombre: eq.proveedorNombre ?? null,
+          precioProveedor:
+            eq.precioProveedor != null ? Number(eq.precioProveedor) : null,
+          disponibleParaRenta: eq.disponibleParaRenta !== false,
+        };
+
         return {
           id: eq.id,
-          codigo: eq.codigo || 'S/C',
-          marca: eq.marca?.nombre || grp.marca,
+          codigo: unitCodigo,
+          marca: unitMarca,
           modelo: eq.modelo,
-          serie: eq.numeroSerie || 'S/N',
+          serie: unitSerie,
           estado: state,
-          clienteAsignado:
-            state === 'ALQUILADO' ||
-            (eq.estado as string) === 'DESPACHADO' ||
-            (eq.estado as string) === 'RENTADO'
-              ? firstAssignment?.clienteNombre || 'Cliente Activo'
-              : firstAssignment?.clienteNombre || null,
+          clienteAsignado: unitCliente,
           contratoNumero: firstAssignment?.contratoNumero ?? null,
           fechaDevolucion: firstAssignment?.fechaDevolucion ?? null,
           horometro: eq.horometro,
+          ...unitMeta,
           origenEquipo: eq.origenEquipo ?? 'PROPIO',
           proveedorNombre: eq.proveedorNombre ?? null,
           precioProveedor:
@@ -235,14 +287,38 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
               estado: a.estado,
             })),
           ),
-          lotes: grp.equipos.map((eq) => ({
-            id: eq.id,
-            codigo: eq.codigo || 'S/C',
-            origenEquipo: eq.origenEquipo ?? 'PROPIO',
-            proveedorNombre: eq.proveedorNombre ?? null,
-            precioProveedor: eq.precioProveedor != null ? Number(eq.precioProveedor) : null,
-            disponibleParaRenta: eq.disponibleParaRenta !== false,
-          })),
+          lotes: grp.equipos.map((eq) => {
+            const unitMeta = extractUnitPricingAndFamily(eq, grp.familia);
+            const lotState = mapLegacyStateToUnitState(eq.estado, eq.cantidadDisponible);
+            detailsMap[eq.id] = {
+              id: eq.id,
+              codigo: eq.codigo || 'S/C',
+              productoNombre: grp.nombre,
+              marca: eq.marca?.nombre || grp.marca,
+              modelo: eq.modelo,
+              serie: eq.numeroSerie || 'S/N',
+              estado: lotState,
+              tipoControl: 'POR_CANTIDAD',
+              horometro: eq.horometro,
+              clienteActual: null,
+              contratoActual: null,
+              historialMantenimiento: [],
+              ...unitMeta,
+              origenEquipo: eq.origenEquipo ?? 'PROPIO',
+              proveedorNombre: eq.proveedorNombre ?? null,
+              precioProveedor: eq.precioProveedor != null ? Number(eq.precioProveedor) : null,
+              disponibleParaRenta: eq.disponibleParaRenta !== false,
+            };
+            return {
+              id: eq.id,
+              codigo: eq.codigo || 'S/C',
+              ...unitMeta,
+              origenEquipo: eq.origenEquipo ?? 'PROPIO',
+              proveedorNombre: eq.proveedorNombre ?? null,
+              precioProveedor: eq.precioProveedor != null ? Number(eq.precioProveedor) : null,
+              disponibleParaRenta: eq.disponibleParaRenta !== false,
+            };
+          }),
         },
       };
     }
@@ -266,8 +342,12 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
       productoId: id,
       nombre: grp.nombre,
       familia: grp.familia,
+      categoriaId: firstEq?.categoriaId,
       marca: grp.marca,
       tarifa: grp.tarifa,
+      modalidadRenta:
+        firstEq?.modalidadRenta ?? (grp.tarifa === 'HORA' ? 'SOLO_HORA' : 'SOLO_DIA'),
+      minimoHoras: firstEq?.minimoHoras != null ? Number(firstEq.minimoHoras) : null,
       tipoControl: grp.tipoControl,
       total: totalGroupUnits,
       porEstado: groupCounts,
@@ -308,5 +388,5 @@ export function buildGroupedDataFromEquipments(equipments: Equipment[]): {
     unidadesBaja: overallCounts.BAJA,
   };
 
-  return { summary, products, unitsMap };
+  return { summary, products, unitsMap, detailsMap };
 }

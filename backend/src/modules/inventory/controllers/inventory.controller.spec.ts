@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { EstadoEquipo } from '@prisma/client';
-import { ROLES_KEY } from '../../auth/decorators/roles.decorator';
+import { ROLES_KEY, STRICT_ROLES_KEY } from '../../auth/decorators/roles.decorator';
 import { InventoryController } from './inventory.controller';
 import { InventoryService } from '../services/inventory.service';
 
@@ -113,5 +113,34 @@ describe('InventoryController', () => {
       ]),
     );
     expect(deleteRoles).toEqual(['ADMIN']);
+  });
+
+  it('permite escritura por permiso personalizado en precios, unidades y creación de categorías/subcategorías, pero mantiene StrictRoles en DELETE', () => {
+    const nonStrictHandlers: Array<keyof InventoryController> = [
+      'updatePricing',
+      'update',
+      'createCategory',
+      'createSubcategory',
+    ];
+    for (const handler of nonStrictHandlers) {
+      const method = Object.getOwnPropertyDescriptor(
+        InventoryController.prototype,
+        handler,
+      )?.value as object;
+      expect(Reflect.getMetadata(STRICT_ROLES_KEY, method)).toBeUndefined();
+    }
+
+    const strictHandlers: Array<keyof InventoryController> = [
+      'removeCategory',
+      'removeSubcategory',
+      'removeBrand',
+    ];
+    for (const handler of strictHandlers) {
+      const method = Object.getOwnPropertyDescriptor(
+        InventoryController.prototype,
+        handler,
+      )?.value as object;
+      expect(Reflect.getMetadata(STRICT_ROLES_KEY, method)).toBe(true);
+    }
   });
 });

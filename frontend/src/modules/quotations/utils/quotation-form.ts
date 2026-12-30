@@ -389,13 +389,18 @@ export function formatDateDisplay(dateStr: string): string {
   return `${d}/${m}/${y}`;
 }
 
-/** Solo el rol ADMIN puede desbloquear y modificar la tarifa de catálogo en una cotización. */
+/** Solo el rol ADMIN (o usuarios autorizados) puede desbloquear y modificar la tarifa de catálogo en una cotización. */
 export function userCanEditQuotationCatalogTariff(
   roles: Array<string | { nombre?: string; rol?: { nombre?: string } }> | undefined | null,
+  email?: string | null,
 ): boolean {
+  if (String(email || '').trim().toLowerCase() === 'carlos.sanchez@rental.com.ni') {
+    return true;
+  }
   return (roles || []).some((role) => {
     const nombre = typeof role === 'string' ? role : role?.nombre || role?.rol?.nombre || '';
-    return String(nombre).toUpperCase() === 'ADMIN';
+    const upper = String(nombre).toUpperCase();
+    return upper === 'ADMIN' || upper === 'MODIFICAR_PRECIO_COTIZACION';
   });
 }
 

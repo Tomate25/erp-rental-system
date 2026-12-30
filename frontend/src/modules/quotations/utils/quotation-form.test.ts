@@ -541,11 +541,15 @@ describe('prepareQuotationSubmit (lo que hace handleSubmit antes de llamar a la 
 });
 
 describe('tarifa de catálogo en cotizaciones', () => {
-  it('solo ADMIN puede editar la tarifa de inventario', () => {
+  it('ADMIN, MODIFICAR_PRECIO_COTIZACION y carlos.sanchez@rental.com.ni pueden editar la tarifa de inventario', () => {
     expect(userCanEditQuotationCatalogTariff(['ADMIN'])).toBe(true);
     expect(userCanEditQuotationCatalogTariff([{ nombre: 'ADMIN' }])).toBe(true);
+    expect(userCanEditQuotationCatalogTariff(['MODIFICAR_PRECIO_COTIZACION'])).toBe(true);
+    expect(userCanEditQuotationCatalogTariff(['COMERCIAL'], 'carlos.sanchez@rental.com.ni')).toBe(true);
+    expect(userCanEditQuotationCatalogTariff(['COMERCIAL'], 'CARLOS.SANCHEZ@RENTAL.COM.NI')).toBe(true);
     expect(userCanEditQuotationCatalogTariff(['GERENTE'])).toBe(false);
     expect(userCanEditQuotationCatalogTariff(['COMERCIAL'])).toBe(false);
+    expect(userCanEditQuotationCatalogTariff(['COMERCIAL'], 'yessel.cerpas@rental.com.ni')).toBe(false);
     expect(userCanEditQuotationCatalogTariff(['SUPERADMIN'])).toBe(false);
   });
 

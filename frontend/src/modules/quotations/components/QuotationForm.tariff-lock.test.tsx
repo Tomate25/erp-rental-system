@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
     id: 'user-admin',
     nombre: 'Administrador Principal',
     roles: [{ nombre: 'ADMIN' }] as Array<{ nombre: string } | string>,
+  } as {
+    id: string;
+    email?: string;
+    nombre: string;
+    roles: Array<{ nombre: string } | string>;
   },
 }));
 
@@ -188,6 +193,47 @@ describe('QuotationForm — bloqueo de tarifa por rol', () => {
     expect(html).toContain('Traslado especial');
     expect(html).toMatch(/aria-label="Tarifa"[^>]*value="500"|value="500"[^>]*aria-label="Tarifa"/);
     expect(html).not.toMatch(/aria-label="Tarifa"[^>]*readOnly|readOnly=""[^>]*aria-label="Tarifa"/);
+  });
+
+  it('permite a ADMIN y a carlos.sanchez@rental.com.ni editar tarifas en EN_REVISION y muestra Guardar cambios', () => {
+    mocks.currentUser = {
+      id: 'user-carlos',
+      email: 'carlos.sanchez@rental.com.ni',
+      nombre: 'Carlos Juan Sánchez Ríos',
+      roles: [{ nombre: 'ADMIN' }],
+    };
+
+    const html = renderToStaticMarkup(
+      <QuotationForm
+        initialData={quotationWithCatalogItem(EstadoCotizacionValues.EN_REVISION, 'user-yessel')}
+        onCancel={() => {}}
+        onSubmitSuccess={() => {}}
+      />,
+    );
+
+    expect(html).not.toMatch(/aria-label="Tarifa"[^>]*readOnly|readOnly=""[^>]*aria-label="Tarifa"/);
+    expect(html).toContain('Guardar cambios');
+    expect(html).toContain('Autorizar Cotización');
+  });
+
+  it('mantiene bloqueada la tarifa en EN_REVISION para un rol COMERCIAL distinto', () => {
+    mocks.currentUser = {
+      id: 'user-yessel',
+      email: 'yessel.cerpas@rental.com.ni',
+      nombre: 'Yessel Cerpas',
+      roles: [{ nombre: 'COMERCIAL' }],
+    };
+
+    const html = renderToStaticMarkup(
+      <QuotationForm
+        initialData={quotationWithCatalogItem(EstadoCotizacionValues.EN_REVISION, 'user-yessel')}
+        onCancel={() => {}}
+        onSubmitSuccess={() => {}}
+      />,
+    );
+
+    expect(html).toMatch(/aria-label="Tarifa"[^>]*readOnly|readOnly=""[^>]*aria-label="Tarifa"/);
+    expect(html).not.toContain('Guardar cambios');
   });
 });
 

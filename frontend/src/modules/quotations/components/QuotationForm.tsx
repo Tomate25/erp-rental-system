@@ -88,7 +88,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     typeof r === 'string' ? r : r?.nombre || r?.rol?.nombre || ''
   );
   const canAuthorizeSpecialPrice = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
-  const canEditCatalogTariff = userCanEditQuotationCatalogTariff(userRoles);
+  const canEditCatalogTariff = userCanEditQuotationCatalogTariff(userRoles, currentUser?.email);
   const canApproveInternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN'].includes(r));
   const isAdvisorOnly = userRoles.includes('COMERCIAL') && !canApproveInternal;
   const canConfirmAnyExternal = userRoles.some((r) => ['ADMIN', 'GERENTE', 'SUPERADMIN', 'OPERACIONES', 'INVENTARIO'].includes(r));
@@ -105,9 +105,16 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
 
   const maxVersionInHistory = versionHistory.length > 0 ? Math.max(...versionHistory.map(v => v.version)) : versionNumber;
   const isLatestVersion = versionHistory.length === 0 || (versionHistory[0]?.id === activeQuoteId && versionNumber >= maxVersionInHistory);
+  const canEditInReview = Boolean(
+    isEditMode &&
+      isLatestVersion &&
+      estadoActual === EstadoCotizacionValues.EN_REVISION &&
+      canEditCatalogTariff,
+  );
   const isFormEditable =
     canMutateCurrent &&
     (isModificationMode ||
+      canEditInReview ||
       (isLatestVersion &&
         (!isEditMode ||
           estadoActual === EstadoCotizacionValues.BORRADOR ||
@@ -1072,7 +1079,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       setError('Debes definir el día de inicio y una cantidad válida de días de renta.');
       return;
     }
-    if (fechaInicioRenta && fechaInicioRenta < todayStr) {
+    if (fechaInicioRenta && fechaInicioRenta < todayStr && (!isEditMode || fechaInicioRenta !== initialStart)) {
       setError('La fecha de inicio de la renta no puede ser anterior a la fecha actual.');
       return;
     }
@@ -1113,7 +1120,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
       promocionNombre: promocionNombre || undefined,
       descuentoPromocional: descuentoPromocional || undefined,
       estado: estadoFinal,
-      asesorId: currentUser?.id || undefined,
+      asesorId:
+        isEditMode && (initialData?.asesorId || initialData?.asesor?.id)
+          ? (initialData?.asesorId || initialData?.asesor?.id)
+          : (currentUser?.id || undefined),
       items,
     }, periodAvailability);
     if (!prepared.ok) {
@@ -1182,9 +1192,93 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
     }
   };
 
+  // Guardar cambios de tarifa/precio directamente en EN_REVISION sin crear nueva versión
+  const saveInReviewChanges = async (showSuccessMessage = true): Promise<boolean> => {
+    if (!activeQuoteId) return false;
+    if (!clienteId) {
+      setError('Debes seleccionar un cliente.');
+      return false;
+    }
+    if (items.length === 0) {
+      setError('Debes agregar al menos un ítem a la cotización.');
+      return false;
+    }
+    if (!fechaInicioRenta || !fechaFinRenta || !diasRenta || diasRenta <= 0) {
+      setError('Debes definir el día de inicio y una cantidad válida de días de renta.');
+      return false;
+    }
+    if (fechaInicioRenta < todayStr && fechaInicioRenta !== initialStart) {
+      setError('La fecha de inicio de la renta no puede ser anterior a la fecha actual.');
+      return false;
+    }
+    if (hasPromoMinDaysError) {
+      setError(
+        `No es posible guardar: el combo "${promocionNombre || 'seleccionado'}" requiere mínimo ${promoMinDays} días de renta (período actual: ${diasRenta} ${diasRenta === 1 ? 'día' : 'días'}). Ajusta el Período de Renta o quita la promoción.`,
+      );
+      return false;
+    }
+    if (hasAvailabilityErrors) {
+      setError(`No es posible guardar: ${availabilityErrors[0].message}`);
+      return false;
+    }
+
+    const originalAsesorId = initialData?.asesorId || initialData?.asesor?.id || currentUser?.id || undefined;
+    const prepared = prepareQuotationSubmit({
+      clienteId,
+      proyecto,
+      atencion,
+      telefono,
+      email,
+      referencia,
+      condiciones,
+      validezDias,
+      fechaInicioRenta,
+      fechaFinRenta,
+      descuento: descuentoGlobalMonto,
+      subtotal,
+      aplicaIva,
+      iva,
+      total,
+      promocionId: promocionId || undefined,
+      promocionNombre: promocionNombre || undefined,
+      descuentoPromocional: descuentoPromocional || undefined,
+      estado: EstadoCotizacionValues.EN_REVISION,
+      asesorId: originalAsesorId,
+      items,
+    }, periodAvailability);
+    if (!prepared.ok) {
+      setError(prepared.error);
+      return false;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    try {
+      await updateQuotation(activeQuoteId, prepared.payload);
+      if (showSuccessMessage) {
+        if (numeroCotizacion) {
+          await fetchVersionHistory(numeroCotizacion);
+        }
+        setVersionSuccessMsg('Cambios de tarifa y totales guardados en la cotización. Ya puedes autorizarla.');
+      }
+      return true;
+    } catch (err: any) {
+      setError(serverErrorMessage(err, 'Error al guardar los cambios de la cotización'));
+      return false;
+    } finally {
+      if (showSuccessMessage) {
+        setIsLoading(false);
+      }
+    }
+  };
+
   // Aprobación Interna (Supervisión / Gerencia): marca automáticamente como enviada al cliente
   const handleApproveInternal = async () => {
     if (!activeQuoteId) return;
+    if (canEditInReview) {
+      const saved = await saveInReviewChanges(false);
+      if (!saved) return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -1708,11 +1802,29 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                 </h3>
                 <p className="text-xs text-[#686B76] mt-0.5">
                   Verifica el cliente, total, descuentos y tarifas especiales antes de autorizar el envío al cliente.
+                  {canEditInReview && (
+                    <span className="block text-[#1D2B4E] font-medium mt-0.5">
+                      Puedes ajustar la tarifa de los equipos directamente y guardar cambios o autorizar.
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canEditInReview && (
+                <button
+                  type="button"
+                  onClick={() => void saveInReviewChanges(true)}
+                  disabled={isLoading || hasAvailabilityErrors || hasPromoMinDaysError}
+                  className="btn-precision-outline text-xs py-2 px-3.5 cursor-pointer disabled:opacity-50"
+                  title="Guardar ajustes de tarifa y totales manteniendo la cotización en revisión"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>Guardar cambios</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleApproveInternal}
@@ -3570,6 +3682,46 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({
                     ? `Enviar a Autorización (v${versionNumber + 1})`
                     : 'Solicitar Autorización'}
               </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!showEditableActions && canEditInReview && (
+        <div className="border-t border-[#E5E8EE] bg-[#F8FAFC] px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center justify-between sm:justify-start gap-4">
+            <div>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#686B76] block">
+                Total Cotizado
+              </span>
+              <span className="text-base sm:text-lg font-bold text-[#1D2B4E] font-mono tabular-nums">
+                {formatCurrency(total)}
+              </span>
+            </div>
+            <div className="text-xs text-[#686B76] border-l border-[#DCE2EC] pl-4 tabular-nums">
+              <div>{items.length} {items.length === 1 ? 'ítem' : 'ítems'}</div>
+              <div>{diasRenta > 0 ? `${diasRenta} ${diasRenta === 1 ? 'día' : 'días'}` : 'Sin período'}</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void saveInReviewChanges(true)}
+              disabled={isLoading || hasAvailabilityErrors || hasPromoMinDaysError}
+              className="btn-precision-outline text-xs py-2.5 px-4 cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              <span>Guardar cambios</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleApproveInternal}
+              disabled={isLoading || hasAvailabilityErrors || hasPromoMinDaysError}
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Autorizar Cotización</span>
             </button>
           </div>
         </div>

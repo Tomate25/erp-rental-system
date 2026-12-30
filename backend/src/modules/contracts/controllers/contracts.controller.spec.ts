@@ -18,6 +18,7 @@ describe('ContractsController', () => {
     findAll: jest.Mock;
     findOne: jest.Mock;
     openContract: jest.Mock;
+    rescheduleContractDates: jest.Mock;
     finalizeContract: jest.Mock;
   };
 
@@ -28,6 +29,7 @@ describe('ContractsController', () => {
       findAll: jest.fn(),
       findOne: jest.fn(),
       openContract: jest.fn(),
+      rescheduleContractDates: jest.fn(),
       finalizeContract: jest.fn(),
     };
     const module: TestingModule = await Test.createTestingModule({
@@ -168,6 +170,35 @@ describe('ContractsController', () => {
       undefined,
     );
 
+  });
+
+  it('rescheduleContractDates delegates to service and returns updated range message', async () => {
+    const updated = {
+      id: contratoId,
+      codigo: 'CTR-2026-0001',
+      fechaInicio: new Date('2026-12-29T12:00:00.000Z'),
+      fechaFin: new Date('2027-01-03T12:00:00.000Z'),
+    };
+    contractsService.rescheduleContractDates.mockResolvedValue(updated);
+
+    const dto = {
+      fechaInicio: '2026-12-29',
+      fechaFin: '2027-01-03',
+      motivo: 'Equipo salió ayer',
+    };
+    await expect(
+      controller.rescheduleContractDates(contratoId, dto, empresaId, usuarioId),
+    ).resolves.toEqual({
+      success: true,
+      message: 'Fechas del contrato CTR-2026-0001 actualizadas (2026-12-29 → 2027-01-03)',
+      data: updated,
+    });
+    expect(contractsService.rescheduleContractDates).toHaveBeenCalledWith(
+      contratoId,
+      dto,
+      empresaId,
+      usuarioId,
+    );
   });
 
   it('finalizeContract marks the contract as FINALIZADO', async () => {

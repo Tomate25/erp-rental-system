@@ -21,6 +21,7 @@ import {
 } from '../utils/cutPricing';
 import { horasPorDiaSugeridas, resolverHorasPactadas } from '../utils/hourly-package';
 import { isContractContado } from '../utils/contractCondition';
+import { shiftIsoDate } from '../utils/contractReschedule';
 import { serverErrorMessage } from '../../../shared/utils/errors';
 
 interface ContractOpenModalProps {
@@ -58,9 +59,8 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
 }) => {
   const todayStr = useMemo(() => getTodayStr(), []);
 
-  // Período de vigencia: si proviene de cotización, está 100% pactado y bloqueado
+  // Período de vigencia: editable incluso si proviene de cotización (la cotización original queda intacta)
   const isFromQuote = Boolean(contract.cotizacion || contract.cotizacionId);
-  const isDatesLocked = isFromQuote;
 
   const fechaInicioCotizada = useMemo(() => {
     return (
@@ -78,8 +78,6 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
     );
   }, [contract.cotizacion, contract.fechaFin, fechaInicioCotizada]);
 
-  const fechasCotizadas = isFromQuote;
-
   // Condición de Pago: CONTADO vs CREDITO (heredada de la cotización por defecto)
   const initialIsContado = useMemo(() => isContractContado(contract), [contract]);
   const hasQuotedCondition = isFromQuote;
@@ -92,6 +90,7 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
   // 1. Fechas de vigencia
   const [fechaInicio, setFechaInicio] = useState<string>(fechaInicioCotizada);
   const [fechaFin, setFechaFin] = useState<string>(fechaFinCotizada);
+  const [keepDurationOnStartChange, setKeepDurationOnStartChange] = useState<boolean>(true);
 
   // 2. Depósito de garantía
   const quotedDeposito = useMemo(() => {
@@ -194,9 +193,22 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
     return calendarDays(new Date(fechaInicioCotizada), new Date(fechaFinCotizada));
   }, [fechaInicioCotizada, fechaFinCotizada]);
 
+  const fechasAjustadasVsCotizacion =
+    isFromQuote && (fechaInicio !== fechaInicioCotizada || fechaFin !== fechaFinCotizada);
+  const sameDurationAsQuote =
+    isFromQuote && duracionCotizadaDias > 0 && diffDiasTotal === duracionCotizadaDias;
+
+  const handleFechaInicioChange = (nextStart: string) => {
+    if (keepDurationOnStartChange && nextStart && diffDiasTotal > 0) {
+      const shiftedEnd = shiftIsoDate(nextStart, diffDiasTotal);
+      if (shiftedEnd) setFechaFin(shiftedEnd);
+    }
+    setFechaInicio(nextStart);
+  };
+
   // Monto total del contrato proyectado
   const totalAmount = useMemo(() => {
-    if (contract.cotizacion?.total && (fechasCotizadas || diffDiasTotal === duracionCotizadaDias)) {
+    if (contract.cotizacion?.total && sameDurationAsQuote) {
       return Number(contract.cotizacion.total);
     }
     if (dailyRate && diffDiasTotal > 0) {
@@ -206,7 +218,7 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
       return Number(contract.cotizacion.total);
     }
     return 0;
-  }, [contract.cotizacion, fechasCotizadas, diffDiasTotal, duracionCotizadaDias, dailyRate]);
+  }, [contract.cotizacion, sameDurationAsQuote, diffDiasTotal, dailyRate]);
 
   // Proyección de cortes
   const projectedCortes = useMemo(() => {
@@ -407,71 +419,64 @@ export const ContractOpenModal: React.FC<ContractOpenModalProps> = ({
 
           {/* Bloque 2: Fechas de Vigencia y Duración */}
           <div className="bg-neutral-50/70 border border-neutral-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-black text-neutral-950 uppercase tracking-wide flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-neutral-700" />
                 1. Vigencia y Período del Servicio
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-mono font-bold text-neutral-950 bg-white px-2.5 py-0.5 rounded border border-neutral-300">
                   {diffDiasTotal} días de servicio
                 </span>
-                {isDatesLocked && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-white text-neutral-900 border border-neutral-300 font-mono flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-neutral-700" />
-                    Pactado en Cotización
+                {isFromQuote && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-white text-neutral-700 border border-neutral-300 font-mono">
+                    Cotizado: {fechaInicioCotizada} – {fechaFinCotizada} ({duracionCotizadaDias}d)
                   </span>
                 )}
               </div>
             </div>
 
-            {isDatesLocked ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="bg-white border border-neutral-300 rounded-lg p-3">
-                  <span className="text-[10px] font-bold text-neutral-600 uppercase tracking-wide block flex items-center gap-1.5">
-                    <Lock className="w-3 h-3 text-neutral-500" /> Fecha de Inicio (Pactada)
-                  </span>
-                  <span className="text-sm font-bold font-mono text-neutral-950 block mt-1">
-                    {formatDate(new Date(`${fechaInicio}T12:00:00`))}
-                  </span>
-                  <span className="text-[10px] text-neutral-500 font-mono block mt-0.5">{fechaInicio}</span>
-                </div>
-
-                <div className="bg-white border border-neutral-300 rounded-lg p-3">
-                  <span className="text-[10px] font-bold text-neutral-600 uppercase tracking-wide block flex items-center gap-1.5">
-                    <Lock className="w-3 h-3 text-neutral-500" /> Fecha de Finalización (Pactada)
-                  </span>
-                  <span className="text-sm font-bold font-mono text-neutral-950 block mt-1">
-                    {formatDate(new Date(`${fechaFin}T12:00:00`))}
-                  </span>
-                  <span className="text-[10px] text-neutral-500 font-mono block mt-0.5">{fechaFin}</span>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="text-[11px] font-bold text-neutral-900 uppercase tracking-wide block mb-1">
+                  Fecha de Inicio (puede ser anterior a hoy):
+                </label>
+                <input
+                  type="date"
+                  value={fechaInicio}
+                  onChange={(e) => handleFechaInicioChange(e.target.value)}
+                  className="w-full bg-white border border-neutral-300 rounded-lg px-3 py-2 text-xs font-bold text-neutral-950 focus:outline-none focus:border-neutral-900"
+                />
               </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-[11px] font-bold text-neutral-900 uppercase tracking-wide block mb-1">
-                    Fecha de Inicio:
-                  </label>
-                  <input
-                    type="date"
-                    value={fechaInicio}
-                    onChange={(e) => setFechaInicio(e.target.value)}
-                    className="w-full bg-white border border-neutral-300 rounded-lg px-3 py-2 text-xs font-bold text-neutral-950 focus:outline-none focus:border-neutral-900"
-                  />
-                </div>
 
-                <div>
-                  <label className="text-[11px] font-bold text-neutral-900 uppercase tracking-wide block mb-1">
-                    Fecha de Finalización:
-                  </label>
-                  <input
-                    type="date"
-                    value={fechaFin}
-                    onChange={(e) => setFechaFin(e.target.value)}
-                    className="w-full bg-white border border-neutral-300 rounded-lg px-3 py-2 text-xs font-bold text-neutral-950 focus:outline-none focus:border-neutral-900"
-                  />
-                </div>
+              <div>
+                <label className="text-[11px] font-bold text-neutral-900 uppercase tracking-wide block mb-1">
+                  Fecha de Finalización:
+                </label>
+                <input
+                  type="date"
+                  value={fechaFin}
+                  onChange={(e) => setFechaFin(e.target.value)}
+                  className="w-full bg-white border border-neutral-300 rounded-lg px-3 py-2 text-xs font-bold text-neutral-950 focus:outline-none focus:border-neutral-900"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={keepDurationOnStartChange}
+                onChange={(e) => setKeepDurationOnStartChange(e.target.checked)}
+                className="rounded border-neutral-400"
+              />
+              Desplazar fin automáticamente al cambiar el inicio (mantener {Math.max(1, diffDiasTotal)} día(s))
+            </label>
+
+            {fechasAjustadasVsCotizacion && (
+              <div className="px-3 py-2 rounded-lg text-[11px] font-medium border bg-blue-50/70 border-blue-200 text-[#1D2B4E]">
+                {sameDurationAsQuote
+                  ? 'Corrimiento de fechas: mantiene la misma duración y el monto exacto cotizado. La cotización original permanece intacta.'
+                  : `Cambio de duración (${duracionCotizadaDias}d → ${diffDiasTotal}d): el monto se recalcula con la tarifa diaria del contrato. La cotización original permanece intacta.`}
               </div>
             )}
           </div>

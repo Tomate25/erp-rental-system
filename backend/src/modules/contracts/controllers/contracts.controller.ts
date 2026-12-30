@@ -22,6 +22,7 @@ import {
   UpdateCorteDto,
   ExtendContractDto,
   ConsolidateCortesDto,
+  RescheduleContractDatesDto,
 } from '../dto/create-corte.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
@@ -138,6 +139,27 @@ export class ContractsController {
     return {
       success: true,
       message: `Contrato ${data.codigo} ampliado exitosamente hasta ${new Date(data.fechaFin).toISOString().slice(0, 10)}`,
+      data,
+    };
+  }
+
+  @Patch(':id/fechas')
+  @Roles('ADMIN', 'GERENTE', 'COMERCIAL')
+  async rescheduleContractDates(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RescheduleContractDatesDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.contractsService.rescheduleContractDates(
+      id,
+      dto,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: `Fechas del contrato ${data.codigo} actualizadas (${new Date(data.fechaInicio).toISOString().slice(0, 10)} → ${new Date(data.fechaFin).toISOString().slice(0, 10)})`,
       data,
     };
   }

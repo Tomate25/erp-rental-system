@@ -8,6 +8,7 @@ import { ContractForm } from '../components/ContractForm';
 import { ContractPrintView } from '../components/ContractPrintView';
 import { ContractCortesModal } from '../components/ContractCortesModal';
 import { ContractOpenModal } from '../components/ContractOpenModal';
+import { RescheduleContractDatesModal } from '../components/RescheduleContractDatesModal';
 import { SwapEquipmentModal } from '../../operations/components/SwapEquipmentModal';
 import { isContractContado } from '../utils/contractCondition';
 import { parseHistoricalContractMeta, isHistoricalContado } from '../utils/historicalContractMeta';
@@ -17,7 +18,7 @@ import { formatEquipmentFullName } from '../../../shared/utils/equipment-descrip
 import { serverErrorMessage } from '../../../shared/utils/errors';
 import {
   FileText, Plus, Search, ShieldCheck, X, Printer, Users, Key, Clock,
-  CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight, CalendarPlus,
+  CheckCircle, Flag, ArrowLeftRight, AlertTriangle, ArrowRight, CalendarPlus, CalendarClock,
   XCircle, Archive, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
 } from 'lucide-react';
 import { getStoredUser } from '../../../shared/utils/auth-storage';
@@ -75,6 +76,7 @@ export const ContractsPage: React.FC = () => {
   const [contractToPrint, setContractToPrint] = useState<Contract | null>(null);
   const [selectedContractForCortes, setSelectedContractForCortes] = useState<{ contract: Contract; mode: 'cortes' | 'extend' } | null>(null);
   const [selectedContractForOpen, setSelectedContractForOpen] = useState<Contract | null>(null);
+  const [selectedContractForReschedule, setSelectedContractForReschedule] = useState<Contract | null>(null);
   const [selectedContractForSwap, setSelectedContractForSwap] = useState<Contract | null>(null);
   const [contractToFinalize, setContractToFinalize] = useState<Contract | null>(null);
   const [isFinalizing, setIsFinalizing] = useState(false);
@@ -466,9 +468,14 @@ export const ContractsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Indicadores operativos de cierre manual, ampliaciones y sustituciones */}
-                {!hist && (ops.todosDevueltos || ops.sustituciones.length > 0 || (c.ampliaciones && c.ampliaciones.length > 0)) && (
+                {/* Indicadores operativos de cierre manual, ampliaciones, ajustes de fechas y sustituciones */}
+                {!hist && (ops.todosDevueltos || ops.sustituciones.length > 0 || (c.ampliaciones && c.ampliaciones.length > 0) || (c.reprogramaciones && c.reprogramaciones.length > 0)) && (
                   <div className="flex flex-wrap gap-1.5">
+                    {c.reprogramaciones && c.reprogramaciones.length > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-[#1D2B4E] border border-slate-300">
+                        <CalendarClock className="w-3 h-3 text-[#1D2B4E]" /> Fechas ajustadas ({c.reprogramaciones.length})
+                      </span>
+                    )}
                     {c.ampliaciones && c.ampliaciones.length > 0 && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#1D2B4E] border border-[#1A73E8]/30">
                         <CalendarPlus className="w-3 h-3 text-[#1A73E8]" /> Ampliado +{totalExtendedDays(c)}d
@@ -570,21 +577,31 @@ export const ContractsPage: React.FC = () => {
               <div className="border-t border-[#E5E8EE] pt-3 mt-4 flex flex-col gap-2">
                 {!hist && (
                   c.estado === 'SIN_ABRIR' ? (
-                    <button
-                      onClick={() => setSelectedContractForOpen(c)}
-                      className={`text-white text-xs py-2 w-full flex items-center justify-center gap-1.5 shadow-xs font-black cursor-pointer rounded-xl transition-all ${
-                        isContractContado(c)
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-[#1A73E8] hover:bg-[#1557B0]'
-                      }`}
-                    >
-                      <Key className="w-3.5 h-3.5" />
-                      {isContractContado(c)
-                        ? 'Abrir Contrato (Contado)'
-                        : 'Abrir Contrato (Crédito)'}
-                    </button>
-                  ) : (
                     <div className="flex gap-2">
+                      <button
+                        onClick={() => setSelectedContractForOpen(c)}
+                        className={`text-white text-xs py-2 flex-1 flex items-center justify-center gap-1.5 shadow-xs font-black cursor-pointer rounded-xl transition-all ${
+                          isContractContado(c)
+                            ? 'bg-emerald-600 hover:bg-emerald-700'
+                            : 'bg-[#1A73E8] hover:bg-[#1557B0]'
+                        }`}
+                      >
+                        <Key className="w-3.5 h-3.5" />
+                        {isContractContado(c)
+                          ? 'Abrir (Contado)'
+                          : 'Abrir (Crédito)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedContractForReschedule(c)}
+                        className="text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#1D2B4E]/25 bg-white text-[#1D2B4E] hover:bg-[#EEF2F8] transition-all cursor-pointer"
+                        title="Ajustar o reprogramar fechas del período (no es ampliación)"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" /> Fechas
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
                       <button
                         onClick={() => setSelectedContractForCortes({ contract: c, mode: 'cortes' })}
                         className="btn-precision-primary bg-[#1A73E8] hover:bg-[#1557B0] text-xs py-2 flex-1 flex items-center justify-center gap-1.5 shadow-xs font-bold"
@@ -592,14 +609,24 @@ export const ContractsPage: React.FC = () => {
                         Cortes
                       </button>
                       {c.estado === 'ACTIVO' && !ops.todosDevueltos && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedContractForCortes({ contract: c, mode: 'extend' })}
-                          className="text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#D99B00] bg-[#FFFDF5] text-[#1D2B4E] hover:bg-[#FFF5D6] transition-all cursor-pointer shadow-xs"
-                          title="Ampliar plazo del contrato, agregar nuevos cortes y actualizar Operaciones"
-                        >
-                          <CalendarPlus className="w-3.5 h-3.5 text-[#D99B00]" /> Ampliar
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedContractForReschedule(c)}
+                            className="text-xs py-2 px-2.5 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#1D2B4E]/25 bg-white text-[#1D2B4E] hover:bg-[#EEF2F8] transition-all cursor-pointer"
+                            title="Ajustar o reprogramar fechas del período (no es ampliación)"
+                          >
+                            <CalendarClock className="w-3.5 h-3.5" /> Fechas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedContractForCortes({ contract: c, mode: 'extend' })}
+                            className="text-xs py-2 px-3 flex items-center justify-center gap-1 font-bold rounded-xl border border-[#D99B00] bg-[#FFFDF5] text-[#1D2B4E] hover:bg-[#FFF5D6] transition-all cursor-pointer shadow-xs"
+                            title="Ampliar plazo del contrato, agregar nuevos cortes y actualizar Operaciones"
+                          >
+                            <CalendarPlus className="w-3.5 h-3.5 text-[#D99B00]" /> Ampliar
+                          </button>
+                        </>
                       )}
                       {c.estado === 'ACTIVO' && (
                         <button
@@ -716,6 +743,30 @@ export const ContractsPage: React.FC = () => {
             loadContracts();
             setActiveTab('ACTIVO');
           }}
+        />
+      )}
+
+      {selectedContractForReschedule && (
+        <RescheduleContractDatesModal
+          contract={selectedContractForReschedule}
+          onClose={() => setSelectedContractForReschedule(null)}
+          onSuccess={(updated) => {
+            setSelectedContractForReschedule(null);
+            setActionNotice({
+              type: 'success',
+              text: `Fechas de ${updated.codigo} actualizadas (${formatDate(updated.fechaInicio)} → ${formatDate(updated.fechaFinPactada || updated.fechaFin)}).`,
+            });
+            loadContracts();
+          }}
+          onSwitchToExtend={
+            selectedContractForReschedule.estado === 'ACTIVO'
+              ? () => {
+                  const target = selectedContractForReschedule;
+                  setSelectedContractForReschedule(null);
+                  setSelectedContractForCortes({ contract: target, mode: 'extend' });
+                }
+              : undefined
+          }
         />
       )}
 
@@ -869,6 +920,38 @@ export const ContractsPage: React.FC = () => {
                         </div>
                         {amp.motivo && (
                           <p className="text-[11px] text-[#37474F]">{amp.motivo}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Historial de Ajustes / Reprogramaciones de Fechas */}
+              {(selectedContractForDetail.reprogramaciones || []).length > 0 && (
+                <div>
+                  <h4 className="font-black text-[#1D2B4E] uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                    <CalendarClock className="w-3.5 h-3.5 text-[#1D2B4E]" />
+                    Historial de Ajustes de Fechas ({selectedContractForDetail.reprogramaciones?.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {(selectedContractForDetail.reprogramaciones || []).map((rep) => (
+                      <div key={rep.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#1D2B4E] text-[11px]">
+                            {rep.fechaInicioAnterior ? formatDate(rep.fechaInicioAnterior) : '—'}–{rep.fechaFinAnterior ? formatDate(rep.fechaFinAnterior) : '—'}
+                            {' → '}
+                            {rep.fechaInicioNueva ? formatDate(rep.fechaInicioNueva) : '—'}–{rep.fechaFinNueva ? formatDate(rep.fechaFinNueva) : '—'}
+                          </span>
+                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700">
+                            {rep.diasAnteriores}d → {rep.diasNuevos}d
+                            {rep.desplazamientoDias !== 0
+                              ? ` (${rep.desplazamientoDias > 0 ? `+${rep.desplazamientoDias}` : rep.desplazamientoDias}d)`
+                              : ''}
+                          </span>
+                        </div>
+                        {rep.motivo && (
+                          <p className="text-[11px] text-[#37474F]">{rep.motivo}</p>
                         )}
                       </div>
                     ))}

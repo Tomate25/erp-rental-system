@@ -654,20 +654,34 @@ describe('ContractsService inventory integrity', () => {
         findUniqueOrThrow: jest.fn().mockResolvedValue(quotedContract),
       };
 
-      await expect(service.openContract(
-        'contract-id', 10, 'company-id', 'user-id', 3,
-        '2026-09-25', '2026-10-20',
-      )).rejects.toThrow('Las fechas del contrato deben respetar el período pactado');
-      expect(tx.contrato.update).not.toHaveBeenCalled();
-
       await service.openContract('contract-id', 10, 'company-id', 'user-id', 9, '2026-09-25');
       expect(tx.contrato.update).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({
           fechaInicio: new Date('2026-09-25T12:00:00.000Z'),
           fechaFin: new Date('2026-10-17T12:00:00.000Z'),
+          fechaFinPactada: new Date('2026-10-17T12:00:00.000Z'),
         }),
       }));
       expect(tx.corteFacturacion.create).toHaveBeenCalledTimes(3);
+
+      tx.contrato.update.mockClear();
+      tx.corteFacturacion.create.mockClear();
+      await service.openContract(
+        'contract-id', 10, 'company-id', 'user-id', 3,
+        '2026-09-28', '2026-10-20',
+      );
+      expect(tx.contrato.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          fechaInicio: new Date('2026-09-28T12:00:00.000Z'),
+          fechaFin: new Date('2026-10-20T12:00:00.000Z'),
+          fechaFinPactada: new Date('2026-10-20T12:00:00.000Z'),
+        }),
+      }));
+      const createdTotal = tx.corteFacturacion.create.mock.calls.reduce(
+        (sum: number, call: any) => sum + Number(call[0].data.monto),
+        0,
+      );
+      expect(createdTotal).toBe(3000);
     });
 
     it('creates direct contract with hourly equipment calculating horasPactadas from horasPorDia and duration', async () => {

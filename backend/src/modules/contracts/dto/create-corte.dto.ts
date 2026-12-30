@@ -159,3 +159,18 @@ export class ConsolidateCortesDto {
   @ArrayMaxSize(120)
   corteIds?: string[];
 }
+
+export class RescheduleContractDatesDto {
+  @IsDateString({ strict: true }, { message: 'La nueva fecha de inicio debe ser una fecha válida' })
+  @IsNotEmpty({ message: 'La nueva fecha de inicio es requerida' })
+  fechaInicio: string;
+
+  @IsDateString({ strict: true }, { message: 'La nueva fecha de finalización debe ser una fecha válida' })
+  @IsNotEmpty({ message: 'La nueva fecha de finalización es requerida' })
+  fechaFin: string;
+
+  @IsString()
+  @MaxLength(500, { message: 'El motivo no puede superar 500 caracteres' })
+  @IsOptional()
+  motivo?: string;
+}

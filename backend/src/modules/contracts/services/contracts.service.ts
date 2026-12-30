@@ -17,8 +17,10 @@ import {
 import {
   ExtendContractDto,
   HorasPorDiaItemDto,
+  RescheduleContractDatesDto,
   UpdateCorteDto,
 } from '../dto/create-corte.dto';
+import { rentalCalendarDay } from '../../billing/daily-usage';
 import {
   EstadoContrato,
   EstadoCorteFacturacion,
@@ -915,29 +917,42 @@ export class ContractsService {
     });
 
 
-    const quotedStart = contrato.cotizacion?.fechaInicioRenta;
-    const quotedEnd = contrato.cotizacion?.fechaFinRenta;
-    const hasQuotedPeriod = Boolean(quotedStart && quotedEnd);
-    if (quotedStart && quotedEnd &&
-      ((fechaInicio && fechaInicio.slice(0, 10) !== quotedStart.toISOString().slice(0, 10)) ||
-       (fechaFin && fechaFin.slice(0, 10) !== quotedEnd.toISOString().slice(0, 10)))) {
-      throw new BadRequestException('Las fechas del contrato deben respetar el período pactado en la cotización.');
-    }
-    const effectiveFechaInicio = quotedStart
-      ? new Date(quotedStart)
-      : fechaInicio
-        ? new Date(`${fechaInicio}T12:00:00.000Z`)
+    const quotedStart = contrato.cotizacion?.fechaInicioRenta
+      ? new Date(contrato.cotizacion.fechaInicioRenta)
+      : null;
+    const quotedEnd = contrato.cotizacion?.fechaFinRenta
+      ? new Date(contrato.cotizacion.fechaFinRenta)
+      : null;
+    const quotedDuration =
+      quotedStart && quotedEnd ? cutDays(quotedStart, quotedEnd) : null;
+    const effectiveFechaInicio = fechaInicio
+      ? this.parseCalendarDate(
+          fechaInicio,
+          'La fecha inicial del contrato no es válida.',
+        )
+      : quotedStart
+        ? new Date(quotedStart)
         : new Date(contrato.fechaInicio);
-    const effectiveFechaFin = quotedEnd
-      ? new Date(quotedEnd)
-      : fechaFin
-        ? new Date(`${fechaFin}T12:00:00.000Z`)
+    const effectiveFechaFin = fechaFin
+      ? this.parseCalendarDate(
+          fechaFin,
+          'La fecha final del contrato no es válida.',
+        )
+      : quotedEnd
+        ? new Date(quotedEnd)
         : new Date(contrato.fechaFin);
 
     const duracionDias = cutDays(effectiveFechaInicio, effectiveFechaFin);
     if (!Number.isFinite(duracionDias) || duracionDias < 1) {
       throw new BadRequestException('La fecha final debe ser posterior a la fecha inicial del contrato.');
     }
+    const datesChanged =
+      rentalCalendarDay(effectiveFechaInicio) !== rentalCalendarDay(new Date(contrato.fechaInicio)) ||
+      rentalCalendarDay(effectiveFechaFin) !== rentalCalendarDay(new Date(contrato.fechaFin));
+    const sameDurationAsQuote =
+      quotedDuration !== null
+        ? duracionDias === quotedDuration
+        : Boolean(contrato.cotizacion?.total && !fechaInicio && !fechaFin);
     if (contrato.cortesFacturacion?.some((corte) => corte.estado === EstadoCorteFacturacion.FACTURADO)) {
       throw new BadRequestException('No se puede cambiar el plan de horas de un contrato con cortes facturados.');
     }
@@ -961,7 +976,7 @@ export class ContractsService {
     };
     const pricedItems = contrato.items.map((item) => item.tipoTarifa === 'HORA'
       ? { ...item, ...planHoras(item) }
-      : { ...item, dias: Math.max(Number(item.dias || 0), duracionDias) });
+      : { ...item, dias: duracionDias });
     const pricedContract = {
       ...contrato, items: pricedItems,
       fechaInicio: effectiveFechaInicio, fechaFin: effectiveFechaFin,
@@ -972,15 +987,24 @@ export class ContractsService {
     if (contrato.items.length > 0 && (dailyRate === null || dailyRate <= 0)) {
       throw new BadRequestException('No se pudo calcular la tarifa del contrato con las cantidades y horas indicadas.');
     }
-    const totalMonto = (contrato.cotizacion?.total && (hasQuotedPeriod || duracionDias === cutDays(quotedStart || effectiveFechaInicio, quotedEnd || effectiveFechaFin)))
+    const totalMonto = (contrato.cotizacion?.total && sameDurationAsQuote)
       ? Number(contrato.cotizacion.total)
-      : (isContado && contrato.cotizacion?.total)
-        ? Number(contrato.cotizacion.total)
-        : (dailyRate === null
-          ? Number(contrato.cotizacion?.total || 0)
-          : roundMoney(dailyRate * duracionDias));
+      : (dailyRate === null
+        ? Number(contrato.cotizacion?.total || 0)
+        : roundMoney(dailyRate * duracionDias));
 
     return this.prisma.$transaction(async (tx) => {
+      if (datesChanged) {
+        await this.validateReservationConflictsTx(
+          tx,
+          contrato,
+          effectiveFechaInicio,
+          effectiveFechaFin,
+          empresaId,
+          'abrir el contrato con esas fechas',
+        );
+      }
+
       await tx.corteFacturacion.deleteMany({
         where: { contratoId, estado: EstadoCorteFacturacion.PENDIENTE },
       });
@@ -994,6 +1018,7 @@ export class ContractsService {
           estado: EstadoContrato.ACTIVO,
           fechaInicio: effectiveFechaInicio,
           fechaFin: effectiveFechaFin,
+          fechaFinPactada: effectiveFechaFin,
           condiciones: effectiveCondiciones,
           ...(depositoGarantia !== undefined ? { depositoGarantia } : {}),
         },
@@ -1016,7 +1041,7 @@ export class ContractsService {
         totalMonto,
         effectiveFechaInicio,
         effectiveFechaFin,
-        isContado ? 1 : (hasQuotedPeriod ? undefined : effectiveCantidadCortes),
+        isContado ? 1 : (sameDurationAsQuote && quotedStart && quotedEnd ? undefined : effectiveCantidadCortes),
         0,
         dailyRate,
       );
@@ -1100,6 +1125,15 @@ export class ContractsService {
               comentarios: `Despacho de equipos programado automáticamente al abrir contrato ${contrato.codigo}`,
               estado: 'PENDIENTE',
             },
+          });
+        } else if (
+          datesChanged &&
+          ['PENDIENTE', 'APROBADA', 'EN_PROCESO'].includes(existingSol.estado) &&
+          (tx as any).solicitudDespacho.update
+        ) {
+          await (tx as any).solicitudDespacho.update({
+            where: { id: existingSol.id },
+            data: { fechaProgramada: effectiveFechaInicio },
           });
         }
       }
@@ -1901,7 +1935,7 @@ export class ContractsService {
     const logs = await auditoriaRepo.findMany({
       where: {
         empresaId,
-        accion: 'CONTRATO_AMPLIADO',
+        accion: { in: ['CONTRATO_AMPLIADO', 'CONTRATO_FECHAS_REPROGRAMADAS'] },
         entidadTipo: 'CONTRATO',
         entidadId: { in: ids },
       },
@@ -1912,41 +1946,570 @@ export class ContractsService {
       return contratos;
     }
 
-    const byContractId = new Map<string, any[]>();
+    const ampliacionesByContractId = new Map<string, any[]>();
+    const reprogramacionesByContractId = new Map<string, any[]>();
     for (const log of logs) {
-      const det = (log.detalles || {}) as Record<string, any>;
-      const list = byContractId.get(log.entidadId) ?? [];
-      list.push({
-        id: log.id,
-        fechaRegistro: log.createdAt,
-        fechaFinAnterior: det.fechaFinAnterior || null,
-        fechaFinNueva: det.fechaFinNueva || null,
-        diasAdicionales: Number(det.diasAdicionales || 0),
-        montoAdicional: Number(det.montoAdicional || 0),
-        tarifaDiaria: det.tarifaDiaria !== undefined && det.tarifaDiaria !== null ? Number(det.tarifaDiaria) : null,
-        motivo: det.motivo || null,
-        cortesCreados: Array.isArray(det.cortesCreados) ? det.cortesCreados : [],
-        reservasActualizadas: Number(det.reservasActualizadas || 0),
-        solicitudesRetornoActualizadas: Number(det.solicitudesRetornoActualizadas || 0),
-      });
-      byContractId.set(log.entidadId, list);
+      let det: Record<string, any> = {};
+      if (typeof log.detalles === 'string') {
+        try {
+          const parsed = JSON.parse(log.detalles);
+          det = parsed && typeof parsed === 'object' ? parsed : {};
+        } catch {
+          det = {};
+        }
+      } else if (log.detalles && typeof log.detalles === 'object') {
+        det = log.detalles as Record<string, any>;
+      }
+      if (log.accion === 'CONTRATO_FECHAS_REPROGRAMADAS') {
+        const list = reprogramacionesByContractId.get(log.entidadId) ?? [];
+        list.push({
+          id: log.id,
+          fechaRegistro: log.createdAt,
+          fechaInicioAnterior: det.fechaInicioAnterior || null,
+          fechaFinAnterior: det.fechaFinAnterior || null,
+          fechaInicioNueva: det.fechaInicioNueva || null,
+          fechaFinNueva: det.fechaFinNueva || null,
+          diasAnteriores: Number(det.diasAnteriores || 0),
+          diasNuevos: Number(det.diasNuevos || 0),
+          desplazamientoDias: Number(det.desplazamientoDias || 0),
+          conCortesFacturados: Boolean(det.conCortesFacturados),
+          motivo: det.motivo || null,
+          reservasActualizadas: Number(det.reservasActualizadas || 0),
+          solicitudesDespachoActualizadas: Number(det.solicitudesDespachoActualizadas || 0),
+          solicitudesRetornoActualizadas: Number(det.solicitudesRetornoActualizadas || 0),
+        });
+        reprogramacionesByContractId.set(log.entidadId, list);
+      } else {
+        const list = ampliacionesByContractId.get(log.entidadId) ?? [];
+        list.push({
+          id: log.id,
+          fechaRegistro: log.createdAt,
+          fechaFinAnterior: det.fechaFinAnterior || null,
+          fechaFinNueva: det.fechaFinNueva || null,
+          diasAdicionales: Number(det.diasAdicionales || 0),
+          montoAdicional: Number(det.montoAdicional || 0),
+          tarifaDiaria: det.tarifaDiaria !== undefined && det.tarifaDiaria !== null ? Number(det.tarifaDiaria) : null,
+          motivo: det.motivo || null,
+          cortesCreados: Array.isArray(det.cortesCreados) ? det.cortesCreados : [],
+          reservasActualizadas: Number(det.reservasActualizadas || 0),
+          solicitudesRetornoActualizadas: Number(det.solicitudesRetornoActualizadas || 0),
+        });
+        ampliacionesByContractId.set(log.entidadId, list);
+      }
     }
 
     return contratos.map((c) => {
-      const ampliaciones = byContractId.get(c.id);
-      return ampliaciones && ampliaciones.length > 0 ? { ...c, ampliaciones } : c;
+      const ampliaciones = ampliacionesByContractId.get(c.id);
+      const reprogramaciones = reprogramacionesByContractId.get(c.id);
+      if (!ampliaciones?.length && !reprogramaciones?.length) return c;
+      return {
+        ...c,
+        ...(ampliaciones?.length ? { ampliaciones } : {}),
+        ...(reprogramaciones?.length ? { reprogramaciones } : {}),
+      };
     });
   }
 
-  private parseCalendarEndDate(dateStr: string): Date {
+  private parseCalendarDate(dateStr: string, errorMessage: string): Date {
     const clean = (dateStr || '').trim();
     const parsed = /^\d{4}-\d{2}-\d{2}$/.test(clean)
       ? new Date(`${clean}T12:00:00.000Z`)
       : new Date(clean);
     if (Number.isNaN(parsed.getTime())) {
-      throw new BadRequestException('La nueva fecha de finalización no es una fecha válida.');
+      throw new BadRequestException(errorMessage);
     }
     return parsed;
+  }
+
+  private parseCalendarEndDate(dateStr: string): Date {
+    return this.parseCalendarDate(
+      dateStr,
+      'La nueva fecha de finalización no es una fecha válida.',
+    );
+  }
+
+  private shiftCalendarDate(date: Date, deltaDays: number): Date {
+    const dayUtc = rentalCalendarDay(date);
+    return new Date(dayUtc + deltaDays * 86400000 + 12 * 3600000);
+  }
+
+  private async validateReservationConflictsTx(
+    tx: Prisma.TransactionClient,
+    contrato: {
+      id: string;
+      items?: Array<{
+        equipoId: string;
+        cantidad?: number | null;
+        equipo?: {
+          tipoControl?: TipoControlEquipo | null;
+          descripcion?: string | null;
+          modelo?: string | null;
+          cantidadTotal?: number | null;
+        } | null;
+      }>;
+    },
+    rangeStart: Date,
+    rangeEnd: Date,
+    empresaId: string,
+    actionLabel: string,
+  ): Promise<void> {
+    if (!tx.reserva?.findMany) return;
+    const uniqueEquipoIds = [
+      ...new Set((contrato.items || []).map((it) => it.equipoId)),
+    ].sort();
+    if (uniqueEquipoIds.length === 0) return;
+
+    for (const eqId of uniqueEquipoIds) {
+      await tx.$executeRaw`SELECT id FROM "equipos" WHERE id = ${eqId} FOR UPDATE`;
+    }
+
+    const overlappingReservas = await tx.reserva.findMany({
+      where: {
+        equipoId: { in: uniqueEquipoIds },
+        contratoId: { not: contrato.id },
+        estado: { in: [EstadoReserva.CONFIRMADA, EstadoReserva.PENDIENTE] },
+        contrato: {
+          sucursal: { empresaId },
+          estado: { notIn: [EstadoContrato.CANCELADO, EstadoContrato.FINALIZADO] },
+        },
+        AND: [
+          { fechaInicio: { lt: rangeEnd } },
+          { fechaFin: { gt: rangeStart } },
+        ],
+      },
+      include: {
+        contrato: {
+          select: {
+            id: true,
+            codigo: true,
+            items: { select: { equipoId: true, cantidad: true } },
+          },
+        },
+      },
+    });
+
+    const qtyThisContractByEq = new Map<string, number>();
+    for (const it of contrato.items || []) {
+      qtyThisContractByEq.set(
+        it.equipoId,
+        (qtyThisContractByEq.get(it.equipoId) ?? 0) + (Number(it.cantidad) || 1),
+      );
+    }
+
+    for (const eqId of uniqueEquipoIds) {
+      const itemRef = (contrato.items || []).find((it) => it.equipoId === eqId);
+      const equipo = itemRef?.equipo;
+      const conflictos = (overlappingReservas || []).filter(
+        (r: any) => r.equipoId === eqId,
+      );
+      if (!conflictos.length) continue;
+
+      if (equipo?.tipoControl === TipoControlEquipo.SERIALIZADO) {
+        const codigos = [
+          ...new Set(conflictos.map((r: any) => r.contrato?.codigo).filter(Boolean)),
+        ].join(', ');
+        throw new ConflictException(
+          `No se puede ${actionLabel}: el equipo ${equipo.descripcion || equipo.modelo} ya está reservado en ese período por el contrato ${codigos || 'otro contrato activo'}.`,
+        );
+      }
+
+      const cantOtros = conflictos.reduce((sum: number, r: any) => {
+        const match = (r.contrato?.items || [])
+          .filter((ci: any) => ci.equipoId === eqId)
+          .reduce((s: number, ci: any) => s + (Number(ci.cantidad) || 1), 0);
+        return sum + (match > 0 ? match : 1);
+      }, 0);
+      const cantPropia = qtyThisContractByEq.get(eqId) ?? 1;
+      const totalStock = Number(equipo?.cantidadTotal ?? 0);
+      if (totalStock > 0 && cantOtros + cantPropia > totalStock) {
+        const codigos = [
+          ...new Set(conflictos.map((r: any) => r.contrato?.codigo).filter(Boolean)),
+        ].join(', ');
+        throw new ConflictException(
+          `Stock insuficiente para ${actionLabel} (${equipo?.descripcion || equipo?.modelo}): requeridas ${cantPropia}, reservadas por otros contratos ${cantOtros} de ${totalStock} totales (${codigos}).`,
+        );
+      }
+    }
+  }
+
+  async rescheduleContractDates(
+    id: string,
+    dto: RescheduleContractDatesDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    assertEmpresaId(empresaId);
+    const nuevaFechaInicio = this.parseCalendarDate(
+      dto.fechaInicio,
+      'La nueva fecha de inicio no es válida.',
+    );
+    const nuevaFechaFin = this.parseCalendarDate(
+      dto.fechaFin,
+      'La nueva fecha de finalización no es válida.',
+    );
+
+    const newDurationDays = cutDays(nuevaFechaInicio, nuevaFechaFin);
+    if (!Number.isFinite(newDurationDays) || newDurationDays < 1) {
+      throw new BadRequestException(
+        'La fecha de finalización debe ser al menos 1 día posterior a la fecha de inicio.',
+      );
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT c.id FROM "contratos" c JOIN "sucursales" s ON s.id = c.sucursal_id WHERE c.id = ${id} AND s.empresa_id = ${empresaId} FOR UPDATE OF c`;
+
+      const contrato = await tx.contrato.findFirst({
+        where: { id, sucursal: { empresaId } },
+        include: {
+          cliente: true,
+          cotizacion: {
+            include: { items: true },
+          },
+          items: {
+            include: { equipo: true },
+          },
+          cortesFacturacion: {
+            include: {
+              facturas: { select: { id: true, estado: true } },
+            },
+            orderBy: { numeroCorte: 'asc' },
+          },
+          despachos: { include: { items: true } },
+          devoluciones: { include: { items: true } },
+          liquidacionRetorno: true,
+        },
+      });
+
+      if (!contrato) {
+        throw new NotFoundException(`No se encontró el contrato con ID: ${id}`);
+      }
+
+      if (
+        contrato.estado !== EstadoContrato.SIN_ABRIR &&
+        contrato.estado !== EstadoContrato.ACTIVO
+      ) {
+        throw new BadRequestException(
+          `Solo se pueden reprogramar fechas de contratos SIN_ABRIR o ACTIVO. Estado actual: ${contrato.estado}`,
+        );
+      }
+
+      if ((contrato as any).liquidacionRetorno) {
+        throw new BadRequestException(
+          'No se pueden reprogramar las fechas de un contrato que ya cuenta con una liquidación por retorno anticipado.',
+        );
+      }
+
+      const fechaInicioAnterior = new Date(contrato.fechaInicio);
+      const fechaFinAnterior =
+        contrato.fechaFinPactada && contrato.fechaFinPactada > contrato.fechaFin
+          ? new Date(contrato.fechaFinPactada)
+          : new Date(contrato.fechaFin);
+
+      const oldStartDay = rentalCalendarDay(fechaInicioAnterior);
+      const oldEndDay = rentalCalendarDay(fechaFinAnterior);
+      const newStartDay = rentalCalendarDay(nuevaFechaInicio);
+      const newEndDay = rentalCalendarDay(nuevaFechaFin);
+
+      if (oldStartDay === newStartDay && oldEndDay === newEndDay) {
+        throw new BadRequestException(
+          'Las fechas ingresadas son iguales a las fechas actuales del contrato.',
+        );
+      }
+
+      const oldDurationDays = Math.max(
+        1,
+        cutDays(fechaInicioAnterior, fechaFinAnterior),
+      );
+      const deltaStartDays = Math.round((newStartDay - oldStartDay) / 86400000);
+      const isSameDuration = newDurationDays === oldDurationDays;
+
+      const cortesActivos = (contrato.cortesFacturacion || []).filter(
+        (c) => c.estado !== EstadoCorteFacturacion.ANULADO,
+      );
+      const hasBilledCortes = cortesActivos.some(
+        (c) =>
+          c.estado === EstadoCorteFacturacion.FACTURADO ||
+          ((c as any).facturas || []).some(
+            (f: any) => f.estado !== EstadoFactura.CANCELADA,
+          ),
+      );
+
+      if (hasBilledCortes && !isSameDuration) {
+        if (newDurationDays > oldDurationDays) {
+          throw new BadRequestException(
+            `Este contrato ya tiene cortes facturados. Para agregar días adicionales use "Ampliar plazo"; aquí solo puede desplazar las fechas manteniendo la duración de ${oldDurationDays} día(s).`,
+          );
+        }
+        throw new BadRequestException(
+          `Este contrato ya tiene cortes facturados. Para reducir días ya facturados registre un retorno anticipado o anule la factura primero; aquí solo puede desplazar las fechas manteniendo la duración de ${oldDurationDays} día(s).`,
+        );
+      }
+
+      await this.validateReservationConflictsTx(
+        tx,
+        contrato,
+        nuevaFechaInicio,
+        nuevaFechaFin,
+        empresaId,
+        'reprogramar las fechas del contrato',
+      );
+
+      // Calcular tarifa diaria ANTES de mutar contrato/ítems si cambia la duración sin cortes facturados
+      let dailyRate: number | null = null;
+      const resolvedHorasPorDia = new Map<string, number>();
+      if (!isSameDuration && !hasBilledCortes) {
+        for (const item of contrato.items || []) {
+          if (item.tipoTarifa === 'HORA') {
+            const hpd =
+              item.horasPorDia && Number(item.horasPorDia) > 0
+                ? Number(item.horasPorDia)
+                : toNumberHoras(item.horasPactadas ?? item.dias) / oldDurationDays;
+            resolvedHorasPorDia.set(item.id, hpd > 0 ? hpd : 8);
+          }
+        }
+        const multiplier =
+          quotationMultiplier({
+            ...contrato,
+            fechaInicio: fechaInicioAnterior,
+            fechaFin: fechaFinAnterior,
+          }) ?? 1;
+        const perDayBase = (contrato.items || []).reduce((sum, item) => {
+          const unitsPerDay =
+            item.tipoTarifa === 'HORA'
+              ? (resolvedHorasPorDia.get(item.id) ?? 8)
+              : 1;
+          return (
+            sum + Number(item.precioRenta) * (Number(item.cantidad) || 1) * unitsPerDay
+          );
+        }, 0);
+        dailyRate =
+          perDayBase > 0
+            ? perDayBase * multiplier
+            : this.dailyGrossRate({
+                ...contrato,
+                fechaInicio: fechaInicioAnterior,
+                fechaFin: fechaFinAnterior,
+              });
+      }
+
+      await tx.contrato.update({
+        where: { id: contrato.id },
+        data: {
+          fechaInicio: nuevaFechaInicio,
+          fechaFin: nuevaFechaFin,
+          fechaFinPactada: nuevaFechaFin,
+        },
+      });
+
+      if (!isSameDuration && !hasBilledCortes) {
+        for (const item of contrato.items || []) {
+          if (!item.id || !tx.detalleContrato?.update) continue;
+          if (item.tipoTarifa === 'HORA') {
+            const hpd = resolvedHorasPorDia.get(item.id) ?? 8;
+            const nuevasHorasPactadas = toNumberHoras(
+              multiplyDecimal(hpd, newDurationDays),
+            );
+            await tx.detalleContrato.update({
+              where: { id: item.id },
+              data: {
+                horasPorDia: hpd,
+                horasPactadas: nuevasHorasPactadas,
+                dias: nuevasHorasPactadas,
+              },
+            });
+          } else {
+            await tx.detalleContrato.update({
+              where: { id: item.id },
+              data: { dias: newDurationDays },
+            });
+          }
+        }
+      }
+
+      // Actualizar cortes sin alterar facturas ni asientos contables
+      if (isSameDuration) {
+        if (deltaStartDays !== 0 && tx.corteFacturacion?.update) {
+          for (const corte of cortesActivos) {
+            await tx.corteFacturacion.update({
+              where: { id: corte.id },
+              data: {
+                fechaInicio: this.shiftCalendarDate(
+                  new Date(corte.fechaInicio),
+                  deltaStartDays,
+                ),
+                fechaFin: this.shiftCalendarDate(
+                  new Date(corte.fechaFin),
+                  deltaStartDays,
+                ),
+              },
+            });
+          }
+        }
+      } else if (
+        contrato.estado === EstadoContrato.ACTIVO ||
+        cortesActivos.length > 0
+      ) {
+        if (tx.corteFacturacion?.deleteMany) {
+          await tx.corteFacturacion.deleteMany({
+            where: {
+              contratoId: contrato.id,
+              estado: EstadoCorteFacturacion.PENDIENTE,
+            },
+          });
+        }
+
+        const esContado = isContractContado(contrato);
+        const firstCutDays = cortesActivos[0]
+          ? cutDays(
+              new Date(cortesActivos[0].fechaInicio),
+              new Date(cortesActivos[0].fechaFin),
+            )
+          : 0;
+        const effectivePeriodoDias = esContado
+          ? newDurationDays
+          : firstCutDays >= 1
+            ? Math.min(firstCutDays, newDurationDays)
+            : Math.min(30, newDurationDays);
+        const newTotalMonto =
+          dailyRate !== null
+            ? roundMoney(dailyRate * newDurationDays)
+            : roundMoney(
+                cortesActivos.reduce((s, c) => s + Number(c.monto || 0), 0),
+              );
+
+        await this.generateCortesForContractTx(
+          tx,
+          contrato.id,
+          effectivePeriodoDias,
+          newTotalMonto,
+          nuevaFechaInicio,
+          nuevaFechaFin,
+          esContado ? 1 : undefined,
+          0,
+          dailyRate,
+        );
+      }
+
+      const reservasRes = tx.reserva?.updateMany
+        ? await tx.reserva.updateMany({
+            where: {
+              contratoId: contrato.id,
+              estado: { in: [EstadoReserva.CONFIRMADA, EstadoReserva.PENDIENTE] },
+            },
+            data: {
+              fechaInicio: nuevaFechaInicio,
+              fechaFin: nuevaFechaFin,
+            },
+          })
+        : { count: 0 };
+
+      const motivoClean = (dto.motivo || '').trim();
+      const fechaHoyStr = new Date().toISOString().slice(0, 10);
+      const oldRangeStr = `${fechaInicioAnterior.toISOString().slice(0, 10)} → ${fechaFinAnterior.toISOString().slice(0, 10)}`;
+      const newRangeStr = `${nuevaFechaInicio.toISOString().slice(0, 10)} → ${nuevaFechaFin.toISOString().slice(0, 10)}`;
+      const notaReprog = `[REPROGRAMACIÓN ${fechaHoyStr}] Fechas ajustadas de ${oldRangeStr} a ${newRangeStr}.${motivoClean ? ` Motivo: ${motivoClean}` : ''}`;
+
+      let solicitudesDespachoActualizadas = 0;
+      if (tx.solicitudDespacho?.findMany && tx.solicitudDespacho?.update) {
+        const abiertasDesp = await tx.solicitudDespacho.findMany({
+          where: {
+            contratoId: contrato.id,
+            estado: { in: ['PENDIENTE', 'APROBADA', 'EN_PROCESO'] as any },
+          },
+        });
+        for (const sol of abiertasDesp) {
+          await tx.solicitudDespacho.update({
+            where: { id: sol.id },
+            data: {
+              fechaProgramada: nuevaFechaInicio,
+              comentarios: sol.comentarios?.trim()
+                ? `${sol.comentarios.trim()}\n${notaReprog}`
+                : notaReprog,
+            },
+          });
+          solicitudesDespachoActualizadas++;
+        }
+      }
+
+      let solicitudesRetornoActualizadas = 0;
+      if (tx.solicitudRetorno?.findMany && tx.solicitudRetorno?.update) {
+        const abiertasRet = await tx.solicitudRetorno.findMany({
+          where: {
+            contratoId: contrato.id,
+            estado: { in: ['PENDIENTE', 'APROBADA', 'EN_PROCESO'] as any },
+          },
+        });
+        for (const sol of abiertasRet) {
+          await tx.solicitudRetorno.update({
+            where: { id: sol.id },
+            data: {
+              fechaProgramada: nuevaFechaFin,
+              comentarios: sol.comentarios?.trim()
+                ? `${sol.comentarios.trim()}\n${notaReprog}`
+                : notaReprog,
+            },
+          });
+          solicitudesRetornoActualizadas++;
+        }
+      }
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'CONTRATO_FECHAS_REPROGRAMADAS',
+        entidadTipo: 'CONTRATO',
+        entidadId: contrato.id,
+        detalles: {
+          codigo: contrato.codigo,
+          fechaInicioAnterior: fechaInicioAnterior.toISOString(),
+          fechaFinAnterior: fechaFinAnterior.toISOString(),
+          fechaInicioNueva: nuevaFechaInicio.toISOString(),
+          fechaFinNueva: nuevaFechaFin.toISOString(),
+          diasAnteriores: oldDurationDays,
+          diasNuevos: newDurationDays,
+          desplazamientoDias: deltaStartDays,
+          conCortesFacturados: hasBilledCortes,
+          motivo: motivoClean || null,
+          reservasActualizadas: reservasRes?.count ?? 0,
+          solicitudesDespachoActualizadas,
+          solicitudesRetornoActualizadas,
+        },
+      });
+
+      const reloaded = await (tx.contrato.findUniqueOrThrow
+        ? tx.contrato.findUniqueOrThrow({
+            where: { id: contrato.id },
+            include: {
+              cliente: true,
+              cotizacion: { include: { items: true } },
+              items: { include: { equipo: true } },
+              cortesFacturacion: {
+                include: { facturas: true },
+                orderBy: { numeroCorte: 'asc' },
+              },
+              despachos: { include: { items: true } },
+              devoluciones: { include: { items: true } },
+              liquidacionRetorno: true,
+            },
+          })
+        : tx.contrato.findUnique({
+            where: { id: contrato.id },
+            include: {
+              cliente: true,
+              cotizacion: { include: { items: true } },
+              items: { include: { equipo: true } },
+              cortesFacturacion: {
+                include: { facturas: true },
+                orderBy: { numeroCorte: 'asc' },
+              },
+            },
+          }));
+
+      return reloaded!;
+    });
+
+    const [withHistory] = await this.attachExtensionsHistory([updated], empresaId);
+    return withHistory ?? updated;
   }
 
   async extendContract(

@@ -83,6 +83,29 @@ export interface ExtendContractPayload {
   extenderCortePendiente?: boolean;
 }
 
+export interface ContractRescheduleRecord {
+  id: string;
+  fechaRegistro: string;
+  fechaInicioAnterior: string | null;
+  fechaFinAnterior: string | null;
+  fechaInicioNueva: string | null;
+  fechaFinNueva: string | null;
+  diasAnteriores: number;
+  diasNuevos: number;
+  desplazamientoDias: number;
+  conCortesFacturados: boolean;
+  motivo?: string | null;
+  reservasActualizadas?: number;
+  solicitudesDespachoActualizadas?: number;
+  solicitudesRetornoActualizadas?: number;
+}
+
+export interface RescheduleContractDatesPayload {
+  fechaInicio: string;
+  fechaFin: string;
+  motivo?: string;
+}
+
 export interface Contract {
   id: string;
   codigo: string;
@@ -136,6 +159,7 @@ export interface Contract {
   despachos?: any[];
   devoluciones?: any[];
   ampliaciones?: ContractExtensionRecord[];
+  reprogramaciones?: ContractRescheduleRecord[];
   createdAt: string;
 }
 
@@ -398,6 +422,14 @@ export const extendContract = async (
 ): Promise<Contract & { ampliacionResumen?: any }> => {
   const response = await api.post(`/contracts/${contratoId}/ampliar`, payload);
   return extractObject<Contract & { ampliacionResumen?: any }>(response.data);
+};
+
+export const rescheduleContractDates = async (
+  contratoId: string,
+  payload: RescheduleContractDatesPayload,
+): Promise<Contract> => {
+  const response = await api.patch(`/contracts/${contratoId}/fechas`, payload);
+  return extractObject<Contract>(response.data);
 };
 
 export const getCortes = async (contratoId: string): Promise<CorteFacturacion[]> => {

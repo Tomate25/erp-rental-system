@@ -22,11 +22,12 @@ import {
   ConfirmarEntregaObraDto,
   FacturarSobretiempoRetornoDto,
   ExonerarSobretiempoRetornoDto,
+  VoidOperationActaDto,
 } from '../dto/create-operations.dto';
 import { EstadoSolicitudOperativa } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/guards/roles.guard';
-import { Roles } from '../../auth/decorators/roles.decorator';
+import { Roles, StrictRoles } from '../../auth/decorators/roles.decorator';
 import { GetUser } from '../../auth/decorators/get-user.decorator';
 
 const OPS_READ_ROLES = [
@@ -62,6 +63,8 @@ const OPS_SCHEDULE_ROLES = [
   'BODEGA',
   'SUPERVISOR',
 ] as const;
+
+const OPS_VOID_ACTA_ROLES = ['ADMIN', 'ANULAR_ACTAS'] as const;
 
 @Controller('operations')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -434,6 +437,64 @@ export class OperationsController {
     const data = await this.operationsService.findAllRetornos(empresaId);
     return {
       success: true,
+      data,
+    };
+  }
+
+  // --- ANULACIÓN CONTROLADA DE ACTAS DE DESPACHO Y RETORNO (EXCLUSIVO ADMIN + ANULAR_ACTAS) ---
+
+  @Get('actas/permiso-anulacion')
+  @Roles(...OPS_READ_ROLES)
+  getVoidActasPermission(@GetUser('roles') roles?: string[]) {
+    const canVoidActas = (roles || []).some((role) =>
+      ['ADMIN', 'ANULAR_ACTAS'].includes(String(role).toUpperCase()),
+    );
+    return {
+      success: true,
+      data: { canVoidActas },
+    };
+  }
+
+  @Post('despachos/:id/anular')
+  @Roles(...OPS_VOID_ACTA_ROLES)
+  @StrictRoles()
+  async voidDespacho(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VoidOperationActaDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.operationsService.voidDespacho(
+      id,
+      dto,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: `Acta de despacho ${data.codigo || ''} anulada y revertida exitosamente.`,
+      data,
+    };
+  }
+
+  @Post('retornos/:id/anular')
+  @Roles(...OPS_VOID_ACTA_ROLES)
+  @StrictRoles()
+  async voidRetorno(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VoidOperationActaDto,
+    @GetUser('empresaId') empresaId: string,
+    @GetUser('id') usuarioId: string,
+  ) {
+    const data = await this.operationsService.voidRetorno(
+      id,
+      dto,
+      empresaId,
+      usuarioId,
+    );
+    return {
+      success: true,
+      message: `Acta de retorno ${data.codigo || ''} anulada y revertida exitosamente.`,
       data,
     };
   }

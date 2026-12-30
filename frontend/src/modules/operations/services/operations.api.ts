@@ -780,3 +780,25 @@ export const exonerarSobretiempoRetorno = async (
   return extractObject<any>(response.data);
 };
 
+export const getCanVoidOperationActas = async (): Promise<boolean> => {
+  const response = await api.get('/operations/actas/permiso-anulacion');
+  const data = extractObject<{ canVoidActas?: boolean }>(response.data);
+  return Boolean(data?.canVoidActas);
+};
+
+export const voidDespachoActa = async (
+  despachoId: string,
+  motivo: string,
+): Promise<any> => {
+  const response = await api.post(`/operations/despachos/${despachoId}/anular`, { motivo });
+  return extractObject<any>(response.data);
+};
+
+export const voidRetornoActa = async (
+  retornoId: string,
+  motivo: string,
+): Promise<any> => {
+  const response = await api.post(`/operations/retornos/${retornoId}/anular`, { motivo });
+  return extractObject<any>(response.data);
+};
+

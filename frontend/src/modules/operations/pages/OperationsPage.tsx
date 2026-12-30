@@ -2,7 +2,7 @@ import { LoadingState } from '../../../shared/components/LoadingState';
 import { ErrorAlert } from '../../../shared/components/ErrorAlert';
 import React, { useState, useEffect, useMemo } from 'react';
 import type { Contract } from '../services/operations.api';
-import { getContracts, getContractById, getDespachos, getRetornos, getSolicitudesDespacho, getSolicitudesRetorno, createSolicitudDespacho, scheduleSolicitudDespacho, createSolicitudRetorno, confirmarEntregaEnObra } from '../services/operations.api';
+import { getContracts, getContractById, getDespachos, getRetornos, getSolicitudesDespacho, getSolicitudesRetorno, createSolicitudDespacho, scheduleSolicitudDespacho, createSolicitudRetorno, confirmarEntregaEnObra, getCanVoidOperationActas } from '../services/operations.api';
 import type { SolicitudDespacho, SolicitudRetorno } from '../services/operations.api';
 import { DespachoForm } from '../components/DespachoForm';
 import { RetornoForm } from '../components/RetornoForm';
@@ -11,6 +11,7 @@ import { ActaRecepcionPrintView } from '../components/ActaRecepcionPrintView';
 import { OperationsBoard } from '../components/OperationsBoard';
 import { InTransitDispatchesSection } from '../components/InTransitDispatchesSection';
 import { SwapEquipmentModal } from '../components/SwapEquipmentModal';
+import { VoidOperationActaModal } from '../components/VoidOperationActaModal';
 import { Truck, RotateCcw, LayoutDashboard, CheckCircle2, X, Clock, ArrowRight, AlertCircle, Package } from 'lucide-react';
 import { FilterTabs } from '../../../shared/components/FilterTabs';
 import { DispatchHistory, ReturnHistory } from '../components/OperationsLists';
@@ -53,6 +54,25 @@ export const OperationsPage: React.FC = () => {
       userRoles.some((role) =>
         ['ADMIN', 'GERENTE', 'OPERACIONES', 'MANTENIMIENTO', 'LOGISTICA', 'BODEGA', 'SUPERVISOR'].includes(role),
       ));
+  const [canVoidActas, setCanVoidActas] = useState<boolean>(() =>
+    userRoles.some((role) => ['ADMIN', 'ANULAR_ACTAS'].includes(role)),
+  );
+  const [actaToVoid, setActaToVoid] = useState<{ type: 'despacho' | 'retorno'; record: any } | null>(null);
+  const [voidSuccessNotice, setVoidSuccessNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getCanVoidOperationActas()
+      .then((allowed) => {
+        if (active) setCanVoidActas(allowed);
+      })
+      .catch(() => {
+        // Mantener valor local derivado del token si falla la consulta auxiliar
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [activeTab, setActiveTab] = useState<OperationsTab>(readTab);
   const selectTab = (tab: OperationsTab) => {
     setActiveTab(tab);
@@ -445,6 +465,22 @@ export const OperationsPage: React.FC = () => {
       ) : (
         <>
           {error && <ErrorAlert message={error} />}
+          {voidSuccessNotice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{voidSuccessNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVoidSuccessNotice(null)}
+                className="p-1 text-emerald-700 hover:bg-emerald-100 rounded cursor-pointer"
+                title="Cerrar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {/* TAB 0: TABLERO KANBAN DE AGENDA OPERATIVA DE PATIO */}
           {activeTab === 'kanban' && (
             <div className="space-y-4">
@@ -501,10 +537,12 @@ export const OperationsPage: React.FC = () => {
             openingRetornoId={openingRetornoId} onOpenRetorno={id => void openRetorno(id)}
             onOpenSwap={canSwapEquipment ? id => void openSwapByContractId(id) : undefined}
             onConfirmDelivery={d => openConfirmDeliveryModal(d)}
-            onPrint={d => setSelectedForActaEntrega({ despacho: d, contrato: d.contrato })} />}
+            onPrint={d => setSelectedForActaEntrega({ despacho: d, contrato: d.contrato })}
+            onVoid={canVoidActas ? d => setActaToVoid({ type: 'despacho', record: d }) : undefined} />}
           {activeTab === 'retornos' && <ReturnHistory
             retornos={retornos}
-            onPrint={r => setSelectedForActaRecepcion({ retorno: r, contrato: r.contrato })} />}
+            onPrint={r => setSelectedForActaRecepcion({ retorno: r, contrato: r.contrato })}
+            onVoid={canVoidActas ? r => setActaToVoid({ type: 'retorno', record: r }) : undefined} />}
         </>
       )}
 
@@ -714,6 +752,19 @@ export const OperationsPage: React.FC = () => {
                 contrato: selectedContractForSwap,
               });
             }
+          }}
+        />
+      )}
+
+      {actaToVoid && (
+        <VoidOperationActaModal
+          type={actaToVoid.type}
+          record={actaToVoid.record}
+          onClose={() => setActaToVoid(null)}
+          onSuccess={async (message) => {
+            setActaToVoid(null);
+            setVoidSuccessNotice(message);
+            await loadData();
           }}
         />
       )}

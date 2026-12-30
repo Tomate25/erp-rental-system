@@ -554,4 +554,54 @@ describe('RolesGuard (Roles + Permisos Granulares por Módulo)', () => {
       ),
     ).toThrow(ForbiddenException);
   });
+
+  it('permite anular actas (@StrictRoles) solo a ADMIN y usuarios con rol ANULAR_ACTAS', () => {
+    const admin = { roles: ['ADMIN'] };
+    const jairoConPermiso = {
+      roles: ['COMERCIAL', 'MANTENIMIENTO', 'OPERACIONES', 'ANULAR_ACTAS'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: { operations: 'ESCRITURA' },
+    };
+    const bodegaRegular = {
+      roles: ['BODEGA', 'LOGISTICA', 'MANTENIMIENTO', 'OPERACIONES'],
+      permisosModulosPersonalizados: true,
+      permisosModulos: { operations: 'ESCRITURA' },
+    };
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'ANULAR_ACTAS'],
+          strictRoles: true,
+          user: admin,
+          method: 'POST',
+          originalUrl: '/api/v1/operations/retornos/ret-1/anular',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'ANULAR_ACTAS'],
+          strictRoles: true,
+          user: jairoConPermiso,
+          method: 'POST',
+          originalUrl: '/api/v1/operations/retornos/ret-1/anular',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(() =>
+      guard.canActivate(
+        buildContext({
+          requiredRoles: ['ADMIN', 'ANULAR_ACTAS'],
+          strictRoles: true,
+          user: bodegaRegular,
+          method: 'POST',
+          originalUrl: '/api/v1/operations/retornos/ret-1/anular',
+        }),
+      ),
+    ).toThrow(ForbiddenException);
+  });
 });

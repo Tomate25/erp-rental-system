@@ -15,6 +15,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
   IsDefined,
 } from 'class-validator';
@@ -553,6 +554,14 @@ export class FacturarSobretiempoRetornoDto {
 export class ExonerarSobretiempoRetornoDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(LIMITS.TEXT.NOTES)
+  motivo: string;
+}
+
+export class VoidOperationActaDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Debe indicar el motivo de la anulación.' })
+  @MinLength(5, { message: 'El motivo debe tener al menos 5 caracteres.' })
   @MaxLength(LIMITS.TEXT.NOTES)
   motivo: string;
 }

@@ -17,8 +17,10 @@ import {
   ConfirmarEntregaObraDto,
   FacturarSobretiempoRetornoDto,
   ExonerarSobretiempoRetornoDto,
+  VoidOperationActaDto,
 } from '../dto/create-operations.dto';
 import {
+  EstadoContrato,
   EstadoEquipo,
   TipoControlEquipo,
   SeveridadDano,
@@ -28,6 +30,8 @@ import {
   TipoMantenimiento,
   EstadoMantenimiento,
   EstadoLiquidacionRetorno,
+  EstadoReserva,
+  EstadoUsoDocumento,
   TipoCierreContrato,
   TipoDocumentoSerie,
   EstadoNotaCxc,
@@ -2852,6 +2856,604 @@ export class OperationsService {
       });
 
       return updatedControlHoras;
+    });
+  }
+
+  // --- ANULACIÓN CONTROLADA DE ACTAS DE DESPACHO Y RETORNO ---
+
+  async voidRetorno(
+    id: string,
+    dto: VoidOperationActaDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    const motivoClean = (dto.motivo || '').trim();
+    if (motivoClean.length < 5) {
+      throw new BadRequestException(
+        'Debe indicar el motivo de la anulación (mínimo 5 caracteres).',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT d.id FROM "devoluciones" d JOIN "sucursales" s ON s.id = d.sucursal_id WHERE d.id = ${id} AND s.empresa_id = ${empresaId} FOR UPDATE OF d`;
+
+      const retorno = await tx.devolucion.findFirst({
+        where: { id, sucursal: { empresaId } },
+        include: {
+          contrato: true,
+          solicitudRetorno: true,
+          liquidacionCierre: true,
+          items: {
+            include: {
+              equipo: true,
+              inspeccionesDanio: true,
+              reparaciones: {
+                include: { consumosInsumo: { select: { id: true } } },
+              },
+            },
+          },
+        },
+      });
+
+      if (!retorno) {
+        throw new NotFoundException(`No se encontró el acta de retorno con ID: ${id}`);
+      }
+
+      await tx.$executeRaw`SELECT id FROM "contratos" WHERE id = ${retorno.contratoId} FOR UPDATE`;
+
+      if (retorno.contrato?.estado !== EstadoContrato.ACTIVO) {
+        throw new BadRequestException(
+          `Solo se pueden anular actas de contratos en estado ACTIVO. Estado actual: ${retorno.contrato?.estado || 'DESCONOCIDO'}.`,
+        );
+      }
+
+      const actaData = (retorno.actaRetornoData || {}) as Record<string, any>;
+      if (actaData.tipoRetorno === 'SUSTITUCION') {
+        throw new BadRequestException(
+          'No se puede anular individualmente un retiro por sustitución.',
+        );
+      }
+
+      if (
+        retorno.liquidacionCierre &&
+        (retorno.liquidacionCierre.estado !== EstadoLiquidacionRetorno.PENDIENTE_APROBACION ||
+          Boolean(retorno.liquidacionCierre.destinoCredito))
+      ) {
+        throw new BadRequestException(
+          'No se puede anular: la liquidación por retorno anticipado ya fue aprobada en Caja/Facturación.',
+        );
+      }
+
+      const facturasActivas = tx.factura?.findMany
+        ? await tx.factura.findMany({
+            where: {
+              devolucionId: retorno.id,
+              estado: { not: EstadoFactura.CANCELADA },
+            },
+            select: { id: true, folio: true },
+          })
+        : [];
+      if (facturasActivas.length > 0 || actaData.controlHoras?.facturaId) {
+        throw new BadRequestException(
+          'No se puede anular este retorno porque tiene una factura de cargo activa. Anule la factura primero.',
+        );
+      }
+
+      const reparaciones = (retorno.items || []).flatMap(
+        (it) => it.reparaciones || [],
+      );
+      for (const ot of reparaciones) {
+        const tieneConsumos = (ot.consumosInsumo || []).length > 0;
+        if (
+          ot.estado === EstadoMantenimiento.COMPLETADO ||
+          Number(ot.costo || 0) > 0 ||
+          tieneConsumos
+        ) {
+          throw new BadRequestException(
+            `No se puede anular este retorno porque generó la orden de taller ${ot.codigo || ot.id} con avances, costos o consumo de insumos.`,
+          );
+        }
+      }
+
+      // Bloquear equipos en orden determinístico
+      const uniqueEquipoIds = [
+        ...new Set((retorno.items || []).map((it) => it.equipoId)),
+      ].sort();
+      for (const eqId of uniqueEquipoIds) {
+        await tx.$executeRaw`SELECT id FROM "equipos" WHERE id = ${eqId} FOR UPDATE`;
+      }
+
+      // Agrupar cantidades sanas retornadas por equipo (espejo de createRetorno)
+      const byEquipoId = new Map<
+        string,
+        { qtyTotalRet: number; qtySanas: number; qtyDanada: number; qtyPerdida: number }
+      >();
+      for (const item of retorno.items || []) {
+        const prev = byEquipoId.get(item.equipoId) ?? {
+          qtyTotalRet: 0,
+          qtySanas: 0,
+          qtyDanada: 0,
+          qtyPerdida: 0,
+        };
+        const ret = Number(item.cantidadRetornada || 0);
+        const dan = Number(item.cantidadDañada || 0);
+        const per = Number(item.cantidadPerdida || 0);
+        byEquipoId.set(item.equipoId, {
+          qtyTotalRet: prev.qtyTotalRet + ret,
+          qtySanas: prev.qtySanas + Math.max(0, ret - dan),
+          qtyDanada: prev.qtyDanada + dan,
+          qtyPerdida: prev.qtyPerdida + per,
+        });
+      }
+
+      const equipoUpdates: Array<{
+        id: string;
+        data: { estado: EstadoEquipo; cantidadDisponible: number; horometro?: number };
+        summary: {
+          equipoId: string;
+          codigo: string | null;
+          descripcion: string;
+          tipoControl: TipoControlEquipo;
+          cantidadRevertida: number;
+          disponibleAnterior: number;
+          disponibleNuevo: number;
+          estadoAnterior: EstadoEquipo;
+          estadoNuevo: EstadoEquipo;
+        };
+      }> = [];
+      const horometroReadsToDelete: string[] = [];
+
+      for (const eqId of uniqueEquipoIds) {
+        const equipo = await tx.equipo.findFirst({
+          where: { id: eqId, empresaId },
+        });
+        if (!equipo) {
+          throw new NotFoundException(`Equipo ${eqId} no encontrado.`);
+        }
+        const agg = byEquipoId.get(eqId)!;
+
+        // Revisar lectura de horómetro asociada a esta devolución
+        let horometroRestore: number | undefined;
+        if (tx.lecturaHorometro?.findMany) {
+          const lecturas = await tx.lecturaHorometro.findMany({
+            where: {
+              equipoId: eqId,
+              origen: OrigenLecturaHorometro.RETORNO,
+              observaciones: { contains: `(Devolución: ${retorno.id})` },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          for (const lect of lecturas || []) {
+            horometroReadsToDelete.push(lect.id);
+            if (
+              horometroRestore === undefined &&
+              Number(equipo.horometro) === Number(lect.horometroNuevo)
+            ) {
+              horometroRestore = Number(lect.horometroAnterior);
+            }
+          }
+        }
+
+        if (equipo.tipoControl === TipoControlEquipo.SERIALIZADO) {
+          if (equipo.estado === EstadoEquipo.DESPACHADO) {
+            throw new BadRequestException(
+              `No se puede anular: el equipo serializado ${equipo.descripcion || equipo.modelo} ya fue despachado a otra obra.`,
+            );
+          }
+          equipoUpdates.push({
+            id: eqId,
+            data: {
+              estado: EstadoEquipo.DESPACHADO,
+              cantidadDisponible: 0,
+              ...(horometroRestore !== undefined ? { horometro: horometroRestore } : {}),
+            },
+            summary: {
+              equipoId: eqId,
+              codigo: equipo.codigo,
+              descripcion: equipo.descripcion || equipo.modelo,
+              tipoControl: equipo.tipoControl,
+              cantidadRevertida: agg.qtyTotalRet || 1,
+              disponibleAnterior: equipo.cantidadDisponible ?? 0,
+              disponibleNuevo: 0,
+              estadoAnterior: equipo.estado,
+              estadoNuevo: EstadoEquipo.DESPACHADO,
+            },
+          });
+        } else {
+          const dispActual = Number(equipo.cantidadDisponible ?? 0);
+          if (dispActual < agg.qtySanas) {
+            throw new BadRequestException(
+              `No se puede anular: parte del stock retornado de ${equipo.descripcion || equipo.modelo} ya fue asignado o despachado a otro contrato (disponible actual: ${dispActual}, a revertir: ${agg.qtySanas}).`,
+            );
+          }
+          const newDisp = dispActual - agg.qtySanas;
+          const newEstado =
+            newDisp > 0 ? EstadoEquipo.DISPONIBLE : EstadoEquipo.DESPACHADO;
+          equipoUpdates.push({
+            id: eqId,
+            data: {
+              estado: newEstado,
+              cantidadDisponible: newDisp,
+              ...(horometroRestore !== undefined ? { horometro: horometroRestore } : {}),
+            },
+            summary: {
+              equipoId: eqId,
+              codigo: equipo.codigo,
+              descripcion: equipo.descripcion || equipo.modelo,
+              tipoControl: equipo.tipoControl,
+              cantidadRevertida: agg.qtyTotalRet,
+              disponibleAnterior: dispActual,
+              disponibleNuevo: newDisp,
+              estadoAnterior: equipo.estado,
+              estadoNuevo: newEstado,
+            },
+          });
+        }
+      }
+
+      // Aplicar reversiones de inventario y horómetro
+      for (const upd of equipoUpdates) {
+        await tx.equipo.update({
+          where: { id: upd.id },
+          data: upd.data,
+        });
+      }
+
+      if (horometroReadsToDelete.length > 0 && tx.lecturaHorometro?.deleteMany) {
+        await tx.lecturaHorometro.deleteMany({
+          where: { id: { in: horometroReadsToDelete } },
+        });
+      }
+
+      // Anular y eliminar OTs sin costo ni consumo generadas por este retorno
+      if (reparaciones.length > 0) {
+        const otCodes = reparaciones.map((ot) => ot.codigo).filter(Boolean) as string[];
+        if (otCodes.length > 0 && tx.serieDocumentoUso?.updateMany) {
+          await tx.serieDocumentoUso.updateMany({
+            where: {
+              serie: { empresaId },
+              codigoFormateado: { in: otCodes },
+            },
+            data: { estado: EstadoUsoDocumento.ANULADO },
+          });
+        }
+        await tx.mantenimiento.deleteMany({
+          where: { id: { in: reparaciones.map((ot) => ot.id) } },
+        });
+      }
+
+      // Eliminar liquidación pendiente si existía
+      let liquidacionPendienteEliminada = false;
+      if (retorno.liquidacionCierre && tx.liquidacionRetorno?.delete) {
+        await tx.liquidacionRetorno.delete({
+          where: { id: retorno.liquidacionCierre.id },
+        });
+        liquidacionPendienteEliminada = true;
+      }
+
+      // Revertir solicitud de retorno asociada si quedó COMPLETADA
+      if (
+        retorno.solicitudRetornoId &&
+        retorno.solicitudRetorno?.estado === EstadoSolicitudOperativa.COMPLETADA &&
+        tx.solicitudRetorno?.update
+      ) {
+        await tx.solicitudRetorno.update({
+          where: { id: retorno.solicitudRetornoId },
+          data: { estado: EstadoSolicitudOperativa.PENDIENTE },
+        });
+      }
+
+      // Eliminar devolución (en cascada borra detalle_devolucion e inspecciones_danio)
+      await tx.devolucion.delete({ where: { id: retorno.id } });
+
+      // Marcar folio ACTA-REC-xxxx como ANULADO sin perder correlativo
+      if (retorno.codigo && tx.serieDocumentoUso?.updateMany) {
+        await tx.serieDocumentoUso.updateMany({
+          where: {
+            serie: { empresaId },
+            codigoFormateado: retorno.codigo,
+          },
+          data: { estado: EstadoUsoDocumento.ANULADO },
+        });
+      }
+
+      // Si el contrato tenía fechaCierreReal y ahora vuelven a faltar unidades, limpiar cierre
+      if (
+        retorno.contrato?.fechaCierreReal &&
+        tx.detalleDespacho?.findMany &&
+        tx.detalleDevolucion?.findMany
+      ) {
+        const despTodos = await tx.detalleDespacho.findMany({
+          where: { despacho: { contratoId: retorno.contratoId } },
+          select: { cantidad: true },
+        });
+        const retRestantes = await tx.detalleDevolucion.findMany({
+          where: { devolucion: { contratoId: retorno.contratoId } },
+          select: { cantidadRetornada: true, cantidadPerdida: true },
+        });
+        const totDesp = (despTodos || []).reduce((s, d) => s + Number(d.cantidad || 0), 0);
+        const totRet = (retRestantes || []).reduce(
+          (s, r) => s + Number(r.cantidadRetornada || 0) + Number(r.cantidadPerdida || 0),
+          0,
+        );
+        if (totRet < totDesp) {
+          await tx.contrato.update({
+            where: { id: retorno.contratoId },
+            data: { fechaCierreReal: null, tipoCierre: null },
+          });
+        }
+      }
+
+      const itemsRevertidos = equipoUpdates.map((u) => u.summary);
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'RETORNO_ANULADO',
+        entidadTipo: 'DEVOLUCION',
+        entidadId: retorno.id,
+        detalles: {
+          codigo: retorno.codigo,
+          contratoId: retorno.contratoId,
+          codigoContrato: retorno.contrato?.codigo,
+          recibidoPor: retorno.recibidoPor,
+          fechaDevolucionOriginal: retorno.fechaDevolucion?.toISOString?.() || null,
+          motivo: motivoClean,
+          liquidacionPendienteEliminada,
+          ordenesTallerEliminadas: reparaciones.map((ot) => ot.codigo || ot.id),
+          itemsRevertidos,
+        },
+      });
+
+      return {
+        id: retorno.id,
+        codigo: retorno.codigo,
+        contratoId: retorno.contratoId,
+        codigoContrato: retorno.contrato?.codigo,
+        itemsRevertidos,
+      };
+    });
+  }
+
+  async voidDespacho(
+    id: string,
+    dto: VoidOperationActaDto,
+    empresaId: string,
+    usuarioId?: string,
+  ) {
+    const motivoClean = (dto.motivo || '').trim();
+    if (motivoClean.length < 5) {
+      throw new BadRequestException(
+        'Debe indicar el motivo de la anulación (mínimo 5 caracteres).',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT d.id FROM "despachos" d JOIN "sucursales" s ON s.id = d.sucursal_id WHERE d.id = ${id} AND s.empresa_id = ${empresaId} FOR UPDATE OF d`;
+
+      const despacho = await tx.despacho.findFirst({
+        where: { id, sucursal: { empresaId } },
+        include: {
+          contrato: { include: { reservas: true } },
+          solicitudDespacho: true,
+          items: { include: { equipo: true } },
+        },
+      });
+
+      if (!despacho) {
+        throw new NotFoundException(`No se encontró el acta de despacho con ID: ${id}`);
+      }
+
+      await tx.$executeRaw`SELECT id FROM "contratos" WHERE id = ${despacho.contratoId} FOR UPDATE`;
+
+      if (despacho.contrato?.estado !== EstadoContrato.ACTIVO) {
+        throw new BadRequestException(
+          `Solo se pueden anular actas de despacho de contratos en estado ACTIVO. Estado actual: ${despacho.contrato?.estado || 'DESCONOCIDO'}.`,
+        );
+      }
+
+      const actaData = (despacho.actaEntregaData || {}) as Record<string, any>;
+      if (actaData.tipoActa === 'SUSTITUCION') {
+        throw new BadRequestException(
+          'No se puede anular individualmente un acta de sustitución por avería.',
+        );
+      }
+
+      // Agrupar cantidades del despacho por equipo
+      const cantEnEsteDespacho = new Map<string, number>();
+      for (const item of despacho.items || []) {
+        cantEnEsteDespacho.set(
+          item.equipoId,
+          (cantEnEsteDespacho.get(item.equipoId) ?? 0) + Number(item.cantidad || 1),
+        );
+      }
+
+      // Validar que no existan retornos que quedarían huérfanos sin este despacho
+      if (tx.detalleDespacho?.findMany && tx.detalleDevolucion?.findMany) {
+        const allDespItems = await tx.detalleDespacho.findMany({
+          where: { despacho: { contratoId: despacho.contratoId } },
+          select: { equipoId: true, cantidad: true },
+        });
+        const allRetItems = await tx.detalleDevolucion.findMany({
+          where: { devolucion: { contratoId: despacho.contratoId } },
+          select: { equipoId: true, cantidadRetornada: true, cantidadPerdida: true },
+        });
+
+        const despPorEq = new Map<string, number>();
+        for (const d of allDespItems || []) {
+          despPorEq.set(d.equipoId, (despPorEq.get(d.equipoId) ?? 0) + Number(d.cantidad || 0));
+        }
+        const retPorEq = new Map<string, number>();
+        for (const r of allRetItems || []) {
+          retPorEq.set(
+            r.equipoId,
+            (retPorEq.get(r.equipoId) ?? 0) +
+              Number(r.cantidadRetornada || 0) +
+              Number(r.cantidadPerdida || 0),
+          );
+        }
+
+        for (const [eqId, cantDesp] of cantEnEsteDespacho.entries()) {
+          const totalDespRestante = (despPorEq.get(eqId) ?? 0) - cantDesp;
+          const totalRet = retPorEq.get(eqId) ?? 0;
+          if (totalRet > totalDespRestante) {
+            throw new BadRequestException(
+              'No se puede anular este despacho porque ya existen retornos registrados para estos equipos. Anule primero el acta de retorno correspondiente.',
+            );
+          }
+        }
+      }
+
+      // Bloquear equipos en orden determinístico
+      const uniqueEquipoIds = [...cantEnEsteDespacho.keys()].sort();
+      for (const eqId of uniqueEquipoIds) {
+        await tx.$executeRaw`SELECT id FROM "equipos" WHERE id = ${eqId} FOR UPDATE`;
+      }
+
+      const horometroReadsToDelete: string[] = [];
+      const itemsRevertidos: Array<{
+        equipoId: string;
+        codigo: string | null;
+        descripcion: string;
+        tipoControl: TipoControlEquipo;
+        cantidadRevertida: number;
+        disponibleAnterior: number;
+        disponibleNuevo: number;
+        estadoAnterior: EstadoEquipo;
+        estadoNuevo: EstadoEquipo;
+        teniaReservaActiva: boolean;
+      }> = [];
+
+      for (const eqId of uniqueEquipoIds) {
+        const equipo = await tx.equipo.findFirst({
+          where: { id: eqId, empresaId },
+        });
+        if (!equipo) {
+          throw new NotFoundException(`Equipo ${eqId} no encontrado.`);
+        }
+        const cantDesp = cantEnEsteDespacho.get(eqId) ?? 1;
+
+        let horometroRestore: number | undefined;
+        if (tx.lecturaHorometro?.findMany) {
+          const lecturas = await tx.lecturaHorometro.findMany({
+            where: {
+              equipoId: eqId,
+              origen: OrigenLecturaHorometro.DESPACHO,
+              observaciones: { contains: `(Remisión: ${despacho.id})` },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          for (const lect of lecturas || []) {
+            horometroReadsToDelete.push(lect.id);
+            if (
+              horometroRestore === undefined &&
+              Number(equipo.horometro) === Number(lect.horometroNuevo)
+            ) {
+              horometroRestore = Number(lect.horometroAnterior);
+            }
+          }
+        }
+
+        const yaReservado = Boolean(
+          (despacho.contrato?.reservas || []).some(
+            (r) =>
+              r.equipoId === eqId &&
+              (r.estado === EstadoReserva.CONFIRMADA ||
+                r.estado === EstadoReserva.PENDIENTE),
+          ),
+        );
+
+        const dispAnterior = Number(equipo.cantidadDisponible ?? 0);
+        let newDisp = dispAnterior;
+        let newEstado = equipo.estado;
+
+        if (equipo.tipoControl === TipoControlEquipo.SERIALIZADO) {
+          newDisp = 1;
+          newEstado = EstadoEquipo.DISPONIBLE;
+        } else if (!yaReservado) {
+          // Solo sumar si createDespacho restó (cuando no existía reserva previa)
+          newDisp = Math.min(Number(equipo.cantidadTotal ?? 0), dispAnterior + cantDesp);
+          newEstado = newDisp > 0 ? EstadoEquipo.DISPONIBLE : equipo.estado;
+        } else {
+          newEstado = dispAnterior > 0 ? EstadoEquipo.DISPONIBLE : equipo.estado;
+        }
+
+        await tx.equipo.update({
+          where: { id: eqId },
+          data: {
+            estado: newEstado,
+            cantidadDisponible: newDisp,
+            ...(horometroRestore !== undefined ? { horometro: horometroRestore } : {}),
+          },
+        });
+
+        itemsRevertidos.push({
+          equipoId: eqId,
+          codigo: equipo.codigo,
+          descripcion: equipo.descripcion || equipo.modelo,
+          tipoControl: equipo.tipoControl,
+          cantidadRevertida: cantDesp,
+          disponibleAnterior: dispAnterior,
+          disponibleNuevo: newDisp,
+          estadoAnterior: equipo.estado,
+          estadoNuevo: newEstado,
+          teniaReservaActiva: yaReservado,
+        });
+      }
+
+      if (horometroReadsToDelete.length > 0 && tx.lecturaHorometro?.deleteMany) {
+        await tx.lecturaHorometro.deleteMany({
+          where: { id: { in: horometroReadsToDelete } },
+        });
+      }
+
+      if (
+        despacho.solicitudDespachoId &&
+        despacho.solicitudDespacho?.estado === EstadoSolicitudOperativa.COMPLETADA &&
+        tx.solicitudDespacho?.update
+      ) {
+        await tx.solicitudDespacho.update({
+          where: { id: despacho.solicitudDespachoId },
+          data: { estado: EstadoSolicitudOperativa.PENDIENTE },
+        });
+      }
+
+      await tx.despacho.delete({ where: { id: despacho.id } });
+
+      if (despacho.codigo && tx.serieDocumentoUso?.updateMany) {
+        await tx.serieDocumentoUso.updateMany({
+          where: {
+            serie: { empresaId },
+            codigoFormateado: despacho.codigo,
+          },
+          data: { estado: EstadoUsoDocumento.ANULADO },
+        });
+      }
+
+      await recordAuditInTx(tx, {
+        empresaId,
+        usuarioId,
+        accion: 'DESPACHO_ANULADO',
+        entidadTipo: 'DESPACHO',
+        entidadId: despacho.id,
+        detalles: {
+          codigo: despacho.codigo,
+          contratoId: despacho.contratoId,
+          codigoContrato: despacho.contrato?.codigo,
+          operadorNombre: despacho.operadorNombre,
+          fechaDespachoOriginal: despacho.fechaDespacho?.toISOString?.() || null,
+          motivo: motivoClean,
+          itemsRevertidos,
+        },
+      });
+
+      return {
+        id: despacho.id,
+        codigo: despacho.codigo,
+        contratoId: despacho.contratoId,
+        codigoContrato: despacho.contrato?.codigo,
+        itemsRevertidos,
+      };
     });
   }
 

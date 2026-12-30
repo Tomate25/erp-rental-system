@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight, CheckCircle2, Clock, Printer, RotateCcw, Search, Truck } from 'lucide-react';
+import { ArrowLeftRight, Ban, CheckCircle2, Clock, Printer, RotateCcw, Search, Truck } from 'lucide-react';
 import { EmptyState } from '../../../shared/components/EmptyState';
 import { StatusBadge } from '../../../shared/components/StatusBadge';
 import { formatEquipmentFullName } from '../../../shared/utils/equipment-description';
@@ -29,9 +29,9 @@ function EquipmentSummary({ items, mode }: { items?: any[]; mode: 'dispatch' | '
   </div>;
 }
 
-export function DispatchHistory({ despachos, pendingUnitsByContract, openingRetornoId, onOpenRetorno, onOpenSwap, onConfirmDelivery, onPrint }: {
+export function DispatchHistory({ despachos, pendingUnitsByContract, openingRetornoId, onOpenRetorno, onOpenSwap, onConfirmDelivery, onPrint, onVoid }: {
   despachos: any[]; pendingUnitsByContract: Map<string, number>; openingRetornoId: string | null;
-  onOpenRetorno: (id: string) => void; onOpenSwap?: (id: string) => void; onConfirmDelivery?: (despacho: any) => void; onPrint: (despacho: any) => void;
+  onOpenRetorno: (id: string) => void; onOpenSwap?: (id: string) => void; onConfirmDelivery?: (despacho: any) => void; onPrint: (despacho: any) => void; onVoid?: (despacho: any) => void;
 }) {
   const [query, setQuery] = useState('');
   const groups = useMemo(() => grouped(despachos).filter(({ trips }) => {
@@ -102,6 +102,16 @@ export function DispatchHistory({ despachos, pendingUnitsByContract, openingReto
                       </button>
                     )}
                     <button type="button" onClick={() => onPrint(d)} className="btn-precision-outline inline-flex items-center gap-1 text-xs"><Printer className="h-3.5 w-3.5" />Acta</button>
+                    {onVoid && !isSwap && (
+                      <button
+                        type="button"
+                        onClick={() => onVoid(d)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                        title="Anular acta de despacho y revertir salida"
+                      >
+                        <Ban className="h-3.5 w-3.5" />Anular
+                      </button>
+                    )}
                   </td>
                 </tr>;
               })}</tbody>
@@ -112,9 +122,10 @@ export function DispatchHistory({ despachos, pendingUnitsByContract, openingReto
   </div>;
 }
 
-export function ReturnHistory({ retornos, onPrint }: {
+export function ReturnHistory({ retornos, onPrint, onVoid }: {
   retornos: any[];
   onPrint: (retorno: any) => void;
+  onVoid?: (retorno: any) => void;
 }) {
   const [query, setQuery] = useState('');
   const groups = useMemo(() => grouped(retornos).filter(({ trips }) =>
@@ -169,8 +180,18 @@ export function ReturnHistory({ retornos, onPrint }: {
                     '—'
                   )}
                 </td>
-                <td className="space-x-1 py-2 text-right">
+                <td className="space-x-1 py-2 text-right whitespace-nowrap">
                   <button type="button" onClick={() => onPrint(r)} className="btn-precision-outline text-xs">Acta</button>
+                  {onVoid && !isSwapReturn && (
+                    <button
+                      type="button"
+                      onClick={() => onVoid(r)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                      title="Anular acta de retorno y devolver equipos a obra"
+                    >
+                      <Ban className="h-3.5 w-3.5" />Anular
+                    </button>
+                  )}
                 </td>
               </tr>;
             })}</tbody>
